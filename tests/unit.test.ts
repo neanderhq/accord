@@ -635,38 +635,37 @@ test("drawn signatures require complete strokes and drawing-compatible fields",(
  assert.throws(()=>validateValues(fields,{text:DRAW_PREFIX+JSON.stringify([[[0.1,0.5],[0.3,0.4]]])}),/Drawings are only valid for signatures and initials/);
 });
 
-test("first workspace setup requires a strong matching key and valid administrator details",async()=>{
- const {setupInput,setupKeyMatches}=await import("../server/company-setup");
- const key="a".repeat(32),input={company:"Synthetic Co",name:"First Admin",email:"ADMIN@example.test",password:"12characters!",key};
- assert.equal(setupInput.parse(input).email,"admin@example.test");
+test("first workspace setup requires a configured matching key",async()=>{
+ const {setupKeyMatches}=await import("../server/company-setup");
+ const key="a".repeat(32);
  assert.ok(setupKeyMatches(key,key));assert.ok(!setupKeyMatches(undefined,key));assert.ok(!setupKeyMatches("short","short"));assert.ok(!setupKeyMatches(key,"b".repeat(32)));
- assert.throws(()=>setupInput.parse({...input,key:"short"}),/32–1024/);assert.throws(()=>setupInput.parse({...input,password:"too-short"}));
- const oldKey=process.env.COMPANY_SETUP_KEY;delete process.env.COMPANY_SETUP_KEY;try{const {GET}=await import("../app/api/health/route");assert.equal(GET().status,200);}finally{if(oldKey!==undefined)process.env.COMPANY_SETUP_KEY=oldKey;}
+ const oldKey=process.env.COMPANY_SETUP_KEY;delete process.env.COMPANY_SETUP_KEY;
+ try{const {GET}=await import("../app/api/health/route");assert.equal(GET().status,200);}
+ finally{if(oldKey!==undefined)process.env.COMPANY_SETUP_KEY=oldKey;}
 });
 
-test('Resend provider: payload, idempotency key and error mapping without network', async () => {
-  const { providerSend, mailProvider } = await import('../server/automation');
-  const env = { ...process.env };
-  try {
-    Object.assign(process.env, { NODE_ENV: 'production', EMAIL_DISPATCH_ENABLED: '1', RESEND_API_KEY: 're_synthetic_mock', EMAIL_FROM: 'no-reply@apps.neander.ai' });
-    delete process.env.BREVO_API_KEY;
-    assert.equal(mailProvider(), 'resend');
-    let seen: any;
-    const ok = (async (url: any, init: any) => { seen = { url, init }; return Response.json({ id: 'synthetic-resend-id' }, { status: 200 }); }) as typeof fetch;
-    const r = await providerSend({ email: 'signer@example.com', subject: 'Please sign', text: 'Plain', html: '<p>Html</p>', key: 'event-key' }, ok);
-    assert.equal(r.status, 'provider_accepted'); assert.equal((r as any).providerId, 'synthetic-resend-id');
-    assert.equal(seen.url, 'https://api.resend.com/emails');
-    assert.equal(seen.init.headers.authorization, 'Bearer re_synthetic_mock');
-    assert.match(seen.init.headers['idempotency-key'], /^[0-9a-f]{64}$/);
-    const body = JSON.parse(seen.init.body);
-    assert.equal(body.from, 'Accord <no-reply@apps.neander.ai>'); assert.deepEqual(body.to, ['signer@example.com']); assert.equal(body.text, 'Plain'); assert.equal(body.html, '<p>Html</p>');
-    const status = (code: number) => (async () => Response.json({ name: 'x' }, { status: code })) as typeof fetch;
-    assert.equal((await providerSend({ email: 'a@example.com', subject: 's', text: 't', html: 'h', key: 'k1' }, status(429))).status, 'retry');
-    assert.equal((await providerSend({ email: 'a@example.com', subject: 's', text: 't', html: 'h', key: 'k2' }, status(500))).status, 'retry');
-    assert.equal((await providerSend({ email: 'a@example.com', subject: 's', text: 't', html: 'h', key: 'k3' }, status(403))).status, 'failed');
-    assert.equal((await providerSend({ email: 'a@example.com', subject: 's', text: 't', html: 'h', key: 'k4' }, (async () => { throw new Error('reset'); }) as typeof fetch)).status, 'uncertain');
-    assert.equal((await providerSend({ email: 'qa@acme.test', subject: 's', text: 't', html: 'h', key: 'k5' }, ok)).status, 'qa_blocked');
-  } finally { for (const k of Object.keys(process.env)) if (!(k in env)) delete process.env[k]; Object.assign(process.env, env); }
+test("SES uses the bound sender and configuration set and classifies definite and uncertain outcomes",async()=>{
+ const {providerSend}=await import("../server/managed-mail");
+ const old={...process.env};
+ const message={email:"signer@example.com",subject:"Please sign",text:"Plain",html:"<p>Html</p>"};
+ const reject=(name:string)=>async()=>{throw Object.assign(new Error("SES fixture"),{name});};
+ try{
+  Object.assign(process.env,{AWS_REGION:"ap-south-1",NEANDER_EMAIL_FROM:"accord@example.com",AWS_SES_CONFIGURATION_SET:"isolated-accord"});
+  const receipt=await providerSend(message,async command=>{
+   assert.equal(command.input.FromEmailAddress,"accord@example.com");
+   assert.equal(command.input.ConfigurationSetName,"isolated-accord");
+   assert.deepEqual(command.input.Destination?.ToAddresses,[message.email]);
+   assert.equal(command.input.Content?.Simple?.Body?.Html?.Data,message.html);
+   return {MessageId:"fixture-id"};
+  });
+  assert.equal(receipt.status,"provider_accepted");assert.equal(receipt.providerId,"fixture-id");
+  assert.equal((await providerSend(message,reject("TooManyRequestsException"))).status,"retry");
+  assert.equal((await providerSend(message,reject("MessageRejected"))).status,"failed");
+  assert.equal((await providerSend(message,reject("TimeoutError"))).status,"uncertain");
+  assert.equal((await providerSend({...message,email:"synthetic@client.test"},reject("Error"))).status,"qa_blocked");
+  delete process.env.AWS_SES_CONFIGURATION_SET;
+  assert.equal((await providerSend(message,reject("Error"))).status,"not_configured");
+ }finally{for(const name of Object.keys(process.env))if(!(name in old))delete process.env[name];Object.assign(process.env,old);}
 });
 
 test('DOCX conversion keeps tables and explicit page breaks', async () => {
@@ -892,4 +891,39 @@ test("saving earlier wizard steps retains unfinished later inputs without submit
  const merged=mergeSavedEnvelopeStep(later,{...documents,version:6},1);assert.equal(merged.version,6);assert.equal(merged.id,later.id);assert.deepEqual(merged.documents,later.documents);assert.deepEqual(merged.recipients,later.recipients);assert.deepEqual(merged.fields,later.fields);
  assert.deepEqual(envelopeDraftPayload(merged).recipients[0],{id:"fixture-recipient",name:"",email:"unfinished",order:1,accessCode:"secret-code"});
  assert.deepEqual(envelopeForStep(later,saved,2).recipients,later.recipients);assert.deepEqual(envelopeForStep(later,saved,2).fields,[]);assert.deepEqual(envelopeForStep(later,saved,3).fields,later.fields);
+});
+
+test("native scheduling creates, keeps and retargets the one project job",async()=>{
+ const {reconcileManagedSchedule}=await import("../server/managed-scheduler");
+ const old={...process.env};
+ const commands: {name:string;input:any}[]=[];
+ let existing:any;
+ const send=async(command:{constructor:{name:string};input:unknown})=>{
+  const name=command.constructor.name;
+  commands.push({name,input:command.input});
+  if(name==="GetScheduleCommand"){
+   if(!existing)throw Object.assign(new Error("Missing schedule"),{name:"ResourceNotFoundException"});
+   return existing;
+  }
+  existing=command.input;
+  return {};
+ };
+ try{
+  Object.assign(process.env,{
+   AWS_REGION:"ap-south-1",AWS_SCHEDULER_GROUP:"neander-accord-fixture",
+   AWS_SCHEDULER_EXECUTION_ROLE_ARN:"arn:aws:iam::000000000000:role/fixture",
+   ACCORD_JOB_FUNCTION_ARN:"arn:aws:lambda:ap-south-1:000000000000:function:accord-fixture",
+   ACCORD_JOB_SECRET:"isolated-scheduler-fixture-secret",
+  });
+  const client={send} as unknown as Parameters<typeof reconcileManagedSchedule>[0];
+  await reconcileManagedSchedule(client);
+  await reconcileManagedSchedule(client);
+  process.env.ACCORD_JOB_FUNCTION_ARN+=":updated";
+  await reconcileManagedSchedule(client);
+  assert.deepEqual(commands.map(step=>step.name),["GetScheduleCommand","CreateScheduleCommand","GetScheduleCommand","GetScheduleCommand","UpdateScheduleCommand"]);
+  assert.equal(commands[1].input.GroupName,process.env.AWS_SCHEDULER_GROUP);
+  assert.equal(commands[1].input.ScheduleExpression,"rate(1 minute)");
+  assert.deepEqual(JSON.parse(commands[1].input.Target.Input),{authorization:process.env.ACCORD_JOB_SECRET});
+  assert.equal(commands[4].input.Target.Arn,process.env.ACCORD_JOB_FUNCTION_ARN);
+ }finally{for(const name of Object.keys(process.env))if(!(name in old))delete process.env[name];Object.assign(process.env,old);}
 });

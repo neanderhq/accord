@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "playwright";
+import { verifyFixtureEmail } from "./test-native-auth.mjs";
 
 const BASE_URL = process.env.ACCORD_WALKTHROUGH_ORIGIN || "http://127.0.0.1:3000";
 if (!["127.0.0.1", "localhost", "[::1]"].includes(new URL(BASE_URL).hostname)) throw new Error("Use an isolated loopback Accord instance");
@@ -38,7 +39,7 @@ async function signIn(account, options = {}) {
   await page.fill("#email", account);
   await page.fill("#password", PASSWORD);
   const [navigation] = await Promise.all([
-    page.waitForResponse(response => response.url().endsWith("/api/auth/sign-in/email")),
+    page.waitForResponse(response => response.url().endsWith("/api/auth/managed")),
     page.getByRole("button", { name: "Sign in" }).click(),
   ]);
   if (navigation.status() !== 200) throw new Error(`Sign-in failed with HTTP ${navigation.status()}`);
@@ -320,8 +321,8 @@ await scenario("D6", "Sender usage counts", async () => {
 
 await scenario("D7", "Honest outbox and retry", async () => {
   const page = await pageOf(admin);
-  await page.goto(`${BASE_URL}/settings`);
-  await expectText(page, "not delivered / provider not configured");
+  await page.goto(`${BASE_URL}/settings/email-jobs`);
+  await expectText(page, "Managed email unavailable");
   await shot(page, "D7");
 });
 
@@ -329,8 +330,8 @@ await scenario("D8", "Webhook URL and failed delivery log", async () => {
   const page = await pageOf(admin);
   const settings = await requestJson(page, "/api/manage/settings");
   await mustSend(page, "POST", "/api/manage/settings", { brandName: "QA FlowCo", brandColor: "#2563eb", logo: null, retentionDays: 365, webhookUrl: "https://invalid.qa.test/webhook", webhookSecret: "qa-webhook-secret-0123456789abcdef" });
-  await page.goto(`${BASE_URL}/settings`);
-  await expectText(page, "Webhooks");
+  await page.goto(`${BASE_URL}/settings/webhook`);
+  await expectText(page, "Webhook");
 });
 
 await scenario("D9", "Draft archive refusal, sender deletion refusal, admin soft delete", async () => {
@@ -521,9 +522,14 @@ await scenario("D22", "Invite and removed-member access", async () => {
   const invitePage = await inviteContext.newPage();
   await invitePage.goto(`${BASE_URL}${invite.path}`);
   await invitePage.locator("#name").fill("Walkthrough Member");
-  await invitePage.fill("#password", "QaBrowser-2026");
-  await invitePage.getByRole("button", { name: "Activate account" }).click();
-  await expectText(invitePage, "Your account is ready");
+  await invitePage.getByLabel("Invited email address").fill(email);
+  await invitePage.fill("#password", PASSWORD);
+  const continueInvite=invitePage.getByRole("button", {name:"Continue to workspace"});
+  await continueInvite.click();
+  await expectText(invitePage,"Verification email requested");
+  await verifyFixtureEmail(process.env,email);
+  await continueInvite.click();
+  await invitePage.locator(".app-layout").waitFor();
   const member = await signIn(email);
   const memberWorkspace = await workspace(member);
   if (!memberWorkspace.envelopes) throw new Error("Invited member lacks workspace");

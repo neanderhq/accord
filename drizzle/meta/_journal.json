@@ -64,6 +64,13 @@
       "when": 1795602753466,
       "tag": "0008_public_signing_links",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796087493814,
+      "tag": "0009_managed_staff_identity",
+      "breakpoints": true
     }
   ]
 }
