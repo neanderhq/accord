@@ -86,10 +86,10 @@ export async function verifyFixtureEmail(environment, email) {
   const tenant=environment.NEANDER_AUTH_TENANT_ID;
   const origin=new URL(environment.ACCORD_TEST_AUTH_EMULATOR_URL);
   assert.ok(project.startsWith('demo-')&&origin.protocol==='http:'&&origin.hostname==='127.0.0.1');
-  const response=await fetch(new URL(`/emulator/v1/projects/${project}/oobCodes`,origin));
+  const response=await fetch(new URL(`/emulator/v1/projects/${project}/tenants/${tenant}/oobCodes`,origin));
   assert.equal(response.status,200);
   const {oobCodes}=await response.json();
-  const code=oobCodes.findLast(v=>v.email===email&&v.requestType==='VERIFY_EMAIL'&&v.tenantId===tenant);
+  const code=oobCodes.findLast(v=>v.email===email&&v.requestType==='VERIFY_EMAIL');
   assert.ok(code,'The official emulator must have issued the verification email');
   const action=await fetch(new URL(`/identitytoolkit.googleapis.com/v1/accounts:update?key=${environment.NEANDER_AUTH_API_KEY}`,origin),{
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({oobCode:code.oobCode,tenantId:tenant}),
