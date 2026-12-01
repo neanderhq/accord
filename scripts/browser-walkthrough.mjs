@@ -226,7 +226,7 @@ await mkdir(DOWNLOADS, { recursive: true });
 
 await scenario("D1", "Sender sign-in and dashboard renders", async () => {
   const page = await pageOf(sender);
-  await expectText(page, "Every signature");
+  await page.getByRole("heading",{name:"Overview",exact:true}).waitFor();
   await shot(page, "D1");
 });
 
@@ -236,7 +236,7 @@ await scenario("D2", "Dashboard filters and filtered CSV export", async () => {
   await page.getByPlaceholder("Search title, sender or recipient…").fill("QA browser parallel draft");
   await page.getByRole("button", { name: "Additional filters" }).click();
   await page.getByLabel("Created from").fill(new Date().toISOString().slice(0, 10));
-  await page.getByLabel("Recipient name or email").fill("Avery");
+  await page.getByLabel("Recipient",{exact:true}).fill("Avery");
   const from = new Date().toISOString().slice(0, 10);
   await page.getByLabel("Created to").fill(from);
   const response = await page.request.get(`${BASE_URL}/api/envelopes?search=${encodeURIComponent("QA browser parallel draft")}&status=all&folder=all&tag=all&recipient=Avery`);
@@ -273,9 +273,7 @@ await scenario("D3", "Contacts create, edit, delete, template, duplicate import"
 
 await scenario("D4", "Template reuse twice and DOCX upload notice", async () => {
   const page = await pageOf(sender);
-  await page.goto(`${BASE_URL}/settings`);
-  await page.goto(`${BASE_URL}/settings`);
-  await page.waitForSelector("#contact-name", { timeout: TIMEOUT });
+  await page.goto(`${BASE_URL}/settings/templates`);
   const use = page.locator("li", { hasText: "QA browser template" }).getByRole("button", { name: "Use template" });
   const created = [];
   for (let index = 1; index <= 2; index++) {
@@ -289,7 +287,7 @@ await scenario("D4", "Template reuse twice and DOCX upload notice", async () => 
     const id = new URL(page.url()).pathname.split("/").pop();
     created.push(id);
     await expectText(page, "1. Documents & details");
-    await page.goto(`${BASE_URL}/settings`);
+    await page.goto(`${BASE_URL}/settings/templates`);
   }
   state.spare = created[1];
   const detail = await requestJson(page, `/api/envelopes/${created[0]}`);
@@ -594,7 +592,7 @@ mobileSender.page.setDefaultTimeout(TIMEOUT);
 await scenario("M1", "Mobile login/dashboard and collapsed navigation", async () => {
   const page = await pageOf(mobileSender);
   await page.goto(`${BASE_URL}/`);
-  await expectText(page, "Every signature");
+  await page.getByRole("heading",{name:"Overview",exact:true}).waitFor();
   await page.getByRole("button", { name: "Toggle menu" }).click();
   const menu = page.getByRole("dialog", { name: "Workspace menu" });
   await menu.getByRole("link", { name: /^Envelopes/ }).waitFor();
@@ -642,7 +640,7 @@ await scenario("M4", "At 375 CSS pixels dashboard, composer and settings fit", a
   const draft = await envelopeByTitle(mobileSender, "QA walkthrough spare draft 1");
   const oversized = [];
   for (const [id, url, ready] of [
-    ["mobile-dashboard", "/", page => page.getByRole("heading", {name:"Every signature. One place."}).waitFor()],
+    ["mobile-dashboard", "/", page => page.getByRole("heading", {name:"Overview",exact:true}).waitFor()],
     ["mobile-composer", "/envelopes/"+draft.id, page => page.waitForFunction(() => document.querySelector(".pdf-frame canvas")?.width > 500 && !document.querySelector(".pdf-loading"))],
     ["mobile-settings", "/settings", page => page.locator("#contact-name").waitFor()],
   ]) {
@@ -656,7 +654,7 @@ await scenario("M4", "At 375 CSS pixels dashboard, composer and settings fit", a
 await scenario("K1", "Phone menu opens, traps focus and restores trigger on Escape", async () => {
   const page = mobileSender.page;
   await page.goto(BASE_URL);
-  await expectText(page, "Every signature");
+  await page.getByRole("heading",{name:"Overview",exact:true}).waitFor();
   const toggle = page.getByRole("button", { name: "Toggle menu" });
   await toggle.focus();
   await page.keyboard.press("Enter");
