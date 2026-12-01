@@ -1,5 +1,14 @@
 import { setupCompany } from "@/server/company-setup";
+import { issueStaffSession } from "@/server/auth";
+import { ensureManagedSchedule } from "@/server/managed-scheduler";
 import { body, handled, json, metadata, sameOrigin } from "@/server/http";
-import { AppError } from "@/server/errors";
 
-export async function POST(request:Request) {return handled(async()=>{try{sameOrigin(request);return json(await setupCompany(await body(request),metadata(request)));}catch(error){console.warn("Company setup attempt rejected",{reason:error instanceof AppError?error.code:"VALIDATION_OR_FAILURE",...metadata(request)});throw error;}});}
+export function POST(request:Request){return handled(async()=>{
+  sameOrigin(request);
+  const {identity,user}=await setupCompany(await body(request),metadata(request));
+  const cookie=await issueStaffSession(identity,user);
+  await ensureManagedSchedule();
+  const result=json({created:true},201);
+  result.headers.append("Set-Cookie",cookie);
+  return result;
+});}

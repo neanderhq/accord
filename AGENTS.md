@@ -10,14 +10,24 @@
   Never seed, reset or run verification against a customer workspace/database.
 - Scope local Docker Compose commands with an explicit unique `-p` and `-f`;
   preserve existing development files, volumes and data.
-- Generate Better Auth tables with the pinned `auth` CLI, then generate/commit
-  Drizzle SQL migrations. Do not hand-author auth tables or use `auth migrate`
-  with the Drizzle adapter. Apply migrations before `.neander/check-auth.mjs`.
+- Use tenant-bound managed Firebase for staff identity and the official emulator in tests.
+- Preserve legacy profile IDs and existing immutable evidence through migrations.
 - Keep existing deployment provider requirements (`provider: null` where required)
   and the recipe validation fast path; do not add generic Neon-hostname restrictions.
 - Report local/CI checks separately from managed Neon, Cloud Run and desktop
   Neander Publish verification. Publish without bypassing protected-main rules.
 - Before Next.js changes, read the relevant installed `node_modules/next/dist/docs/` guide.
+
+## UI development
+
+- Before creating or updating screens, read and apply the relevant parts of the
+  [template UI refinement skill](docs/skills/template-ui-refinement/SKILL.md).
+- Reuse existing shared layouts, navigation, UI primitives, theme tokens and
+  common feedback/loading patterns so new screens stay consistent.
+- Prefer minimal shared variants over duplicated per-page CSS. When changing
+  shared patterns, check existing callers for regressions.
+- Preserve domain behavior, security and accessibility. Verify relevant desktop,
+  mobile and keyboard states for new or updated screens.
 
 <!-- BEGIN:nextjs-agent-rules -->
 

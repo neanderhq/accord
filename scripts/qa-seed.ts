@@ -1,7 +1,7 @@
 import { loadEnvConfig } from "@next/env";
 loadEnvConfig(process.cwd());
 import { randomUUID } from "node:crypto";
-import { hashPassword } from "better-auth/crypto";
+import { tenantAuth } from "../server/auth";
 import { degrees, PDFDocument } from "pdf-lib";
 import { zipSync, strToU8 } from "fflate";
 import { getPool, transaction } from "../server/db";
@@ -66,7 +66,7 @@ async function ensureCompany(c: { query: any }, name: string) {
   return id;
 }
 
-async function ensureAccount(c: { query: any }, companyId: string, role: Account["role"], name: string, email: string, passwordHash: string) {
+async function ensureAccount(c: { query: any }, companyId: string, role: Account["role"], name: string, email: string) {
   let userId = (await c.query('SELECT u.id FROM "user" u JOIN memberships m ON m.user_id=u.id WHERE m.company_id=$1 AND u.email=$2 LIMIT 1', [companyId, email])).rows[0]?.id;
   if (!userId) {
     userId = (await c.query('SELECT id FROM "user" WHERE email=$1 LIMIT 1', [email])).rows[0]?.id;
@@ -77,7 +77,6 @@ async function ensureAccount(c: { query: any }, companyId: string, role: Account
   }
   const membership = (await c.query("SELECT 1 FROM memberships WHERE company_id=$1 AND user_id=$2 LIMIT 1", [companyId, userId])).rowCount;
   if (!membership) await c.query("INSERT INTO memberships(company_id,user_id,role) VALUES($1,$2,$3)", [companyId, userId, role]);
-  await c.query("UPDATE account SET password=$2,updated_at=now() WHERE user_id=$1", [userId, passwordHash]);
   return { companyId, userId, role, email };
 }
 
@@ -86,17 +85,22 @@ async function latestFixture(principal: Principal, title: string) {
 }
 
 async function run() {
-  const passwordHash = await hashPassword(PASSWORD);
+
   const accounts2: Account[] = [];
   let qaCompanyId = "", rivalCompanyId = "";
   await transaction(async c => {
     qaCompanyId = await ensureCompany(c, COMPANY_NAME);
     rivalCompanyId = await ensureCompany(c, RIVAL_NAME);
-    accounts2.push(await ensureAccount(c, qaCompanyId, "admin", "Quinn Admin", "qa-admin@flowco.test", passwordHash));
-    accounts2.push(await ensureAccount(c, qaCompanyId, "sender", "Sasha Sender", "qa-sender@flowco.test", passwordHash));
-    accounts2.push(await ensureAccount(c, qaCompanyId, "read-only", "Riley Viewer", "qa-view@flowco.test", passwordHash));
-    accounts2.push(await ensureAccount(c, rivalCompanyId, "admin", "Rowan Rival", "qa-rival@rival.test", passwordHash));
+    accounts2.push(await ensureAccount(c, qaCompanyId, "admin", "Quinn Admin", "qa-admin@flowco.test"));
+    accounts2.push(await ensureAccount(c, qaCompanyId, "sender", "Sasha Sender", "qa-sender@flowco.test"));
+    accounts2.push(await ensureAccount(c, qaCompanyId, "read-only", "Riley Viewer", "qa-view@flowco.test"));
+    accounts2.push(await ensureAccount(c, rivalCompanyId, "admin", "Rowan Rival", "qa-rival@rival.test"));
   });
+  if(!process.env.FIREBASE_AUTH_EMULATOR_HOST)throw new Error("QA seeding requires the official isolated Auth emulator.");
+  for(const account of accounts2){
+    try{await tenantAuth().createUser({email:account.email,password:PASSWORD,emailVerified:true});}
+    catch(error){if((error as {code?:string}).code!=="auth/email-already-exists")throw error;}
+  }
   const sender = accounts2.find(a => a.email === "qa-sender@flowco.test")!;
   process.env.DEV_VERIFICATION_LINKS = "1";
   if (!await getPool().query("SELECT 1 FROM contacts WHERE company_id=$1 LIMIT 1", [qaCompanyId]).then(result => result.rowCount)) {
