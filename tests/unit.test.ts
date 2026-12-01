@@ -698,14 +698,52 @@ test('transactional email template: product heading, action button and plain-tex
   assert.match(m.text, /^Accord/); assert.match(m.text, /Review and sign: https:\/\/example.com\/sign\/abc/);
   assert.ok(!/<(a|html|table|p)[\s>]/.test(m.text), 'plain text has no HTML markup');
   assert.doesNotMatch(m.html + m.text, /Neander|Team eSignature|DocuSign/i);
-  // The body is not repeated: a reminder shows the heading and one sentence, and a sender notice drops the trailing call to action.
+  // A reminder preserves the original message body and uses its own heading.
   const r = renderEmail({ kind: 'reminder', subject: 'Reminder: Signature requested: NDA', text: 'Review and sign NDA: https://example.com/sign/abc' });
   assert.equal((r.html.match(/NDA/g) ?? []).length, 2, 'title appears in <title> and once in the body');
   assert.doesNotMatch(r.text, /Signature requested/);
   const n = renderEmail({ kind: 'sender_notification', subject: 'Envelope voided: NDA', text: '"NDA" is now voided. The activity record keeps every step. View the envelope: https://example.com/envelopes/1' });
-  assert.match(n.text, /keeps every step\.\n\nView envelope: https:/); assert.doesNotMatch(n.html, /View the envelope/);
+  assert.match(n.text, /keeps every step\. View the envelope\n\nView envelope: https:/);
+  assert.match(n.html, /keeps every step\. View the envelope/);
   const c = renderEmail({ kind: 'completion_copy', subject: 'Completed documents: NDA', text: 'Download your completed PDFs and receipt: https://example.com/complete/1' });
   assert.match(c.text, /\nNDA\nDownload your completed PDFs and receipt\n/);
+});
+
+test('email preserves workflow URLs, authored details and expiry for new and persisted payloads', async () => {
+  const { renderEmail } = await import('../server/email-template');
+  const actionUrl = 'https://accord.example.com/sign/fixture';
+  const title = 'Résumé <review> & 海外 https://example.org/reference';
+  const text = `Review and sign ${title}: ${actionUrl}`;
+  for (const link of [actionUrl, undefined]) {
+    const message = renderEmail({
+      kind: 'signing_request', subject: `Signature requested: ${title}`, text,
+      actionUrl: link, company: 'Juniper & Co. <Fictional>', brandColor: '#ffffff',
+    });
+    assert.match(message.html, /href="https:\/\/accord\.example\.com\/sign\/fixture"/);
+    assert.doesNotMatch(message.html, /href="https:\/\/example\.org/);
+    assert.match(message.html, /Résumé &lt;review&gt; &amp; 海外 https:\/\/example\.org\/reference/);
+    assert.match(message.html, /data-email-preview[^>]*>Signature requested · Juniper &amp; Co\. &lt;Fictional&gt;/);
+    assert.match(message.html, /background:#ffffff;color:#000000;border:1px solid #000000/);
+    assert.match(message.html, /overflow-wrap:anywhere/);
+    assert.ok(message.text.includes(`Review and sign ${title}`));
+    assert.ok(message.text.includes(`Review and sign: ${actionUrl}`));
+  }
+  for (const [kind, body, verb, route, expiry] of [
+    ['staff_invite', 'You have been invited to send and manage documents for signature. Accept your invitation within 7 days', 'Accept invitation', 'invite', '7 days'],
+    ['external_completion_copy', 'The signed PDFs are ready. Download within 30 days', 'Download PDFs', 'complete', '30 days'],
+    ['signing_start_verification', 'Confirm your email within 15 minutes', 'Continue to signing', 'start/verify', '15 minutes'],
+  ]) {
+    const url = `https://accord.example.com/${route}/fixture`;
+    const message = renderEmail({ kind, subject: 'Fictional Accord message', text: `${body}: ${url}`, actionUrl: url });
+    assert.ok(message.html.includes(body) && message.text.includes(body));
+    assert.ok(message.html.includes(expiry) && message.text.includes(expiry));
+    assert.ok(message.html.includes(`href="${url}"`) && message.text.includes(`${verb}: ${url}`));
+  }
+  const explicit = renderEmail({ kind: 'signing_request', subject: 'Fictional', text: `Reference: https://example.org/reading`, actionUrl });
+  assert.ok(explicit.html.includes(`href="${actionUrl}"`));
+  assert.ok(explicit.text.includes('Reference: https://example.org/reading'));
+  const nonWeb = renderEmail({ kind: 'signing_request', subject: 'Fictional', text, actionUrl: 'mailto:someone@example.com' });
+  assert.doesNotMatch(nonWeb.html, /href=/);
 });
 
 test('webhook DNS pinning answers both lookup call styles (ES-15)', async () => {

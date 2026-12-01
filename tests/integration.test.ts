@@ -495,14 +495,29 @@ test("configured delivery attempts record acceptance, definite failure, and retr
     const templateId=source.template.id;
     const preview=await bulkPreview(sender(),{templateId,csv});
     const batch=await bulkConfirm(sender(),{templateId,csv,fingerprint:preview.fingerprint,requestKey:randomUUID()});
-    const selected=(await getPool().query("SELECT id,event_key FROM delivery_jobs WHERE id=$1 OR (envelope_id=$2 AND kind='external_completion_copy') OR (envelope_id=$3 AND kind='signing_request')",[queued.job.id,e.id,batch.entries[0].envelope_id])).rows;
+    const selected=(await getPool().query("SELECT id,event_key,payload FROM delivery_jobs WHERE id=$1 OR (envelope_id=$2 AND kind='external_completion_copy') OR (envelope_id=$3 AND kind='signing_request')",[queued.job.id,e.id,batch.entries[0].envelope_id])).rows;
     assert.equal(selected.length,3);
     const resultByAddress:Record<string,string>={"fictional@example.com":"MessageRejected","copy@example.com":"accepted","reject@example.com":"TooManyRequestsException"};
+    const payloads=new Map(selected.map(row=>{
+      const message=automation.unseal(row.payload);
+      return [message.email,message];
+    }));
     const seen=new Set<string>();
     const transport:NonNullable<Parameters<typeof automation.runJobs>[0]>=async command=>{
       const [address]=command.input.Destination?.ToAddresses??[];
       assert.ok(address in resultByAddress);
       assert.equal(command.input.ConfigurationSetName,"fixture");
+      const message=payloads.get(address);
+      assert.ok(message?.actionUrl.startsWith("https://accord.example.test/"));
+      const mime=command.input.Content?.Simple;
+      assert.equal(mime?.Subject?.Data,message.subject);
+      assert.ok(mime?.Body?.Html?.Data?.includes(`href="${message.actionUrl}"`));
+      assert.ok(mime?.Body?.Text?.Data?.includes(message.actionUrl));
+      const expiry=address==="copy@example.com"?"30 days":address==="fictional@example.com"?"15 minutes":null;
+      if(expiry){
+        assert.ok(mime?.Body?.Html?.Data?.includes(expiry));
+        assert.ok(mime?.Body?.Text?.Data?.includes(expiry));
+      }
       seen.add(address);
       const status=resultByAddress[address];
       if(status!=="accepted")throw Object.assign(new Error("SES fixture rejection"),{name:status});
@@ -521,5 +536,44 @@ test("configured delivery attempts record acceptance, definite failure, and retr
     assert.equal((await workflow.getEnvelope(owner,e.id)).state,"completed");
   } finally {
     for(const key of settings){if(saved[key]===undefined)delete process.env[key];else process.env[key]=saved[key];}
+  }
+});
+
+test("an interrupted historical SES delivery cannot be resent or rewritten after restart", async()=>{
+  const configuration={AWS_REGION:"ap-south-1",NEANDER_EMAIL_FROM:"signed@example.com",AWS_SES_CONFIGURATION_SET:"fixture"};
+  const saved=Object.fromEntries(Object.keys(configuration).map(name=>[name,process.env[name]]));
+  Object.assign(process.env,configuration);
+  const address=`historical-${randomUUID()}@example.com`;
+  const eventKey=`historical:${randomUUID()}`;
+  const payload=automation.seal({
+    companyId:admin().companyId,kind:"staff_invite",key:eventKey,email:address,
+    subject:"You are invited to Accord",text:"Accept your invitation within 7 days: https://accord.example.test/invite/fixture",
+  });
+  const pool=getPool();
+  try{
+    const {rows:[job]}=await pool.query(
+      "INSERT INTO delivery_jobs(company_id,kind,event_key,payload,status,next_at) VALUES($1,'staff_invite',$2,$3,'processing',now()+interval '1 minute') RETURNING id",
+      [admin().companyId,eventKey,payload],
+    );
+    let historicalCalls=0;
+    const transport:NonNullable<Parameters<typeof automation.runJobs>[0]>=async command=>{
+      if(command.input.Destination?.ToAddresses?.includes(address))historicalCalls++;
+      return {MessageId:"controlled-message"};
+    };
+    await automation.runJobs(transport);
+    assert.equal((await pool.query("SELECT status FROM delivery_jobs WHERE id=$1",[job.id])).rows[0].status,"processing");
+    await pool.query("UPDATE delivery_jobs SET next_at=now()-interval '1 second' WHERE id=$1",[job.id]);
+    await Promise.all([automation.runJobs(transport),automation.runJobs(transport)]);
+    await denied(f.retryDelivery(admin(),{id:job.id,kind:"mail"}),"RETRY_UNSAFE");
+    assert.equal(historicalCalls,0);
+    const {rows:[after]}=await pool.query(
+      "SELECT status,provider_id,attempts,payload FROM delivery_jobs WHERE id=$1",[job.id],
+    );
+    assert.deepEqual(after,{status:"uncertain",provider_id:null,attempts:0,payload});
+  }finally{
+    for(const name of Object.keys(configuration)){
+      if(saved[name]===undefined)delete process.env[name];
+      else process.env[name]=saved[name];
+    }
   }
 });

@@ -20,7 +20,22 @@ export async function contactSave(p:Principal,input:unknown){const v=z.object({i
 export async function contactDelete(p:Principal,contactId:string){return transaction(async c=>{await member(c,p,true);if(!(await c.query('DELETE FROM contacts WHERE id=$1 AND company_id=$2 RETURNING id',[uid.parse(contactId),p.companyId])).rowCount)fail(404,'NOT_FOUND','Contact not found.');await audit(c,{company_id:p.companyId},p,'contact_deleted',{id:contactId});return {deleted:true};});}
 export async function importContacts(p:Principal,csv:string){let rows:string[][];try{rows=parseCsv(csv.replace(/^\uFEFF/,''));}catch(e){fail(400,'CSV_INVALID',(e as Error).message);}if(rows[0]?.join(',').toLowerCase()!=='name,email')fail(400,'CSV_HEADER','CSV header must be name,email.');return transaction(async c=>{await member(c,p,true);const errors:{row:number;error:string}[]=[];let imported=0;const seen=new Set<string>();for(let i=1;i<rows.length;i++){const row=rows[i];const parsed=z.object({name:z.string().trim().min(1).max(100),email}).safeParse({name:row[0],email:row[1]});if(row.length!==2||!parsed.success){errors.push({row:i+1,error:'Invalid name/email or column count'});continue;}const v=parsed.data;if(seen.has(v.email)){errors.push({row:i+1,error:'Duplicate in CSV'});continue;}seen.add(v.email);const q=await c.query('INSERT INTO contacts(company_id,name,email) VALUES($1,$2,$3) ON CONFLICT(company_id,email) DO NOTHING',[p.companyId,v.name,v.email]);if(q.rowCount)imported++;else errors.push({row:i+1,error:'Email already exists'});}await audit(c,{company_id:p.companyId},p,'contacts_imported',{imported,errors:errors.length});return {imported,errors};});}
 function developmentPath(token:string,kind:string,address:string){return process.env.NODE_ENV!=='production'&&process.env.DEV_VERIFICATION_LINKS==='1'&&address.endsWith('.test')?{path:`/${kind}/${token}`}:{}};
-export async function inviteStaff(p:Principal,input:unknown){const v=z.object({email,role}).parse(input);await consumeLimit(`invites:${p.companyId}`,10);return transaction(async c=>{await admin(c,p);await c.query("UPDATE action_tokens SET used_at=clock_timestamp() WHERE company_id=$1 AND email=$2 AND kind='invite' AND used_at IS NULL",[p.companyId,v.email]);const token=newToken(),t=(await c.query("INSERT INTO action_tokens(company_id,kind,email,user_id,role,token_hash,expires_at) VALUES($1,'invite',$2,$3,$4,$5,clock_timestamp()+interval '7 days') RETURNING id",[p.companyId,v.email,p.userId,v.role,hash(token)])).rows[0];await queueMail(c,{companyId:p.companyId,kind:'staff_invite',key:`invite:${t.id}`,email:v.email,subject:'You are invited to Accord',text:`You have been invited to send and manage documents for signature. Accept your invitation within 7 days: ${publicOrigin()}/invite/${token}`,actionTokenId:t.id});await audit(c,{company_id:p.companyId},p,'staff_invited',{email:v.email,role:v.role});return {queued:true,message:'Invitation queued; delivery status is available to administrators.',...developmentPath(token,'invite',v.email)};});}
+export async function inviteStaff(p:Principal,input:unknown){
+ const v=z.object({email,role}).parse(input);
+ await consumeLimit(`invites:${p.companyId}`,10);
+ return transaction(async c=>{
+  await admin(c,p);
+  await c.query("UPDATE action_tokens SET used_at=clock_timestamp() WHERE company_id=$1 AND email=$2 AND kind='invite' AND used_at IS NULL",[p.companyId,v.email]);
+  const token=newToken();
+  const t=(await c.query("INSERT INTO action_tokens(company_id,kind,email,user_id,role,token_hash,expires_at) VALUES($1,'invite',$2,$3,$4,$5,clock_timestamp()+interval '7 days') RETURNING id",[p.companyId,v.email,p.userId,v.role,hash(token)])).rows[0];
+  const actionUrl=`${publicOrigin()}/invite/${token}`;
+  await queueMail(c,{companyId:p.companyId,kind:'staff_invite',key:`invite:${t.id}`,email:v.email,subject:'You are invited to Accord',
+    text:`You have been invited to send and manage documents for signature. Accept your invitation within 7 days: ${actionUrl}`,
+    actionUrl,actionTokenId:t.id});
+  await audit(c,{company_id:p.companyId},p,'staff_invited',{email:v.email,role:v.role});
+  return {queued:true,message:'Invitation queued; delivery status is available to administrators.',...developmentPath(token,'invite',v.email)};
+ });
+}
 export async function redeemInvitation(input:unknown){
  const v=z.object({
   token:z.string().regex(/^[A-Za-z0-9_-]{43}$/),
