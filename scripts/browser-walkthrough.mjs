@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "playwright";
 import { verifyFixtureEmail } from "./test-native-auth.mjs";
@@ -239,9 +239,15 @@ await scenario("D2", "Dashboard filters and filtered CSV export", async () => {
   await page.getByLabel("Recipient",{exact:true}).fill("Avery");
   const from = new Date().toISOString().slice(0, 10);
   await page.getByLabel("Created to").fill(from);
-  const response = await page.request.get(`${BASE_URL}/api/envelopes?search=${encodeURIComponent("QA browser parallel draft")}&status=all&folder=all&tag=all&recipient=Avery`);
-  const csv = await response.text();
-  if (response.status() !== 200 || !csv.includes("QA browser parallel draft")) throw new Error(`Filtered export failed (${response.status()}): ${csv}`);
+  const matching = page.getByRole("link", { name: "QA browser parallel draft", exact: true });
+  await matching.waitFor();
+  await shot(page, "D2");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("link", { name: "Export CSV", exact: true }).click(),
+  ]);
+  const csv = await readFile(await download.path(), "utf8");
+  if (!csv.includes("QA browser parallel draft") || csv.includes("QA browser sequential draft")) throw new Error("Export did not match the active filters");
 });
 
 await scenario("D3", "Contacts create, edit, delete, template, duplicate import", async () => {
@@ -660,10 +666,11 @@ await scenario("K1", "Phone menu opens, traps focus and restores trigger on Esca
   await page.keyboard.press("Enter");
   const nav = page.getByRole("dialog", {name:"Workspace menu"});
   await nav.waitFor();
-  await nav.getByRole("link", {name:"Overview"}).waitFor();
+  await nav.getByRole("link", { name: "Overview", exact: true }).waitFor();
   if (!await nav.evaluate(element => element.contains(document.activeElement))) throw new Error("Focus stayed behind the open menu");
   await page.keyboard.press("Tab");
   if (!await nav.evaluate(element => element.contains(document.activeElement))) throw new Error("Tab escaped the open menu");
+  await shot(page, "K1");
   await page.keyboard.press("Escape");
   await nav.waitFor({state:"hidden"});
   await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Toggle menu");
