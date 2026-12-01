@@ -9,11 +9,12 @@ import { randomUUID, createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
 import pg from 'pg';
+import {startAuthEmulator,nativeToken} from './test-native-auth.mjs';
 
 const exec = promisify(execFile);
 const COMPANY = 'aaca0000-0000-4000-8000-000000000001';
 async function main() {
-  const image = process.env.NEANDER_TEMPLATE_IMAGE, databaseUrl = process.env.NEANDER_TEMPLATE_TEST_DATABASE_URL, password = process.env.DEMO_PASSWORD;
+  const image = process.env.NEANDER_TEMPLATE_IMAGE, databaseUrl = process.env.NEANDER_TEMPLATE_TEST_DATABASE_URL, password = `Accord-fixture-${randomUUID()}`;
   assert.ok(image && databaseUrl && password, 'Use a built image and an explicitly disposable PostgreSQL database');
   assert.equal(process.env.DATABASE_URL, databaseUrl);
   const origin = new URL(process.env.BETTER_AUTH_URL);
@@ -21,10 +22,9 @@ async function main() {
   const name = `accord-check-${randomUUID().slice(0, 12)}`, directory = await mkdtemp(join(tmpdir(), 'accord-check-'));
   const bundle = join(directory, 'neander_environment'), runtimeDatabase = new URL(databaseUrl);
   if (process.platform === 'darwin' && ['127.0.0.1', 'localhost'].includes(runtimeDatabase.hostname)) runtimeDatabase.hostname = 'host.docker.internal';
-  const environment = { DATABASE_URL: runtimeDatabase.href, BETTER_AUTH_URL: origin.origin, BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET, COMPANY_SETUP_KEY: process.env.COMPANY_SETUP_KEY, DEMO_PASSWORD: password };
-  await writeFile(bundle, Object.entries(environment).map(([key, value]) => `${key}=${value}`).join('\n') + '\n', { mode: 0o644 });
+  const environment = { DATABASE_URL: runtimeDatabase.href, BETTER_AUTH_URL: origin.origin, BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET, COMPANY_SETUP_KEY: process.env.COMPANY_SETUP_KEY };
   const db = new pg.Client({ connectionString: databaseUrl });
-  let browser, connected = false;
+  let browser, authFixture, connected = false;
   async function ready() {
     for (let attempt = 0; attempt < 120; attempt++) {
       try { if ((await fetch(`${origin.origin}/api/health`)).ok) return; } catch {}
@@ -34,12 +34,18 @@ async function main() {
   }
   async function json(response, status = 200) { assert.equal(response.status(), status, await response.text()); return response.json(); }
   try {
+    authFixture = await startAuthEmulator();
+    Object.assign(environment,authFixture.runtimeEnvironment);
+    for(const email of ['admin@accord.test','sender@accord.test','viewer@accord.test']){
+      await authFixture.auth.createUser({email,password,emailVerified:true});
+    }
+    await writeFile(bundle,Object.entries(environment).map(([key,value])=>`${key}=${value}`).join('\n')+'\n',{mode:0o644});
     const networking = process.platform === 'linux' ? ['--network', 'host', '--env', `PORT=${origin.port || 80}`] : ['--publish', `127.0.0.1:${origin.port || 80}:8080`];
     await exec('docker', ['run', '--detach', '--name', name, '--mount', `type=bind,src=${bundle},dst=/run/secrets/neander_environment,readonly`, ...networking, image], { timeout: 60000 });
     await ready(); await db.connect(); connected = true;
-    const beforeHash = (await db.query('SELECT password FROM account a JOIN "user" u ON u.id=a.user_id WHERE u.email=$1', ['admin@accord.test'])).rows[0].password;
+    const before = (await db.query('SELECT id FROM "user" WHERE email=$1', ['admin@accord.test'])).rows[0].id;
     await exec('pnpm', ['db:seed'], { timeout: 60000 });
-    assert.equal((await db.query('SELECT password FROM account a JOIN "user" u ON u.id=a.user_id WHERE u.email=$1', ['admin@accord.test'])).rows[0].password, beforeHash);
+    assert.equal((await db.query('SELECT id FROM "user" WHERE email=$1', ['admin@accord.test'])).rows[0].id,before);
     await exec('pnpm', ['exec', 'playwright', 'install', ...(process.platform === 'linux' ? ['--with-deps'] : []), 'chromium'], { timeout: 180000, maxBuffer: 8 * 1024 * 1024 });
     browser = await chromium.launch();
     const context = await browser.newContext({ viewport: { width: 1600, height: 1050 } }), page = await context.newPage();
@@ -48,7 +54,7 @@ async function main() {
     await page.getByLabel('Email address', { exact: true }).fill('admin@accord.test');
     await page.getByLabel('Password', { exact: true }).fill(password);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await page.getByRole('heading', { name: 'Every signature. One place.', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
     await page.getByRole('link', { name: 'Studio services agreement', exact: false }).first().waitFor();
     const workspace = await json(await context.request.get(`${origin.origin}/api/workspace`));
     assert.equal(workspace.company.id, COMPANY); assert.equal(workspace.role, 'admin'); assert.equal(workspace.envelopes.length, 3);
@@ -91,7 +97,8 @@ async function main() {
     assert.equal((await fetch(`${origin.origin}/api/envelopes?visibility=archived`)).status, 401);
     for (const [email, role] of [['sender@accord.test', 'sender'], ['viewer@accord.test', 'read-only']]) {
       const isolated = await browser.newContext();
-      await json(await isolated.request.post(`${origin.origin}/api/auth/sign-in/email`, { headers: { origin: origin.origin }, data: { email, password } }));
+      const idToken=await nativeToken(authFixture.environment,email,password);
+      await json(await isolated.request.post(`${origin.origin}/api/auth/managed`, { headers: { origin: origin.origin }, data: { idToken } }));
       assert.equal((await json(await isolated.request.get(`${origin.origin}/api/workspace`))).role, role);
       assert.equal((await isolated.request.get(`${origin.origin}/api/manage/settings`)).status(), 403);
       if (role === 'read-only') assert.equal((await isolated.request.post(`${origin.origin}/api/envelopes`, { headers: { origin: origin.origin }, data: { title: 'Forbidden viewer write' } })).status(), 403);
@@ -100,7 +107,7 @@ async function main() {
     console.log('PASS: production image, browser login, fictional PDFs, archived UI/CSV, roles, repeat seed preservation and edit persistence after restart');
   } finally {
     await browser?.close(); if (connected) await db.end();
-    try { await exec('docker', ['rm', '--force', name], { timeout: 30000 }); } finally { await rm(directory, { recursive: true, force: true }); }
+    try { await exec('docker', ['rm', '--force', name], { timeout: 30000 }); } finally { await authFixture?.close(); await rm(directory, { recursive: true, force: true }); }
   }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
