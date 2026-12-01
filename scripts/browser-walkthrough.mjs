@@ -239,7 +239,7 @@ await scenario("D2", "Dashboard filters and filtered CSV export", async () => {
   await page.getByLabel("Recipient",{exact:true}).fill("Avery");
   const from = new Date().toISOString().slice(0, 10);
   await page.getByLabel("Created to").fill(from);
-  const matching = page.getByRole("link", { name: "QA browser parallel draft", exact: true });
+  const matching = page.getByRole("link", { name: "Open QA browser parallel draft", exact: true });
   await matching.waitFor();
   await shot(page, "D2");
   const [download] = await Promise.all([
