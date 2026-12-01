@@ -2,18 +2,26 @@ import { createCipheriv,createDecipheriv,createHash,createHmac,randomBytes,timin
 import { lookup } from "node:dns/promises";
 import { request } from "node:https";
 import ipaddr from "ipaddr.js";
-import { z } from "zod";
 import type { PoolClient } from "pg";
-import { transaction,getPool } from "./db";
+import { transaction } from "./db";
 import { hash,newToken } from "./crypto";
 import { fail } from "./errors";
-import { renderEmail, PRODUCT_NAME } from "./email-template";
+import { renderEmail } from "./email-template";
+import { authConfiguration } from "./auth";
+import { providerSend } from "./managed-mail";
+export { mailConfigured, providerSend } from "./managed-mail";
 
 function key(){if(!process.env.BETTER_AUTH_SECRET||process.env.BETTER_AUTH_SECRET.length<32)fail(503,"SECRET_REQUIRED","Configure the stable authentication secret before queuing private links.");return createHash('sha256').update(process.env.BETTER_AUTH_SECRET).digest();}
 export function seal(value:unknown){const iv=randomBytes(12),c=createCipheriv('aes-256-gcm',key(),iv),bytes=Buffer.concat([c.update(JSON.stringify(value)),c.final()]);return 'v1.'+Buffer.concat([iv,c.getAuthTag(),bytes]).toString('base64');}
 export function unseal<T=any>(value:string):T{if(!value.startsWith('v1.'))throw new Error('Unsupported encrypted queue format');const b=Buffer.from(value.slice(3),'base64'),d=createDecipheriv('aes-256-gcm',key(),b.subarray(0,12));d.setAuthTag(b.subarray(12,28));return JSON.parse(Buffer.concat([d.update(b.subarray(28)),d.final()]).toString());}
 export const escapeHtml=(value:string)=>value.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
-export function publicOrigin(){const u=new URL(process.env.BETTER_AUTH_URL??'http://localhost:3000');if(process.env.NODE_ENV==='production'&&u.protocol!=='https:')fail(503,"ORIGIN_REQUIRED","Configure the HTTPS public application origin.");return u.origin;}
+export function publicOrigin(){
+ const url=new URL(process.env.BETTER_AUTH_URL??"http://localhost:3000");
+ if(process.env.NODE_ENV==="production"&&url.protocol!=="https:"&&(!process.env.FIREBASE_AUTH_EMULATOR_HOST||!authConfiguration().emulatorUrl)){
+   fail(503,"ORIGIN_REQUIRED","Neander’s HTTPS application origin is unavailable.");
+ }
+ return url.origin;
+}
 export async function queueMail(c:PoolClient,v:{companyId:string;envelopeId?:string;recipientId?:string;kind:string;key:string;email:string;subject:string;text:string;tokenHash?:string;actionTokenId?:string;signingClaimId?:string}) {
  // Returns true only when a new job was queued (the event key dedupes repeats).
  return ((await c.query("INSERT INTO delivery_jobs(company_id,envelope_id,recipient_id,kind,event_key,payload) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(event_key) DO NOTHING",[v.companyId,v.envelopeId??null,v.recipientId??null,v.kind,v.key,seal(v)])).rowCount??0)>0;
@@ -78,26 +86,6 @@ export async function deliveryEligibility(c:PoolClient,job:any,payload:any):Prom
  if(payload.actionTokenId){const t=(await c.query('SELECT * FROM action_tokens WHERE id=$1 FOR UPDATE',[payload.actionTokenId])).rows[0];if(!t||t.used_at||new Date(t.expires_at).getTime()<=Date.now())return 'cancelled';if(t.kind==='invite'&&!(await c.query("SELECT 1 FROM memberships WHERE company_id=$1 AND user_id=$2 AND active=true AND role='admin'",[t.company_id,t.user_id])).rowCount)return 'cancelled';}
  return 'eligible';
 }
-export function mailProvider(){return process.env.RESEND_API_KEY?'resend':process.env.BREVO_API_KEY?'brevo':null;}
-export function mailConfigured(){return !!(mailProvider()&&process.env.EMAIL_FROM);}
-export async function providerSend(v:{email:string;subject:string;text:string;html:string;key:string;attachments?:any[]},transport:typeof fetch=fetch) {
- if(!mailConfigured())return {status:'not_configured',detail:'not delivered / provider not configured'};
- if(process.env.NODE_ENV!=='production'||process.env.EMAIL_DISPATCH_ENABLED!=='1')return {status:'disabled',detail:'not delivered / dispatch disabled'};
- // Synthetic QA addresses can never leave the app, even when production dispatch is enabled.
- if(v.email.toLowerCase().endsWith('.test'))return {status:'qa_blocked',detail:'not sent / .test test address'};
- const from=z.email().parse(process.env.EMAIL_FROM);
- try {
-  if(mailProvider()==='resend'){
-   // Resend keeps the Idempotency-Key for 24 h, so a retried job cannot send the same email twice.
-   const r=await transport('https://api.resend.com/emails',{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{authorization:`Bearer ${process.env.RESEND_API_KEY}`,'content-type':'application/json','idempotency-key':createHash('sha256').update(String(v.key)).digest('hex')},body:JSON.stringify({from:`${PRODUCT_NAME} <${from}>`,to:[v.email],subject:v.subject,text:v.text,html:v.html,...(v.attachments?{attachments:v.attachments.map((a:any)=>({filename:a.name,content:a.content}))}:{})})});
-   if(r.ok){const value=await r.json();if(!value?.id)return {status:'uncertain',detail:'Provider accepted without a message id; reconcile before resend'};return {status:'provider_accepted',detail:'Accepted by provider; inbox delivery unverified',providerId:String(value.id)};}
-   return {status:[409,429,500,503].includes(r.status)?'retry':'failed',detail:`Provider HTTP ${r.status}`};
-  }
-  const r=await transport('https://api.brevo.com/v3/smtp/email',{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{'api-key':process.env.BREVO_API_KEY!,'content-type':'application/json'},body:JSON.stringify({sender:{email:from},to:[{email:v.email}],subject:v.subject,textContent:v.text,htmlContent:v.html,headers:{idempotencyKey:createHash('sha256').update(String(v.key)).digest('hex').slice(0,32)},...(v.attachments?{attachment:v.attachments}:{})})});
-  if(r.ok){const value=await r.json();return {status:'provider_accepted',detail:'Accepted by provider; inbox delivery unverified',providerId:String(value.messageId??'')};}
-  return {status:r.status===429?'retry':'failed',detail:`Provider HTTP ${r.status}`};
- }catch{return {status:'uncertain',detail:'Provider outcome unknown; automatic retry stopped to prevent duplicate email'};}
-}
 export function signature(secret:string,timestamp:string,payload:string){return createHmac('sha256',secret).update(`${timestamp}.${payload}`).digest('hex');}
 export function verifyWebhook(secret:string,timestamp:string,payload:string,digest:string,now=Date.now()) {
  if(!/^\d{10}$/.test(timestamp)||Math.abs(now/1000-Number(timestamp))>300||!/^[a-f0-9]{64}$/.test(digest))return false;
@@ -123,7 +111,7 @@ async function scheduleJobs(c:PoolClient){
  for(const j of candidates){if(j.reminder_days===0)continue;const p=unseal(j.payload);if(await queueMail(c,{...p,subject:`Reminder: ${String(p.subject).replace(/^Reminder: /,'')}`,kind:'reminder',key:`scheduled:${j.recipient_id}:${new Date().toISOString().slice(0,10)}`}))result.reminders++;}
  return result;
 }
-export async function runJobs(transport:typeof fetch=fetch){
+export async function runJobs(transport?:Parameters<typeof providerSend>[1]){
  {
   // No session-level lock: with a transaction-pooling proxy (Neon pooler) a session advisory lock can stay held
   // on a pooled backend and block every later run. The periodic step takes a transaction-scoped lock (released
@@ -158,4 +146,4 @@ export async function runJobs(transport:typeof fetch=fetch){
   await transaction(c=>c.query('INSERT INTO job_runs(result) VALUES($1)',[JSON.stringify(result)]));return result;
  }
 }
-export function authenticateTick(req:Request){const secret=process.env.JOB_TICK_SECRET;if(!secret||secret.length<32)fail(503,'SCHEDULER_NOT_CONFIGURED','Configure a private JOB_TICK_SECRET before enabling the external scheduler.');const value=req.headers.get('authorization')??'',expected=`Bearer ${secret}`;if(value.length!==expected.length||!timingSafeEqual(Buffer.from(value),Buffer.from(expected)))fail(401,'JOB_UNAUTHORIZED','Scheduler authentication failed.');}
+export function authenticateTick(req:Request){const secret=process.env.ACCORD_JOB_SECRET;if(!secret||secret.length<32)fail(503,'SCHEDULER_NOT_CONFIGURED','Neander managed job authentication is unavailable.');const value=req.headers.get('authorization')??'',expected=`Bearer ${secret}`;if(value.length!==expected.length||!timingSafeEqual(Buffer.from(value),Buffer.from(expected)))fail(401,'JOB_UNAUTHORIZED','Scheduler authentication failed.');}

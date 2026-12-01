@@ -6,7 +6,7 @@ description: |
 
   Accord is a company e-signature workspace with PDF field placement, sequential or parallel routing, and signed PDFs with evidence receipts. Preview and send up to 25 separate envelopes from a single-signer template, share a signing link that verifies each visitor’s email, or send a PDF-only completion copy to a non-signer.
 
-  Explore fictional agreements, contacts and an archived envelope. DOCX conversion supports basic text, table grids and explicit page breaks. Upload a PDF when exact document presentation is required. Email delivery requires a configured sender and job runner. Webhooks use your own endpoint.
+  Explore fictional agreements, contacts and an archived envelope. DOCX conversion supports basic text, table grids and explicit page breaks. Upload a PDF when exact document presentation is required. Neander provides managed staff identity, email delivery and scheduled jobs. Optional webhooks use your endpoint.
 category: Documents & E-signatures
 best_for: Small teams preparing agreements and managing document signatures
 features:
@@ -22,9 +22,9 @@ features:
 included:
   - E-signature application
   - PostgreSQL migrations
-  - Fictional agreements, contacts and staff accounts
+  - Fictional agreements, contacts and staff records for verification
   - Email layouts for signing requests, verification and completion copies
-  - Email, scheduler and DOCX limitations guide
+  - Managed launch and DOCX limitations guide
 thumbnail: .neander/thumbnail.png
 screenshots:
   - .neander/screenshots/bulk-send.png

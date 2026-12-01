@@ -77,3 +77,9 @@ export const signingLinkClaims=pgTable("signing_link_claims",{
   envelopeId:uuid("envelope_id").unique().references(()=>envelopes.id),
   createdAt:created(),
 },t=>[index("signing_claim_link_email").on(t.linkId,t.email)]);
+
+export const staffIdentities=pgTable("staff_identities",{
+  userId:text("user_id").primaryKey().references(()=>user.id),
+  tenantId:text("tenant_id").notNull(),
+  providerUid:text("provider_uid").notNull(),
+},t=>[uniqueIndex("staff_identity_native_user").on(t.tenantId,t.providerUid)]);

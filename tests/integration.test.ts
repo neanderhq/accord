@@ -1,10 +1,11 @@
 import { before, after, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID, randomBytes } from "node:crypto";
-import { hashPassword } from "better-auth/crypto";
 import { PDFDocument, degrees, PDFName } from "pdf-lib";
 import { getPool, transaction } from "../server/db";
-import { getAuth } from "../server/auth";
+import { tenantAuth } from "../server/auth";
+import { nativeToken } from "../scripts/test-native-auth.mjs";
+import { DELETE as signOutRoute, POST as staffSignInRoute } from "../app/api/auth/managed/route";
 import { hash,newToken } from "../server/crypto";
 import { syntheticPdf } from "../server/pdf";
 import * as workflow from "../server/workflow";
@@ -34,23 +35,26 @@ let suffix="";
 let portrait:Buffer,rotated:Buffer;
 let cookie="";
 async function signIn(user:Principal&{email:string}) {
- const result=await getAuth().handler(new Request(origin+"/api/auth/sign-in/email",{method:"POST",headers:{origin,"content-type":"application/json","x-forwarded-for":user.userId},body:JSON.stringify({email:user.email,password,rememberMe:false})}));
- assert.equal(result.status,200,await result.clone().text());return result.headers.getSetCookie().map(v=>v.split(";")[0]).filter(v=>!v.endsWith("=")).join("; ");
+ const idToken=await nativeToken(process.env,user.email,password);
+ const result=await staffSignInRoute(new Request(origin+"/api/auth/managed",{method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({idToken})}));
+ assert.equal(result.status,200,await result.clone().text());
+ return result.headers.getSetCookie()[0].split(";")[0];
 }
 before(async()=>{
  const pool=getPool();
  const ready=await pool.query("SELECT EXISTS(SELECT 1 FROM pg_trigger WHERE tgname='completion_consistency' AND NOT tgisinternal) AS ready");assert.ok(ready.rows[0].ready,"Apply pnpm db:migrate, including 0002_completion_integrity, before integration tests.");
- const encoded=await hashPassword(password);suffix=randomUUID();
+ suffix=randomUUID();
  await transaction(async c=>{
   for(const group of ["a","b"]){const companyId=randomUUID();await c.query("INSERT INTO companies(id,name) VALUES($1,$2)",[companyId,`Synthetic integration ${group} ${suffix}`]);
    for(const role of ["admin","sender","read-only","removed","other-sender"]){const userId=randomUUID(),memberId=randomUUID(),email=`${role}.${group}.${suffix}@qa.test`;
     await c.query('INSERT INTO "user"(id,name,email,email_verified) VALUES($1,$2,$3,true)',[userId,`Synthetic ${role}`,email]);
-    await c.query("INSERT INTO account(id,account_id,provider_id,user_id,password,updated_at) VALUES($1,$2,'credential',$2,$3,now())",[randomUUID(),userId,encoded]);
+    await c.query("INSERT INTO account(id,account_id,provider_id,user_id,password,updated_at) VALUES($1,$2,'credential',$2,$3,now())",[randomUUID(),userId,"fixture-historical-hash"]);
     await c.query("INSERT INTO memberships(id,company_id,user_id,role) VALUES($1,$2,$3,$4)",[memberId,companyId,userId,["removed","other-sender"].includes(role)?"sender":role]);
     users[`${group}:${role}`]={companyId,userId,email,memberId,ip:"127.0.0.1",ua:"Synthetic integration test"};
    }
   }
  });
+ for(const fixture of Object.values(users)){await tenantAuth().createUser({email:fixture.email,password,emailVerified:true});}
  portrait=await syntheticPdf("SYNTHETIC integration agreement");const p=await PDFDocument.create(),page=p.addPage([700,900]);page.setCropBox(30,40,600,800);page.setRotation(degrees(90));page.drawText("SYNTHETIC integration schedule",{x:60,y:700,size:12});rotated=Buffer.from(await p.save());
 });
 after(async()=>{await getPool().end();});
@@ -116,17 +120,24 @@ async function realDocx(text:string){
  const content=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>`;
  return Buffer.from(zipSync({"[Content_Types].xml":strToU8(content),"word/document.xml":strToU8(document)},{level:0}));
 }
-test("real credential login, persisted cookie, tamper/CSRF/session-expiry denials through HTTP routes",async()=>{
- const a=getAuth();
- const sign=await a.handler(new Request(origin+"/api/auth/sign-in/email",{method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({email:sender().email,password,rememberMe:false})}));assert.equal(sign.status,200,await sign.clone().text());
- cookie=sign.headers.getSetCookie().map(v=>v.split(";")[0]).filter(v=>!v.endsWith("=")).join("; ");assert.ok(cookie.includes("session_token"));
+test("native login preserves legacy owner ID and denies tampered, revoked and cross-origin sessions",async()=>{
+ cookie=await signIn(sender());
+ assert.match(cookie,/^accord[.].+[.]session=/);
  const anonymous=await workspaceRoute(new Request(origin+"/api/workspace"));assert.equal(anonymous.status,401);
- const response=await workspaceRoute(new Request(origin+"/api/workspace",{headers:{cookie}}));assert.equal(response.status,200);assert.equal((await response.json()).userId,sender().userId);
- assert.ok((await getPool().query("SELECT 1 FROM session WHERE user_id=$1",[sender().userId])).rowCount);
- const forgedCookie=cookie.replace(/session_token=(.)/,(_match,character)=>`session_token=${character==="X"?"Y":"X"}`);assert.notEqual(forgedCookie,cookie);
- const forged=await workspaceRoute(new Request(origin+"/api/workspace",{headers:{cookie:forgedCookie}}));assert.equal(forged.status,401);
- const csrf=await a.handler(new Request(origin+"/api/auth/sign-out",{method:"POST",headers:{cookie,origin:"https://attacker.invalid","content-type":"application/json"},body:"{}"}));assert.equal(csrf.status,403);
- await getPool().query("UPDATE session SET expires_at=now()-interval '1 day' WHERE user_id=$1",[sender().userId]);assert.equal((await workspaceRoute(new Request(origin+"/api/workspace",{headers:{cookie}}))).status,401);
+ const workspace=(value:string)=>workspaceRoute(new Request(origin+"/api/workspace",{headers:{cookie:value}}));
+ const response=await workspace(cookie);assert.equal(response.status,200);assert.equal((await response.json()).userId,sender().userId);
+ const session=(await getPool().query("SELECT id,token FROM session WHERE user_id=$1",[sender().userId])).rows[0];
+ assert.equal(session.id,hash(cookie.split("=")[1]));assert.equal(session.token,session.id);
+ const forgedCookie=cookie.replace(/session=(.)/,(_match,character)=>`session=${character==="X"?"Y":"X"}`);
+ assert.notEqual(forgedCookie,cookie);assert.equal((await workspace(forgedCookie)).status,401);
+ const csrf=await signOutRoute(new Request(origin+"/api/auth/managed",{method:"DELETE",headers:{cookie,origin:"https://foreign.example"}}));
+ assert.equal(csrf.status,403);
+ const identity=await tenantAuth().getUserByEmail(sender().email);
+ await tenantAuth().updateUser(identity.uid,{disabled:true});
+ try{assert.equal((await workspace(cookie)).status,401);}
+ finally{await tenantAuth().updateUser(identity.uid,{disabled:false});}
+ const signedOut=await signOutRoute(new Request(origin+"/api/auth/managed",{method:"DELETE",headers:{cookie,origin}}));
+ assert.equal(signedOut.status,200);assert.equal((await workspace(cookie)).status,401);
 });
 test("two PDFs / two recipients: sequential turn, codes, explicit consent, required fields, immutable originals and real output hashes",async()=>{
  const f=await sent("sequential",true);
@@ -231,7 +242,7 @@ test("durable scheduler expires envelopes and queues honest reminder mail",async
  assert.equal(envelope.state,"expired");
  assert.ok(envelope.events.some(v=>v.event==="expired"&&v.actor==="scheduler"));
  assert.equal((await getPool().query("SELECT status,last_error FROM delivery_jobs WHERE id=$1",[reminder.id])).rows[0].status,"not_configured");
- assert.equal((await getPool().query("SELECT last_error FROM delivery_jobs WHERE id=$1",[reminder.id])).rows[0].last_error,"not delivered / provider not configured");
+ assert.equal((await getPool().query("SELECT last_error FROM delivery_jobs WHERE id=$1",[reminder.id])).rows[0].last_error,"Neander managed email is not provisioned");
 });
 test("recipient document IDs and completion output IDs cannot cross envelopes; request limits enforced durably",async()=>{
  const f=await sent("parallel"),other=await sent("parallel");await denied(workflow.signingDocument(f.access[0],other.e.documents[0].id),"NOT_FOUND");
@@ -259,7 +270,7 @@ test("STEP 2 features: contact import, reusable template, real DOCX conversion, 
  const bFields=fields.filter(v=>v.recipientId===rs[1].id);await workflow.consent(b);const result=await workflow.submit(b,{idempotencyKey:randomUUID(),values:Object.fromEntries(bFields.map(v=>[v.id,"Jordan Lee"] as [string,string]))});assert.equal(result.state,"completed");
  const completed=await workflow.getEnvelope(sender(),e.id);assert.equal(completed.outputs.length,3);
  const log=await f.deliveryLog(admin());const mailJob=log.mail.find(v=>v.envelope_id===e.id);assert.ok(mailJob);
- assert.equal(mailJob.status,"not_configured");assert.equal(mailJob.last_error,"not delivered / provider not configured");
+ assert.equal(mailJob.status,"not_configured");assert.equal(mailJob.last_error,"Neander managed email is not provisioned");
  await denied(f.retryDelivery(admin(),{id:mailJob.id,kind:"mail"}),"RETRY_UNSAFE");
 });
 
@@ -461,12 +472,12 @@ test("configured delivery attempts record acceptance, definite failure, and retr
   const source=await oneSignerTemplate();
   const [link]=await managePublication(admin(),{action:"publish",templateId:source.template.id,title:"Synthetic provider check"});
   const fixture=await makeDraft("parallel");
-  const settings=["NODE_ENV","EMAIL_DISPATCH_ENABLED","RESEND_API_KEY","EMAIL_FROM","BETTER_AUTH_URL","WEBHOOK_DISPATCH_ENABLED"];
+  const settings=["NODE_ENV","AWS_REGION","NEANDER_EMAIL_FROM","AWS_SES_CONFIGURATION_SET","BETTER_AUTH_URL","WEBHOOK_DISPATCH_ENABLED"];
   const saved=Object.fromEntries(settings.map(key=>[key,process.env[key]]));
   try {
-    Object.assign(process.env,{NODE_ENV:"production",EMAIL_DISPATCH_ENABLED:"0",BETTER_AUTH_URL:"https://accord.example.test",WEBHOOK_DISPATCH_ENABLED:"0"});
+    Object.assign(process.env,{NODE_ENV:"production",BETTER_AUTH_URL:"https://accord.example.test",WEBHOOK_DISPATCH_ENABLED:"0"});
     await denied(requestSigningVerification(link.id,{name:"Fictional",email:"fictional@example.com"},{}),"VERIFICATION_DELIVERY_UNAVAILABLE");
-    Object.assign(process.env,{EMAIL_DISPATCH_ENABLED:"1",RESEND_API_KEY:"controlled-provider-fixture",EMAIL_FROM:"signed@example.com"});
+    Object.assign(process.env,{AWS_REGION:"ap-south-1",AWS_SES_CONFIGURATION_SET:"fixture",NEANDER_EMAIL_FROM:"signed@example.com"});
     const request=await requestSigningVerification(link.id,{name:"Fictional",email:"fictional@example.com"},{});
     const queued=await claimToken(request.receipt);
     assert.equal((await signingVerificationStatus(request.receipt!,{})).status,"pending");
@@ -486,15 +497,16 @@ test("configured delivery attempts record acceptance, definite failure, and retr
     const batch=await bulkConfirm(sender(),{templateId,csv,fingerprint:preview.fingerprint,requestKey:randomUUID()});
     const selected=(await getPool().query("SELECT id,event_key FROM delivery_jobs WHERE id=$1 OR (envelope_id=$2 AND kind='external_completion_copy') OR (envelope_id=$3 AND kind='signing_request')",[queued.job.id,e.id,batch.entries[0].envelope_id])).rows;
     assert.equal(selected.length,3);
-    const responseByAddress:Record<string,number>={"fictional@example.com":422,"copy@example.com":200,"reject@example.com":429};
+    const resultByAddress:Record<string,string>={"fictional@example.com":"MessageRejected","copy@example.com":"accepted","reject@example.com":"TooManyRequestsException"};
     const seen=new Set<string>();
-    const transport:typeof fetch=async(url,init)=>{
-      assert.equal(url,"https://api.resend.com/emails");
-      const [address]=JSON.parse(String(init?.body)).to;
-      assert.ok(address in responseByAddress);
-      assert.match(new Headers(init?.headers).get("idempotency-key")??"",/^[a-f0-9]{64}$/);
+    const transport:NonNullable<Parameters<typeof automation.runJobs>[0]>=async command=>{
+      const [address]=command.input.Destination?.ToAddresses??[];
+      assert.ok(address in resultByAddress);
+      assert.equal(command.input.ConfigurationSetName,"fixture");
       seen.add(address);
-      return Response.json({id:"controlled-message"},{status:responseByAddress[address]});
+      const status=resultByAddress[address];
+      if(status!=="accepted")throw Object.assign(new Error("SES fixture rejection"),{name:status});
+      return {MessageId:"controlled-message"};
     };
     // Pick the three new jobs ahead of legacy fixture mail in the isolated integration database.
     await getPool().query("UPDATE delivery_jobs SET created_at='2000-01-01',next_at=now() WHERE id=ANY($1::uuid[])",[selected.map(row=>row.id)]);

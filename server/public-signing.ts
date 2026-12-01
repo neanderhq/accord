@@ -104,7 +104,7 @@ export async function requestSigningVerification(input:string,body:unknown,visit
   await consumeLimit(`public-signing-email:${id}:${v.email}`,3);
   return transaction(async c=>{
     const {link}=await currentPublication(c,id,visitor);
-    if(!synthetic&&(!mailConfigured()||process.env.NODE_ENV!=="production"||process.env.EMAIL_DISPATCH_ENABLED!=="1")){
+    if(!synthetic&&!mailConfigured()){
       fail(503,"VERIFICATION_DELIVERY_UNAVAILABLE","Verification email is unavailable. Try again later or contact the sender.");
     }
     const pending=(await c.query(

@@ -97,7 +97,6 @@ export async function bulkPreview(p: Principal, input: unknown) {
 export function deliveryStatus(status: string | null) {
   if (status && status !== "pending") return status;
   if (!mailConfigured()) return "not_configured";
-  if (process.env.NODE_ENV !== "production" || process.env.EMAIL_DISPATCH_ENABLED !== "1") return "disabled";
   return status ?? "pending";
 }
 

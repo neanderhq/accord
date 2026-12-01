@@ -1,6 +1,7 @@
 import nextEnv from '@next/env';
 import pg from 'pg';
 import { spawnSync } from 'node:child_process';
+import { startAuthEmulator } from './test-native-auth.mjs';
 nextEnv.loadEnvConfig(process.cwd());
 if(!process.env.DATABASE_URL||process.env.TEAM_ESIGN_DEV_DATABASE!=='1'||process.env.NODE_ENV==='production') {
  console.error('INTEGRATION_SETUP_REQUIRED: supply an isolated development DATABASE_URL and TEAM_ESIGN_DEV_DATABASE=1 through the environment card; apply pnpm db:migrate first. No integration tests ran. No fallback database is started.');
@@ -17,8 +18,15 @@ if(!process.env.DATABASE_URL||process.env.TEAM_ESIGN_DEV_DATABASE!=='1'||process
  finally{await client.end();}
  if(!ready)process.exitCode=2;
  else{
-  const result=spawnSync(process.execPath,['--import','tsx','--test','--test-concurrency=1','tests/integration.test.ts'],{stdio:'inherit',env:process.env});
-  if(result.status!==0) process.exitCode=result.status??1;
-  else {const setup=spawnSync(process.execPath,['--import','tsx','--test','tests/company-setup.integration.test.ts'],{stdio:'inherit',env:process.env});process.exitCode=setup.status??1;}
+  const auth=await startAuthEmulator();
+  try {
+   const env={...process.env,...auth.environment};
+   const result=spawnSync(process.execPath,['--import','tsx','--test','--test-concurrency=1','tests/integration.test.ts'],{stdio:'inherit',env});
+   if(result.status!==0)process.exitCode=result.status??1;
+   else {
+    const setup=spawnSync(process.execPath,['--import','tsx','--test','tests/company-setup.integration.test.ts'],{stdio:'inherit',env});
+    process.exitCode=setup.status??1;
+   }
+  } finally {await auth.close();}
  }
 }
