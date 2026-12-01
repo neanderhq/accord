@@ -122,10 +122,11 @@ export async function requestSigningVerification(input:string,body:unknown,visit
       `INSERT INTO signing_link_claims(link_id,name,email,token_hash,expires_at)
         VALUES($1,$2,$3,$4,clock_timestamp()+interval '15 minutes') RETURNING id`,[id,v.name,v.email,digest],
     )).rows[0];
+    const actionUrl=`${publicOrigin()}/start/verify/${token}`;
     await queueMail(c,{companyId:link.company_id,kind:"signing_start_verification",
       key:`signing-start:${claim.id}`,email:v.email,tokenHash:digest,signingClaimId:claim.id,
       subject:"Verify your email to start signing",
-      text:`Confirm your email within 15 minutes: ${publicOrigin()}/start/verify/${token}`});
+      text:`Confirm your email within 15 minutes: ${actionUrl}`,actionUrl});
     return {status:synthetic?"verification_only":"pending",receipt:claim.id as string};
   });
 }
