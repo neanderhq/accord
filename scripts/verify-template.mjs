@@ -62,6 +62,17 @@ async function main() {
     assert.ok(archived && draft); assert.equal(draft.document_count, 2);
     const capture = process.env.ACCORD_CAPTURE_DIRECTORY;
     if (capture) { await mkdir(join(capture, 'screenshots'), { recursive: true }); await page.screenshot({ path: join(capture, 'thumbnail.png') }); }
+    await page.goto(`${origin.origin}/settings/email-jobs`);
+    for (const [width,height] of [[1440,900],[820,900],[375,812],[1280,600],[375,600]]) {
+      await page.setViewportSize({width,height});
+      await page.getByRole('link', {name:'Download recovery export'}).waitFor();
+      assert.equal(await page.getByText('Recent job runs', {exact:true}).count(),0);
+      assert.equal(await page.getByText('No job runs yet.', {exact:true}).count(),0);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+      if (capture) await page.screenshot({path:join(capture,'screenshots',`email-jobs-${width}x${height}.png`)});
+    }
+    await page.setViewportSize({width:1600,height:1050});
+    await page.goto(origin.origin);
     await page.getByRole('combobox', { name: 'Show', exact: true }).click();
     await page.getByRole('option', { name: 'Archived envelopes', exact: true }).click();
     await page.getByRole('link', { name: archived.title, exact: false }).first().waitFor();

@@ -234,7 +234,7 @@ test("durable scheduler expires envelopes and queues honest reminder mail",async
   await c.query("UPDATE delivery_jobs SET created_at=now()-interval '4 days' WHERE envelope_id=$1 AND kind IN ('signing_request','link_reissue')",[reminderSeed.e.id]);
  });
  const otherAdmin=users["b:admin"];
- const previousRuns=(await f.deliveryLog(otherAdmin)).runs;
+ const previousRuns=(await getPool().query("SELECT count(*)::int AS count FROM job_runs")).rows[0].count;
  await automation.runJobs();
  const reminder=(await getPool().query("SELECT * FROM delivery_jobs WHERE envelope_id=$1 AND recipient_id=$2 AND kind='reminder'",[reminderSeed.e.id,reminderSeed.rs[0].id])).rows[0];
  assert.ok(reminder);
@@ -242,7 +242,9 @@ test("durable scheduler expires envelopes and queues honest reminder mail",async
  await automation.runJobs();
  const envelope=await workflow.getEnvelope(seed.owner,seed.e.id);
  assert.equal(envelope.state,"expired");
- assert.deepEqual((await f.deliveryLog(otherAdmin)).runs,previousRuns);
+ const storedRuns=(await getPool().query("SELECT count(*)::int AS count FROM job_runs")).rows[0].count;
+ assert.ok(storedRuns>previousRuns);
+ assert.deepEqual((await f.deliveryLog(otherAdmin)).runs,[]);
  assert.ok(envelope.events.some(v=>v.event==="expired"&&v.actor==="scheduler"));
  assert.equal((await getPool().query("SELECT status,last_error FROM delivery_jobs WHERE id=$1",[reminder.id])).rows[0].status,"not_configured");
  assert.equal((await getPool().query("SELECT last_error FROM delivery_jobs WHERE id=$1",[reminder.id])).rows[0].last_error,"Neander managed email is not provisioned");
