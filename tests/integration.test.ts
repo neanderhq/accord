@@ -197,6 +197,9 @@ test("signer output listings preserve PDFs and expose only verified, projected l
   const f=await sent("parallel");
   const actor=`recipient:${f.rs[0].id}`,field=f.fields.find(field=>field.recipientId===f.rs[0].id)!.id;
   const privateStaffNote="Synthetic legacy staff note",idempotencyKey=randomUUID();
+  const consentText="Synthetic legacy consent";
+  const consent={textVersion:"electronic-consent-v1",text:consentText,textSha256:hash(consentText),typedSignature:true};
+  const documentAccess={documentId:f.e.documents[0].id};
   const bytes=Buffer.from(JSON.stringify({
    format:sample==="unknown-format"?"Different evidence format":"Accord evidence v1",
    envelopeId:f.e.id,title:f.e.title,completedAt,routing:"parallel",
@@ -205,6 +208,8 @@ test("signer output listings preserve PDFs and expose only verified, projected l
    recipients:f.rs.map(r=>({id:r.id,name:r.name,email:r.email,consent_at:completedAt,signed_at:completedAt})),
    events:[
     {id:randomUUID(),actor,event:"viewed",created_at:completedAt,ip,ua},
+    {id:randomUUID(),actor,event:"consent",created_at:completedAt,data:{...consent,internalNote:privateStaffNote}},
+    {id:randomUUID(),actor,event:"document_accessed",created_at:completedAt,data:{...documentAccess,internalNote:privateStaffNote}},
     {id:randomUUID(),actor:admin().userId,event:"staff_note",created_at:completedAt,data:{note:privateStaffNote}},
     {id:randomUUID(),actor,event:"signed",created_at:completedAt,data:{
      fields:[sample==="wrong-field-type"?{value:field}:field],idempotencyKey,
@@ -233,8 +238,10 @@ test("signer output listings preserve PDFs and expose only verified, projected l
    assert.equal(hash(download.bytes),listedReceipt.sha256);
    assert.equal(download.bytes.length,listedReceipt.size);
    const events=JSON.parse(download.bytes.toString()).events;
-   assert.deepEqual(events.map((event:{event:string})=>event.event),["viewed","signed"]);
-   assert.deepEqual(events[1].data,{fields:[field]});
+   assert.deepEqual(events.map((event:{event:string})=>event.event),["viewed","consent","document_accessed","signed"]);
+   assert.deepEqual(events[1].data,consent);
+   assert.deepEqual(events[2].data,documentAccess);
+   assert.deepEqual(events[3].data,{fields:[field]});
    assert.ok(!download.bytes.includes(ip));
    assert.ok(!download.bytes.includes(ua));
    assert.ok(!download.bytes.includes(privateStaffNote));
