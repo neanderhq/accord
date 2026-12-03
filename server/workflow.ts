@@ -265,19 +265,21 @@ function projectReceipt(receipt:Receipt) {
   });
   return receiptBytes({...receipt,events});
 }
-function signerReceipt<T extends {bytes:Buffer;sha256:string}>(output:T):T|null {
+function signerReceipt<T extends {bytes:Buffer;sha256:string}>(output:T,envelopeId:string):T|null {
   if(hash(output.bytes)!==output.sha256) return null;
   // Keep the staff evidence immutable and project it only for signer downloads.
   try {
-    const bytes=projectReceipt(storedReceipt.parse(JSON.parse(output.bytes.toString())));
+    const receipt=storedReceipt.parse(JSON.parse(output.bytes.toString()));
+    if(receipt.envelopeId!==envelopeId) return null;
+    const bytes=projectReceipt(receipt);
     return {...output,bytes,sha256:hash(bytes)};
   } catch(error) {
     if(error instanceof SyntaxError||error instanceof z.ZodError) return null;
     throw error;
   }
 }
-function completionOutput<T extends {kind:string;bytes:Buffer;sha256:string}>(output:T) {
-  const readable=output.kind==="receipt"?signerReceipt(output):hash(output.bytes)===output.sha256?output:null;
+function completionOutput<T extends {kind:string;bytes:Buffer;sha256:string}>(output:T,envelopeId:string) {
+  const readable=output.kind==="receipt"?signerReceipt(output,envelopeId):hash(output.bytes)===output.sha256?output:null;
   if(!readable) fail(500,"INTEGRITY_FAILED","Stored file verification failed.");
   return readable;
 }
@@ -343,7 +345,7 @@ export async function completionView(a:Access,outputId?:string) {
         WHERE envelope_id=$1 AND ($2=false OR kind='signed_pdf') ORDER BY created_at,id`,[e.id,!!copy]);
       const outputs=rows.flatMap(({bytes,...output})=>{
         if(output.kind!=="receipt") return [output];
-        const receipt=signerReceipt({sha256:output.sha256,bytes});
+        const receipt=signerReceipt({sha256:output.sha256,bytes},e.id);
         return receipt?[{...output,sha256:receipt.sha256,size:receipt.bytes.length}]:[];
       });
       return {title:e.title,pdfsOnly:!!copy,outputs};
@@ -351,7 +353,7 @@ export async function completionView(a:Access,outputId?:string) {
     const stored=(await c.query(`SELECT name,bytes,sha256,kind FROM outputs
       WHERE id=$1 AND envelope_id=$2 AND ($3=false OR kind='signed_pdf')`,[id(outputId),e.id,!!copy])).rows[0];
     if(!stored)fail(404,"NOT_FOUND","File not found.");
-    const d=completionOutput(stored);
+    const d=completionOutput(stored,e.id);
     await audit(c,e,{...a,userId:copy?"completion-copy":`completion:${signer.id}`},"completion_downloaded",{outputId,sha256:d.sha256});
     return d;
   });

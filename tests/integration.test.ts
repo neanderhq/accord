@@ -201,8 +201,10 @@ test("two PDFs / two recipients: sequential turn, codes, explicit consent, requi
 test("signer output listings preserve PDFs and expose only verified, projected legacy receipts",async()=>{
  const completedAt=new Date().toISOString(),ip="192.0.2.41",ua="Synthetic legacy signer";
  let receiptFromAnotherEnvelope:string|undefined;
- for(const sample of ["valid","wrong-digest","unknown-format","wrong-field-type"]){
+ let anotherEnvelopeId:string|undefined;
+ for(const sample of ["valid","wrong-digest","unknown-format","wrong-field-type","wrong-envelope"]){
   const f=await sent("parallel");
+  anotherEnvelopeId??=f.e.id;
   const actor=`recipient:${f.rs[0].id}`,field=f.fields.find(field=>field.recipientId===f.rs[0].id)!.id;
   const privateStaffNote="Synthetic legacy staff note",idempotencyKey=randomUUID();
   const consentText="Synthetic legacy consent";
@@ -210,7 +212,7 @@ test("signer output listings preserve PDFs and expose only verified, projected l
   const documentAccess={documentId:f.e.documents[0].id};
   const bytes=Buffer.from(JSON.stringify({
    format:sample==="unknown-format"?"Different evidence format":"Accord evidence v1",
-   envelopeId:f.e.id,title:f.e.title,completedAt,routing:"parallel",
+   envelopeId:sample==="wrong-envelope"?anotherEnvelopeId:f.e.id,title:f.e.title,completedAt,routing:"parallel",
    documents:f.e.documents.map(d=>({documentId:d.id,name:d.name,originalSha256:d.sha256,
     completedSha256:d.sha256,completedBytes:d.size})),
    recipients:f.rs.map(r=>({id:r.id,name:r.name,email:r.email,consent_at:completedAt,signed_at:completedAt})),
