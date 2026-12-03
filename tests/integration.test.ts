@@ -200,6 +200,7 @@ test("two PDFs / two recipients: sequential turn, codes, explicit consent, requi
 });
 test("signer output listings preserve PDFs and expose only verified, projected legacy receipts",async()=>{
  const completedAt=new Date().toISOString(),ip="192.0.2.41",ua="Synthetic legacy signer";
+ let receiptFromAnotherEnvelope:string|undefined;
  for(const sample of ["valid","wrong-digest","unknown-format","wrong-field-type"]){
   const f=await sent("parallel");
   const actor=`recipient:${f.rs[0].id}`,field=f.fields.find(field=>field.recipientId===f.rs[0].id)!.id;
@@ -218,6 +219,7 @@ test("signer output listings preserve PDFs and expose only verified, projected l
     {id:randomUUID(),actor,event:"consent",created_at:completedAt,data:{...consent,internalNote:privateStaffNote}},
     {id:randomUUID(),actor,event:"document_accessed",created_at:completedAt,data:{...documentAccess,internalNote:privateStaffNote}},
     {id:randomUUID(),actor:admin().userId,event:"staff_note",created_at:completedAt,data:{note:privateStaffNote}},
+    {id:randomUUID(),actor:admin().userId,event:"viewed",created_at:completedAt},
     {id:randomUUID(),actor,event:"signed",created_at:completedAt,data:{
      fields:[sample==="wrong-field-type"?{value:field}:field],idempotencyKey,
     }},
@@ -235,6 +237,8 @@ test("signer output listings preserve PDFs and expose only verified, projected l
   });
   const links=await workflow.verificationLinks(f.owner,f.e.id,"complete"),token=links.links[0].path.split("/").at(-1)!;
   const access={token,ip:"127.0.0.1"};
+  if(receiptFromAnotherEnvelope)await denied(workflow.completionView(access,receiptFromAnotherEnvelope),"NOT_FOUND");
+  receiptFromAnotherEnvelope??=receipt;
   const listing=await workflow.completionView(access) as {outputs:{id:string;kind:string;size:number;sha256:string}[]};
   assert.equal(listing.outputs.filter(o=>o.kind==="signed_pdf").length,2);
   const listedReceipt=listing.outputs.find(o=>o.id===receipt);
@@ -246,6 +250,7 @@ test("signer output listings preserve PDFs and expose only verified, projected l
    assert.equal(download.bytes.length,listedReceipt.size);
    const events=JSON.parse(download.bytes.toString()).events;
    assert.deepEqual(events.map((event:{event:string})=>event.event),["viewed","consent","document_accessed","signed"]);
+   assert.ok(events.every((event:{actor:string})=>event.actor===actor));
    assert.deepEqual(events[1].data,consent);
    assert.deepEqual(events[2].data,documentAccess);
    assert.deepEqual(events[3].data,{fields:[field]});

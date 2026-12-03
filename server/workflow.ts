@@ -249,7 +249,9 @@ function receiptBytes({envelopeId,title,completedAt,routing,documents,recipients
   },null,2));
 }
 function projectReceipt(receipt:Receipt) {
+  const recipientActors=new Set(receipt.recipients.map(({id})=>`recipient:${id}`));
   const events=receipt.events.flatMap<ReceiptEvent>(({id,actor,event,created_at,data})=>{
+    if(!recipientActors.has(actor)) return [];
     const entry={id,actor,event,created_at};
     switch(event) {
       case "consent": return [{...entry,data:consentEvidence.parse(data)}];
