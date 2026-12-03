@@ -66,6 +66,7 @@ async function main() {
     for (const [width,height] of [[1440,900],[820,900],[375,812],[1280,600],[375,600]]) {
       await page.setViewportSize({width,height});
       await page.getByRole('link', {name:'Download recovery export'}).waitFor();
+      await page.getByText('Check delivery setup and scheduler status.', {exact:true}).waitFor();
       assert.equal(await page.getByText('Recent job runs', {exact:true}).count(),0);
       assert.equal(await page.getByText('No job runs yet.', {exact:true}).count(),0);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
