@@ -145,6 +145,7 @@ test("two PDFs / two recipients: sequential turn, codes, explicit consent, requi
  const reassignment={from:users["a:other-sender"].userId,to:f.owner.userId};
  const note="Synthetic staff note";
  await workflow.shareEnvelope(f.owner,f.e.id,sharedWith);
+ const signerIp="192.0.2.25",signerAgent="Synthetic signer receipt fixture";
  await transaction(async c=>{
   await workflow.audit(c,f.e,admin(),"owner_reassigned",reassignment);
   await workflow.audit(c,f.e,admin(),"staff_note",{note});
@@ -154,7 +155,7 @@ test("two PDFs / two recipients: sequential turn, codes, explicit consent, requi
  await denied(workflow.signingView(f.access[1]),"WAITING_FOR_RECIPIENT");await denied(workflow.consent(f.access[1]),"WAITING_FOR_RECIPIENT");await denied(workflow.signingDocument(f.access[1],f.e.documents[0].id),"WAITING_FOR_RECIPIENT");
  await denied(workflow.submit(f.access[0],payload(f,f.rs[0].id)),"CONSENT_REQUIRED");
  const noConsent=await recipientAction(new Request(origin+`/api/sign/${f.access[0].token}/consent`,{method:"POST",headers:{origin,"content-type":"application/json","x-access-code":f.access[0].code!},body:'{"accepted":false}'}),{params:Promise.resolve({token:f.access[0].token,action:"consent"})});assert.equal(noConsent.status,400);
- await workflow.consent(f.access[0]);await workflow.consent(f.access[0]);
+ await workflow.consent({...f.access[0],ip:signerIp,ua:signerAgent});await workflow.consent(f.access[0]);
  await denied(workflow.submit(f.access[0],{idempotencyKey:randomUUID(),values:{}}),"FIELDS_REQUIRED");
  const foreign=payload(f,f.rs[0].id);foreign.values[f.fields.find(v=>v.recipientId===f.rs[1].id)!.id]="Foreign";await denied(workflow.submit(f.access[0],foreign),"FIELDS_REQUIRED");
  const first=payload(f,f.rs[0].id);assert.equal((await workflow.submit(f.access[0],first)).state,"part-signed");assert.equal((await workflow.submit(f.access[0],first)).idempotent,true);await denied(workflow.submit(f.access[0],payload(f,f.rs[0].id)),"SIGNING_CLOSED");
@@ -175,11 +176,56 @@ test("two PDFs / two recipients: sequential turn, codes, explicit consent, requi
  assert.equal(receipt.events.filter((v:any)=>v.event==="signed"&&v.created_at&&!("idempotencyKey" in v.data)).length,2);
  assert.ok(receipt.events.every((v:any)=>["viewed","signing_accessed","document_accessed","consent","signed","completed"].includes(v.event)));
  assert.ok(!downloaded.bytes.includes(note));
+ assert.ok(!downloaded.bytes.includes(signerIp));
+ assert.ok(!downloaded.bytes.includes(signerAgent));
  const staff=(await workflow.getEnvelope(admin(),e.id)).events;
+ assert.ok(staff.some(v=>v.event==="consent"&&v.ip===signerIp&&v.ua===signerAgent));
  assert.deepEqual(staff.find(v=>v.event==="shared")?.data,{userId:sharedWith});
  assert.deepEqual(staff.find(v=>v.event==="owner_reassigned")?.data,reassignment);
  assert.deepEqual(staff.find(v=>v.event==="staff_note")?.data,{note});
  await getPool().query("UPDATE completion_links SET expires_at=now()-interval '1 second' WHERE token_hash=$1",[hash(token)]);await denied(workflow.completionView(completeAccess),"COMPLETION_LINK_INVALID");
+});
+test("signer output listings preserve PDFs and expose only verified, projected legacy receipts",async()=>{
+ const completedAt=new Date().toISOString(),ip="192.0.2.41",ua="Synthetic legacy signer";
+ for(const valid of [true,false]){
+  const f=await sent("parallel");
+  const bytes=Buffer.from(JSON.stringify({
+   format:"Accord evidence v1",envelopeId:f.e.id,title:f.e.title,completedAt,routing:"parallel",
+   documents:[],recipients:f.rs.map(r=>({id:r.id,name:r.name,email:r.email,consent_at:completedAt,signed_at:completedAt})),
+   events:[{id:randomUUID(),actor:`recipient:${f.rs[0].id}`,event:"viewed",created_at:completedAt,ip,ua}],
+  }));
+  const sha=valid?hash(bytes):hash("Unavailable legacy receipt fixture");
+  const receipt=await transaction(async c=>{
+   await c.query("UPDATE recipients SET status='signed',consent_at=$2,signed_at=$2,submission_key=id::text,submission_hash=$3 WHERE envelope_id=$1",[f.e.id,completedAt,hash("Synthetic submission")]);
+   await c.query(`INSERT INTO outputs(envelope_id,document_id,kind,name,bytes,sha256,size)
+     SELECT envelope_id,id,'signed_pdf',name,signing,sha256,size FROM documents WHERE envelope_id=$1`,[f.e.id]);
+   const {rows}=await c.query(`INSERT INTO outputs(envelope_id,kind,name,bytes,sha256,size)
+     VALUES($1,'receipt','completion-receipt.json',$2,$3,$4) RETURNING id`,[f.e.id,bytes,sha,bytes.length]);
+   await c.query("UPDATE envelopes SET state='completed',completed_at=$2 WHERE id=$1",[f.e.id,completedAt]);
+   return rows[0].id as string;
+  });
+  const links=await workflow.verificationLinks(f.owner,f.e.id,"complete"),token=links.links[0].path.split("/").at(-1)!;
+  const access={token,ip:"127.0.0.1"};
+  const listing=await workflow.completionView(access) as {outputs:{id:string;kind:string;size:number;sha256:string}[]};
+  assert.equal(listing.outputs.filter(o=>o.kind==="signed_pdf").length,2);
+  const listedReceipt=listing.outputs.find(o=>o.id===receipt);
+  if(valid){
+   assert.ok(listedReceipt);
+   const download=await workflow.completionView(access,receipt) as {bytes:Buffer;sha256:string};
+   assert.equal(download.sha256,listedReceipt.sha256);
+   assert.equal(hash(download.bytes),listedReceipt.sha256);
+   assert.equal(download.bytes.length,listedReceipt.size);
+   const [event]=JSON.parse(download.bytes.toString()).events;
+   assert.equal(event.event,"viewed");
+   assert.equal("ip" in event,false);
+   assert.equal("ua" in event,false);
+  } else {
+   assert.equal(listedReceipt,undefined);
+   await denied(workflow.completionView(access,receipt),"INTEGRITY_FAILED");
+  }
+  const stored=(await getPool().query("SELECT bytes,sha256 FROM outputs WHERE id=$1",[receipt])).rows[0];
+  assert.deepEqual(stored,{bytes,sha256:sha});
+ }
 });
 test("parallel recipients and repeat/concurrent last submit create exactly one completion and one output per PDF",async()=>{
  const f=await sent("parallel");await Promise.all(f.access.map(a=>workflow.consent(a)));const p=f.rs.map(r=>payload(f,r.id));
