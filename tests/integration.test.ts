@@ -152,6 +152,7 @@ test("two PDFs / two recipients: sequential turn, codes, explicit consent, requi
  });
  await denied(workflow.signingView({...f.access[0],code:undefined}),"CODE_REQUIRED");await denied(workflow.signingView({...f.access[0],code:"wrong-code"}),"CODE_INVALID");
  const view=await workflow.signingView(f.access[0]);assert.equal(view.documents.length,2);assert.ok(view.fields.every(v=>v.recipientId===f.rs[0].id));
+ await workflow.signingDocument({...f.access[0],ip:signerIp,ua:signerAgent},view.documents[0].id);
  await denied(workflow.signingView(f.access[1]),"WAITING_FOR_RECIPIENT");await denied(workflow.consent(f.access[1]),"WAITING_FOR_RECIPIENT");await denied(workflow.signingDocument(f.access[1],f.e.documents[0].id),"WAITING_FOR_RECIPIENT");
  await denied(workflow.submit(f.access[0],payload(f,f.rs[0].id)),"CONSENT_REQUIRED");
  const noConsent=await recipientAction(new Request(origin+`/api/sign/${f.access[0].token}/consent`,{method:"POST",headers:{origin,"content-type":"application/json","x-access-code":f.access[0].code!},body:'{"accepted":false}'}),{params:Promise.resolve({token:f.access[0].token,action:"consent"})});assert.equal(noConsent.status,400);
@@ -174,6 +175,11 @@ test("two PDFs / two recipients: sequential turn, codes, explicit consent, requi
  assert.ok(receipt.recipients.every((r:any)=>r.consent_at&&r.signed_at));
  assert.equal(receipt.events.filter((v:any)=>v.event==="consent"&&v.data.textSha256===hash(v.data.text)).length,2);
  assert.equal(receipt.events.filter((v:any)=>v.event==="signed"&&v.created_at&&!("idempotencyKey" in v.data)).length,2);
+ assert.equal(receipt.events.find((v:any)=>v.event==="document_accessed")?.data.documentId,view.documents[0].id);
+ for(const recipient of f.rs){
+  const signed=receipt.events.find((v:any)=>v.event==="signed"&&v.actor===`recipient:${recipient.id}`);
+  assert.deepEqual(signed?.data.fields,f.fields.filter(field=>field.recipientId===recipient.id).map(field=>field.id));
+ }
  assert.ok(receipt.events.every((v:any)=>["viewed","signing_accessed","document_accessed","consent","signed","completed"].includes(v.event)));
  assert.ok(!downloaded.bytes.includes(note));
  assert.ok(!downloaded.bytes.includes(signerIp));
@@ -187,14 +193,25 @@ test("two PDFs / two recipients: sequential turn, codes, explicit consent, requi
 });
 test("signer output listings preserve PDFs and expose only verified, projected legacy receipts",async()=>{
  const completedAt=new Date().toISOString(),ip="192.0.2.41",ua="Synthetic legacy signer";
- for(const valid of [true,false]){
+ for(const sample of ["valid","wrong-digest","unknown-format","wrong-field-type"]){
   const f=await sent("parallel");
+  const actor=`recipient:${f.rs[0].id}`,field=f.fields.find(field=>field.recipientId===f.rs[0].id)!.id;
+  const privateStaffNote="Synthetic legacy staff note",idempotencyKey=randomUUID();
   const bytes=Buffer.from(JSON.stringify({
-   format:"Accord evidence v1",envelopeId:f.e.id,title:f.e.title,completedAt,routing:"parallel",
-   documents:[],recipients:f.rs.map(r=>({id:r.id,name:r.name,email:r.email,consent_at:completedAt,signed_at:completedAt})),
-   events:[{id:randomUUID(),actor:`recipient:${f.rs[0].id}`,event:"viewed",created_at:completedAt,ip,ua}],
+   format:sample==="unknown-format"?"Different evidence format":"Accord evidence v1",
+   envelopeId:f.e.id,title:f.e.title,completedAt,routing:"parallel",
+   documents:f.e.documents.map(d=>({documentId:d.id,name:d.name,originalSha256:d.sha256,
+    completedSha256:d.sha256,completedBytes:d.size})),
+   recipients:f.rs.map(r=>({id:r.id,name:r.name,email:r.email,consent_at:completedAt,signed_at:completedAt})),
+   events:[
+    {id:randomUUID(),actor,event:"viewed",created_at:completedAt,ip,ua},
+    {id:randomUUID(),actor:admin().userId,event:"staff_note",created_at:completedAt,data:{note:privateStaffNote}},
+    {id:randomUUID(),actor,event:"signed",created_at:completedAt,data:{
+     fields:[sample==="wrong-field-type"?{value:field}:field],idempotencyKey,
+    }},
+   ],
   }));
-  const sha=valid?hash(bytes):hash("Unavailable legacy receipt fixture");
+  const sha=sample==="wrong-digest"?hash("Unavailable legacy receipt fixture"):hash(bytes);
   const receipt=await transaction(async c=>{
    await c.query("UPDATE recipients SET status='signed',consent_at=$2,signed_at=$2,submission_key=id::text,submission_hash=$3 WHERE envelope_id=$1",[f.e.id,completedAt,hash("Synthetic submission")]);
    await c.query(`INSERT INTO outputs(envelope_id,document_id,kind,name,bytes,sha256,size)
@@ -209,16 +226,19 @@ test("signer output listings preserve PDFs and expose only verified, projected l
   const listing=await workflow.completionView(access) as {outputs:{id:string;kind:string;size:number;sha256:string}[]};
   assert.equal(listing.outputs.filter(o=>o.kind==="signed_pdf").length,2);
   const listedReceipt=listing.outputs.find(o=>o.id===receipt);
-  if(valid){
+  if(sample==="valid"){
    assert.ok(listedReceipt);
    const download=await workflow.completionView(access,receipt) as {bytes:Buffer;sha256:string};
    assert.equal(download.sha256,listedReceipt.sha256);
    assert.equal(hash(download.bytes),listedReceipt.sha256);
    assert.equal(download.bytes.length,listedReceipt.size);
-   const [event]=JSON.parse(download.bytes.toString()).events;
-   assert.equal(event.event,"viewed");
-   assert.equal("ip" in event,false);
-   assert.equal("ua" in event,false);
+   const events=JSON.parse(download.bytes.toString()).events;
+   assert.deepEqual(events.map((event:{event:string})=>event.event),["viewed","signed"]);
+   assert.deepEqual(events[1].data,{fields:[field]});
+   assert.ok(!download.bytes.includes(ip));
+   assert.ok(!download.bytes.includes(ua));
+   assert.ok(!download.bytes.includes(privateStaffNote));
+   assert.ok(!download.bytes.includes(idempotencyKey));
   } else {
    assert.equal(listedReceipt,undefined);
    await denied(workflow.completionView(access,receipt),"INTEGRITY_FAILED");

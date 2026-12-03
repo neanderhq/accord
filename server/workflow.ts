@@ -218,16 +218,30 @@ export async function consent(a:Access) {return signing(a,async(c,e,r)=>{
 export async function signingDocument(a:Access,documentId:string) {return signing(a,async(c,e,r)=>{
   const d=(await c.query("SELECT id,name,signing AS bytes,sha256 FROM documents WHERE id=$1 AND envelope_id=$2",[id(documentId),e.id])).rows[0];if(!d) fail(404,"NOT_FOUND","Document not found.");if(hash(d.bytes)!==d.sha256) fail(500,"INTEGRITY_FAILED","Stored document hash verification failed.");await audit(c,e,{...a,userId:`recipient:${r.id}`},"document_accessed",{documentId});return d;
 });}
-type ReceiptEvent = {
-  id:string;actor:string;event:string;created_at:Date|string;
-  data?:{textVersion?:string;text?:string;textSha256?:string;typedSignature?:boolean;documentId?:string;fields?:string[]};
-};
-type Receipt = {
-  envelopeId:string;title:string;completedAt:Date|string;routing:string;
-  documents:{documentId:string;name:string;originalSha256:string;completedSha256:string;completedBytes:number}[];
-  recipients:{id:string;name:string;email:string;consent_at:Date|string;signed_at:Date|string}[];
-  events:ReceiptEvent[];
-};
+const receiptTime=z.union([z.date(),z.iso.datetime({offset:true})]);
+const receiptHash=z.string().regex(/^[a-f0-9]{64}$/);
+const receiptEvent=z.object({
+  id:z.uuid(),actor:z.string(),event:z.string(),created_at:receiptTime,data:z.unknown().optional(),
+});
+const receiptEvidence=z.object({
+  envelopeId:z.uuid(),title:z.string(),completedAt:receiptTime,routing:z.enum(["sequential","parallel"]),
+  documents:z.array(z.object({
+    documentId:z.uuid(),name:z.string(),originalSha256:receiptHash,completedSha256:receiptHash,
+    completedBytes:z.number().int().positive(),
+  })).min(1),
+  recipients:z.array(z.object({
+    id:z.uuid(),name:z.string(),email:z.string(),consent_at:receiptTime,signed_at:receiptTime,
+  })).min(1),
+  events:z.array(receiptEvent),
+});
+const storedReceipt=receiptEvidence.extend({format:z.literal("Accord evidence v1")});
+const consentEvidence=z.object({
+  textVersion:z.string(),text:z.string(),textSha256:receiptHash,typedSignature:z.boolean(),
+});
+const accessEvidence=z.object({documentId:z.uuid()});
+const signedEvidence=z.object({fields:z.array(z.uuid())});
+type Receipt=z.input<typeof receiptEvidence>;
+type ReceiptEvent=z.input<typeof receiptEvent>;
 function receiptBytes({envelopeId,title,completedAt,routing,documents,recipients,events}:Receipt) {
   return Buffer.from(JSON.stringify({
     format:"Accord evidence v1",envelopeId,title,completedAt,routing,
@@ -236,12 +250,9 @@ function receiptBytes({envelopeId,title,completedAt,routing,documents,recipients
     events:events.flatMap<ReceiptEvent>(({id,actor,event,created_at,data})=>{
       const entry={id,actor,event,created_at};
       switch(event) {
-        case "consent": {
-          const {textVersion,text,textSha256,typedSignature}=data??{};
-          return [{...entry,data:{textVersion,text,textSha256,typedSignature}}];
-        }
-        case "document_accessed": return [{...entry,data:{documentId:data?.documentId}}];
-        case "signed": return [{...entry,data:{fields:data?.fields}}];
+        case "consent": return [{...entry,data:consentEvidence.parse(data)}];
+        case "document_accessed": return [{...entry,data:accessEvidence.parse(data)}];
+        case "signed": return [{...entry,data:signedEvidence.parse(data)}];
         case "viewed":
         case "signing_accessed":
         case "completed": return [entry];
@@ -255,10 +266,10 @@ function signerReceipt<T extends {bytes:Buffer;sha256:string}>(output:T):T|null 
   if(hash(output.bytes)!==output.sha256) return null;
   // Project legacy receipts at read time to preserve the immutable stored files.
   try {
-    const bytes=receiptBytes(JSON.parse(output.bytes.toString()));
+    const bytes=receiptBytes(storedReceipt.parse(JSON.parse(output.bytes.toString())));
     return {...output,bytes,sha256:hash(bytes)};
   } catch(error) {
-    if(error instanceof SyntaxError||error instanceof TypeError) return null;
+    if(error instanceof SyntaxError||error instanceof z.ZodError) return null;
     throw error;
   }
 }
@@ -282,7 +293,8 @@ async function complete(c:PoolClient,e:Envelope,p:{userId?:string;ip?:string;ua?
   const completedAt=(await c.query("SELECT completed_at FROM envelopes WHERE id=$1",[e.id])).rows[0].completed_at;
   await audit(c,e,p,"completed",{documents:digests});
   const events=(await c.query("SELECT id,actor,event,data,created_at FROM audit_events WHERE envelope_id=$1 ORDER BY created_at,id",[e.id])).rows;
-  const receipt=receiptBytes({envelopeId:e.id,title:e.title,completedAt,routing:e.routing,documents:digests,recipients:rs,events});
+  const receipt=receiptBytes({envelopeId:e.id,title:e.title,completedAt,routing:receiptEvidence.shape.routing.parse(e.routing),
+    documents:digests,recipients:rs,events});
   await c.query("INSERT INTO outputs(envelope_id,kind,name,bytes,sha256,size) VALUES($1,'receipt','completion-receipt.json',$2,$3,$4)",[e.id,receipt,hash(receipt),receipt.length]);
   await c.query("INSERT INTO outbox(envelope_id,kind,event_key,payload) VALUES($1,'completion',$2,$3)",[e.id,`complete:${e.id}`,JSON.stringify(mailConfigured()?{dispatch:true,mode:"email"}:{dispatch:false,mode:"verification_only"})]);
 }
