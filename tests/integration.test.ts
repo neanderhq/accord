@@ -166,6 +166,7 @@ test("two PDFs / two recipients: sequential turn, codes, explicit consent, requi
  const links=await workflow.verificationLinks(f.owner,e.id,"complete"),token=links.links[0].path.split("/").at(-1)!;const completeAccess={token,ip:"127.0.0.1"};
  const result=await workflow.completionView(completeAccess) as {outputs:{id:string;kind:string;sha256:string;size:number}[]};
  assert.equal(result.outputs.length,3);
+ for(const entry of result.outputs)assert.deepEqual(Object.keys(entry).sort(),["id","kind","name","sha256","size"]);
  await denied(workflow.completionView(completeAccess,randomUUID()),"NOT_FOUND");await denied(workflow.signingView(completeAccess),"LINK_INVALID");
  const output=result.outputs.find(o=>o.kind==="receipt");assert.ok(output);
  const storedOutput=e.outputs.find(o=>o.kind==="receipt");assert.ok(storedOutput);
@@ -179,6 +180,15 @@ test("two PDFs / two recipients: sequential turn, codes, explicit consent, requi
  const downloaded=await workflow.completionView(completeAccess,output.id) as {bytes:Buffer;sha256:string};
  assert.equal(hash(downloaded.bytes),output.sha256);assert.equal(downloaded.sha256,output.sha256);assert.equal(downloaded.bytes.length,output.size);
  const receipt=JSON.parse(downloaded.bytes.toString());
+ assert.equal(receipt.documents.length,f.e.documents.length);
+ for(const document of f.e.documents){
+  const staffPdf=e.outputs.find(o=>o.kind==="signed_pdf"&&o.document_id===document.id);
+  assert.ok(staffPdf);
+  const signedPdf=await workflow.completionView(completeAccess,staffPdf.id) as {bytes:Buffer;sha256:string};
+  const evidence=receipt.documents.find((entry:{documentId:string})=>entry.documentId===document.id);
+  assert.deepEqual(evidence,{documentId:document.id,name:document.name,originalSha256:document.sha256,
+   completedSha256:hash(signedPdf.bytes),completedBytes:signedPdf.bytes.length});
+ }
  assert.ok(receipt.recipients.every((r:any)=>r.consent_at&&r.signed_at));
  assert.equal(receipt.events.filter((v:any)=>v.event==="consent"&&v.data.textSha256===hash(v.data.text)).length,2);
  assert.equal(receipt.events.filter((v:any)=>v.event==="signed"&&v.created_at&&!("idempotencyKey" in v.data)).length,2);
