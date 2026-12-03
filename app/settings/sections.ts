@@ -1,7 +1,7 @@
 export const settingsSections=[
  {id:"contacts",title:"Contacts",description:"Manage saved recipients and import your contacts.",adminOnly:false},
  {id:"branding",title:"Branding",description:"Set your workspace brand and document retention period.",adminOnly:true},
- {id:"email-jobs",title:"Email & jobs",description:"Check delivery setup, scheduler status and recent job runs.",adminOnly:true},
+ {id:"email-jobs",title:"Email & jobs",description:"Check delivery setup and scheduler status.",adminOnly:true},
  {id:"delivery-log",title:"Delivery log",description:"Review mail and webhook deliveries and retry eligible attempts.",adminOnly:true},
  {id:"webhook",title:"Webhook endpoint",description:"Send workspace events to your HTTPS endpoint.",adminOnly:true},
  {id:"templates",title:"Reusable templates",description:"Reuse document templates, share them and manage template sending.",adminOnly:false},

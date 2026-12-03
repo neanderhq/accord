@@ -434,7 +434,7 @@ test("Settings renders one selected section and denies admin deep links before m
 });
 
 test("Settings loads only the selected page's data and makes no admin requests for other roles",async()=>{
- const endpoints:Record<SettingsSectionId,string[]>={contacts:["/api/manage/contacts"],branding:["/api/manage/settings"],"email-jobs":["/api/manage/settings","/api/manage/deliveries"],"delivery-log":["/api/manage/deliveries"],webhook:["/api/manage/settings"],templates:["/api/manage/templates","/api/manage/colleagues"]};
+ const endpoints:Record<SettingsSectionId,string[]>={contacts:["/api/manage/contacts"],branding:["/api/manage/settings"],"email-jobs":["/api/manage/settings"],"delivery-log":["/api/manage/deliveries"],webhook:["/api/manage/settings"],templates:["/api/manage/templates","/api/manage/colleagues"]};
  for(const role of ["admin","sender","read-only"]){
   for(const section of settingsSections){
    const requests:string[]=[];
