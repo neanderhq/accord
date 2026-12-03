@@ -62,6 +62,11 @@ async function main() {
     assert.ok(archived && draft); assert.equal(draft.document_count, 2);
     const capture = process.env.ACCORD_CAPTURE_DIRECTORY;
     if (capture) { await mkdir(join(capture, 'screenshots'), { recursive: true }); await page.screenshot({ path: join(capture, 'thumbnail.png') }); }
+    const deliveryRequests = [];
+    const trackDeliveryRequest = request => {
+      if (new URL(request.url()).pathname === '/api/manage/deliveries') deliveryRequests.push(request.method());
+    };
+    page.on('request', trackDeliveryRequest);
     await page.goto(`${origin.origin}/settings/email-jobs`);
     for (const [width,height] of [[1440,900],[820,900],[375,812],[1280,600],[375,600]]) {
       await page.setViewportSize({width,height});
@@ -72,6 +77,8 @@ async function main() {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
       if (capture) await page.screenshot({path:join(capture,'screenshots',`email-jobs-${width}x${height}.png`)});
     }
+    page.off('request', trackDeliveryRequest);
+    assert.deepEqual(deliveryRequests, []);
     await page.setViewportSize({width:1600,height:1050});
     await page.goto(origin.origin);
     await page.getByRole('combobox', { name: 'Show', exact: true }).click();

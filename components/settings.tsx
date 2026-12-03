@@ -27,8 +27,7 @@ export async function loadSettingsSection(section:SettingsSectionId,role:string,
  if(!canAccessSettingsSection(section,role))throw new Error("Only company administrators can access this settings page.");
  switch(section){
   case "contacts":return {contacts:await request<Contact[]>("/api/manage/contacts")};
-  case "branding":case "webhook":return {settings:await request<Settings>("/api/manage/settings")};
-  case "email-jobs":{const [settings,log]=await Promise.all([request<Settings>("/api/manage/settings"),request<DeliveryLog>("/api/manage/deliveries")]);return {settings,log};}
+  case "branding":case "webhook":case "email-jobs":return {settings:await request<Settings>("/api/manage/settings")};
   case "delivery-log":return {log:await request<DeliveryLog>("/api/manage/deliveries")};
   case "templates":{const [templates,colleagues]=await Promise.all([request<Template[]>("/api/manage/templates"),request<Colleague[]>("/api/manage/colleagues")]);return {templates,colleagues};}
  }
