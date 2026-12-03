@@ -168,7 +168,14 @@ test("two PDFs / two recipients: sequential turn, codes, explicit consent, requi
  assert.equal(result.outputs.length,3);
  await denied(workflow.completionView(completeAccess,randomUUID()),"NOT_FOUND");await denied(workflow.signingView(completeAccess),"LINK_INVALID");
  const output=result.outputs.find(o=>o.kind==="receipt");assert.ok(output);
- assert.equal(output.sha256,e.outputs.find(o=>o.kind==="receipt")?.sha256);
+ const storedOutput=e.outputs.find(o=>o.kind==="receipt");assert.ok(storedOutput);
+ assert.equal(output.id,storedOutput.id);
+ const staffDownload=await workflow.senderDocument(f.owner,e.id,storedOutput.id,true);
+ assert.equal(hash(staffDownload.bytes),storedOutput.sha256);
+ assert.notEqual(output.sha256,storedOutput.sha256);
+ const staffReceipt=JSON.parse(staffDownload.bytes.toString());
+ assert.ok(staffReceipt.events.some((v:any)=>v.event==="staff_note"&&v.data.note===note));
+ assert.ok(staffReceipt.events.some((v:any)=>v.event==="consent"&&v.ip===signerIp&&v.ua===signerAgent));
  const downloaded=await workflow.completionView(completeAccess,output.id) as {bytes:Buffer;sha256:string};
  assert.equal(hash(downloaded.bytes),output.sha256);assert.equal(downloaded.sha256,output.sha256);assert.equal(downloaded.bytes.length,output.size);
  const receipt=JSON.parse(downloaded.bytes.toString());
