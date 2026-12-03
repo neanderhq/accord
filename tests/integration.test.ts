@@ -19,6 +19,7 @@ import { receiveWebhook } from "../server/webhook-receiver";
 import type { Principal, Access } from "../server/workflow";
 import type { Field } from "../lib/model";
 import { GET as workspaceRoute } from "../app/api/workspace/route";
+import { GET as manageResourceRoute } from "../app/api/manage/[resource]/route";
 import { GET as envelopeRoute, PATCH as saveRoute } from "../app/api/envelopes/[id]/route";
 import { POST as recipientAction } from "../app/api/sign/[token]/[action]/route";
 
@@ -244,7 +245,11 @@ test("durable scheduler expires envelopes and queues honest reminder mail",async
  assert.equal(envelope.state,"expired");
  const storedRuns=(await getPool().query("SELECT count(*)::int AS count FROM job_runs")).rows[0].count;
  assert.ok(storedRuns>previousRuns);
- assert.deepEqual((await f.deliveryLog(otherAdmin)).runs,[]);
+ const adminCookie=await signIn(otherAdmin);
+ const deliveryResponse=await manageResourceRoute(new Request(origin+"/api/manage/deliveries",{headers:{cookie:adminCookie}}),
+  {params:Promise.resolve({resource:"deliveries"})});
+ assert.equal(deliveryResponse.status,200);
+ assert.deepEqual((await deliveryResponse.json()).runs,[]);
  assert.ok(envelope.events.some(v=>v.event==="expired"&&v.actor==="scheduler"));
  assert.equal((await getPool().query("SELECT status,last_error FROM delivery_jobs WHERE id=$1",[reminder.id])).rows[0].status,"not_configured");
  assert.equal((await getPool().query("SELECT last_error FROM delivery_jobs WHERE id=$1",[reminder.id])).rows[0].last_error,"Neander managed email is not provisioned");
