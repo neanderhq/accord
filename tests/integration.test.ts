@@ -1,19 +1,25 @@
 import { before, after, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID, randomBytes } from "node:crypto";
-import { hashPassword } from "better-auth/crypto";
 import { PDFDocument, degrees, PDFName } from "pdf-lib";
 import { getPool, transaction } from "../server/db";
-import { getAuth } from "../server/auth";
+import { tenantAuth } from "../server/auth";
+import { nativeToken } from "../scripts/test-native-auth.mjs";
+import { DELETE as signOutRoute, POST as staffSignInRoute } from "../app/api/auth/managed/route";
 import { hash,newToken } from "../server/crypto";
 import { syntheticPdf } from "../server/pdf";
 import * as workflow from "../server/workflow";
 import * as f from "../server/features";
 import * as automation from "../server/automation";
+import { bulkConfirm, bulkHistory, bulkPreview } from "../server/template-send";
+import { changeCompletionCopy, getCompletionCopy } from "../server/completion-copy";
+import { listPublications, managePublication, publicSigningPage, redeemSigningVerification, requestSigningVerification, signingVerificationStatus } from "../server/public-signing";
+import { backupExport } from "../server/recovery";
 import { receiveWebhook } from "../server/webhook-receiver";
 import type { Principal, Access } from "../server/workflow";
 import type { Field } from "../lib/model";
 import { GET as workspaceRoute } from "../app/api/workspace/route";
+import { GET as manageResourceRoute } from "../app/api/manage/[resource]/route";
 import { GET as envelopeRoute, PATCH as saveRoute } from "../app/api/envelopes/[id]/route";
 import { POST as recipientAction } from "../app/api/sign/[token]/[action]/route";
 
@@ -30,23 +36,26 @@ let suffix="";
 let portrait:Buffer,rotated:Buffer;
 let cookie="";
 async function signIn(user:Principal&{email:string}) {
- const result=await getAuth().handler(new Request(origin+"/api/auth/sign-in/email",{method:"POST",headers:{origin,"content-type":"application/json","x-forwarded-for":user.userId},body:JSON.stringify({email:user.email,password,rememberMe:false})}));
- assert.equal(result.status,200,await result.clone().text());return result.headers.getSetCookie().map(v=>v.split(";")[0]).filter(v=>!v.endsWith("=")).join("; ");
+ const idToken=await nativeToken(process.env,user.email,password);
+ const result=await staffSignInRoute(new Request(origin+"/api/auth/managed",{method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({idToken})}));
+ assert.equal(result.status,200,await result.clone().text());
+ return result.headers.getSetCookie()[0].split(";")[0];
 }
 before(async()=>{
  const pool=getPool();
  const ready=await pool.query("SELECT EXISTS(SELECT 1 FROM pg_trigger WHERE tgname='completion_consistency' AND NOT tgisinternal) AS ready");assert.ok(ready.rows[0].ready,"Apply pnpm db:migrate, including 0002_completion_integrity, before integration tests.");
- const encoded=await hashPassword(password);suffix=randomUUID();
+ suffix=randomUUID();
  await transaction(async c=>{
   for(const group of ["a","b"]){const companyId=randomUUID();await c.query("INSERT INTO companies(id,name) VALUES($1,$2)",[companyId,`Synthetic integration ${group} ${suffix}`]);
    for(const role of ["admin","sender","read-only","removed","other-sender"]){const userId=randomUUID(),memberId=randomUUID(),email=`${role}.${group}.${suffix}@qa.test`;
     await c.query('INSERT INTO "user"(id,name,email,email_verified) VALUES($1,$2,$3,true)',[userId,`Synthetic ${role}`,email]);
-    await c.query("INSERT INTO account(id,account_id,provider_id,user_id,password,updated_at) VALUES($1,$2,'credential',$2,$3,now())",[randomUUID(),userId,encoded]);
+    await c.query("INSERT INTO account(id,account_id,provider_id,user_id,password,updated_at) VALUES($1,$2,'credential',$2,$3,now())",[randomUUID(),userId,"fixture-historical-hash"]);
     await c.query("INSERT INTO memberships(id,company_id,user_id,role) VALUES($1,$2,$3,$4)",[memberId,companyId,userId,["removed","other-sender"].includes(role)?"sender":role]);
     users[`${group}:${role}`]={companyId,userId,email,memberId,ip:"127.0.0.1",ua:"Synthetic integration test"};
    }
   }
  });
+ for(const fixture of Object.values(users)){await tenantAuth().createUser({email:fixture.email,password,emailVerified:true});}
  portrait=await syntheticPdf("SYNTHETIC integration agreement");const p=await PDFDocument.create(),page=p.addPage([700,900]);page.setCropBox(30,40,600,800);page.setRotation(degrees(90));page.drawText("SYNTHETIC integration schedule",{x:60,y:700,size:12});rotated=Buffer.from(await p.save());
 });
 after(async()=>{await getPool().end();});
@@ -112,17 +121,24 @@ async function realDocx(text:string){
  const content=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>`;
  return Buffer.from(zipSync({"[Content_Types].xml":strToU8(content),"word/document.xml":strToU8(document)},{level:0}));
 }
-test("real credential login, persisted cookie, tamper/CSRF/session-expiry denials through HTTP routes",async()=>{
- const a=getAuth();
- const sign=await a.handler(new Request(origin+"/api/auth/sign-in/email",{method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({email:sender().email,password,rememberMe:false})}));assert.equal(sign.status,200,await sign.clone().text());
- cookie=sign.headers.getSetCookie().map(v=>v.split(";")[0]).filter(v=>!v.endsWith("=")).join("; ");assert.ok(cookie.includes("session_token"));
+test("native login preserves legacy owner ID and denies tampered, revoked and cross-origin sessions",async()=>{
+ cookie=await signIn(sender());
+ assert.match(cookie,/^accord[.].+[.]session=/);
  const anonymous=await workspaceRoute(new Request(origin+"/api/workspace"));assert.equal(anonymous.status,401);
- const response=await workspaceRoute(new Request(origin+"/api/workspace",{headers:{cookie}}));assert.equal(response.status,200);assert.equal((await response.json()).userId,sender().userId);
- assert.ok((await getPool().query("SELECT 1 FROM session WHERE user_id=$1",[sender().userId])).rowCount);
- const forgedCookie=cookie.replace(/session_token=(.)/,(_match,character)=>`session_token=${character==="X"?"Y":"X"}`);assert.notEqual(forgedCookie,cookie);
- const forged=await workspaceRoute(new Request(origin+"/api/workspace",{headers:{cookie:forgedCookie}}));assert.equal(forged.status,401);
- const csrf=await a.handler(new Request(origin+"/api/auth/sign-out",{method:"POST",headers:{cookie,origin:"https://attacker.invalid","content-type":"application/json"},body:"{}"}));assert.equal(csrf.status,403);
- await getPool().query("UPDATE session SET expires_at=now()-interval '1 day' WHERE user_id=$1",[sender().userId]);assert.equal((await workspaceRoute(new Request(origin+"/api/workspace",{headers:{cookie}}))).status,401);
+ const workspace=(value:string)=>workspaceRoute(new Request(origin+"/api/workspace",{headers:{cookie:value}}));
+ const response=await workspace(cookie);assert.equal(response.status,200);assert.equal((await response.json()).userId,sender().userId);
+ const session=(await getPool().query("SELECT id,token FROM session WHERE user_id=$1",[sender().userId])).rows[0];
+ assert.equal(session.id,hash(cookie.split("=")[1]));assert.equal(session.token,session.id);
+ const forgedCookie=cookie.replace(/session=(.)/,(_match,character)=>`session=${character==="X"?"Y":"X"}`);
+ assert.notEqual(forgedCookie,cookie);assert.equal((await workspace(forgedCookie)).status,401);
+ const csrf=await signOutRoute(new Request(origin+"/api/auth/managed",{method:"DELETE",headers:{cookie,origin:"https://foreign.example"}}));
+ assert.equal(csrf.status,403);
+ const identity=await tenantAuth().getUserByEmail(sender().email);
+ await tenantAuth().updateUser(identity.uid,{disabled:true});
+ try{assert.equal((await workspace(cookie)).status,401);}
+ finally{await tenantAuth().updateUser(identity.uid,{disabled:false});}
+ const signedOut=await signOutRoute(new Request(origin+"/api/auth/managed",{method:"DELETE",headers:{cookie,origin}}));
+ assert.equal(signedOut.status,200);assert.equal((await workspace(cookie)).status,401);
 });
 test("two PDFs / two recipients: sequential turn, codes, explicit consent, required fields, immutable originals and real output hashes",async()=>{
  const f=await sent("sequential",true);
@@ -218,6 +234,8 @@ test("durable scheduler expires envelopes and queues honest reminder mail",async
   for(const r of reminderSeed.rs)await automation.queueSigning(c,{...reminderSeed.e,state:"sent"},r);
   await c.query("UPDATE delivery_jobs SET created_at=now()-interval '4 days' WHERE envelope_id=$1 AND kind IN ('signing_request','link_reissue')",[reminderSeed.e.id]);
  });
+ const otherAdmin=users["b:admin"];
+ const previousRuns=(await getPool().query("SELECT count(*)::int AS count FROM job_runs")).rows[0].count;
  await automation.runJobs();
  const reminder=(await getPool().query("SELECT * FROM delivery_jobs WHERE envelope_id=$1 AND recipient_id=$2 AND kind='reminder'",[reminderSeed.e.id,reminderSeed.rs[0].id])).rows[0];
  assert.ok(reminder);
@@ -225,9 +243,16 @@ test("durable scheduler expires envelopes and queues honest reminder mail",async
  await automation.runJobs();
  const envelope=await workflow.getEnvelope(seed.owner,seed.e.id);
  assert.equal(envelope.state,"expired");
+ const storedRuns=(await getPool().query("SELECT count(*)::int AS count FROM job_runs")).rows[0].count;
+ assert.ok(storedRuns>previousRuns);
+ const adminCookie=await signIn(otherAdmin);
+ const deliveryResponse=await manageResourceRoute(new Request(origin+"/api/manage/deliveries",{headers:{cookie:adminCookie}}),
+  {params:Promise.resolve({resource:"deliveries"})});
+ assert.equal(deliveryResponse.status,200);
+ assert.deepEqual((await deliveryResponse.json()).runs,[]);
  assert.ok(envelope.events.some(v=>v.event==="expired"&&v.actor==="scheduler"));
  assert.equal((await getPool().query("SELECT status,last_error FROM delivery_jobs WHERE id=$1",[reminder.id])).rows[0].status,"not_configured");
- assert.equal((await getPool().query("SELECT last_error FROM delivery_jobs WHERE id=$1",[reminder.id])).rows[0].last_error,"not delivered / provider not configured");
+ assert.equal((await getPool().query("SELECT last_error FROM delivery_jobs WHERE id=$1",[reminder.id])).rows[0].last_error,"Neander managed email is not provisioned");
 });
 test("recipient document IDs and completion output IDs cannot cross envelopes; request limits enforced durably",async()=>{
  const f=await sent("parallel"),other=await sent("parallel");await denied(workflow.signingDocument(f.access[0],other.e.documents[0].id),"NOT_FOUND");
@@ -255,6 +280,310 @@ test("STEP 2 features: contact import, reusable template, real DOCX conversion, 
  const bFields=fields.filter(v=>v.recipientId===rs[1].id);await workflow.consent(b);const result=await workflow.submit(b,{idempotencyKey:randomUUID(),values:Object.fromEntries(bFields.map(v=>[v.id,"Jordan Lee"] as [string,string]))});assert.equal(result.state,"completed");
  const completed=await workflow.getEnvelope(sender(),e.id);assert.equal(completed.outputs.length,3);
  const log=await f.deliveryLog(admin());const mailJob=log.mail.find(v=>v.envelope_id===e.id);assert.ok(mailJob);
- assert.equal(mailJob.status,"not_configured");assert.equal(mailJob.last_error,"not delivered / provider not configured");
+ assert.equal(mailJob.status,"not_configured");assert.equal(mailJob.last_error,"Neander managed email is not provisioned");
  await denied(f.retryDelivery(admin(),{id:mailJob.id,kind:"mail"}),"RETRY_UNSAFE");
+});
+
+async function oneSignerTemplate(owner=sender()) {
+  const fixture=await makeDraft("parallel",false,owner);
+  const signer=fixture.rs[0];
+  const fields=fixture.fields.filter(field=>field.recipientId===signer.id);
+  const envelope=await workflow.saveDraft(owner,fixture.e.id,{
+    version:fixture.e.version,title:fixture.e.title,routing:"parallel",fields,recipients:[signer],
+  });
+  const template=await f.saveTemplate(owner,{
+    envelopeId:envelope.id,name:"Synthetic roster agreement",roles:[{recipientId:signer.id,name:"Signer"}],
+  });
+  return {template,envelope,signer,fields,owner};
+}
+
+test("bulk preflight is bounded and stale-safe, and a confirmed roster is atomic and private on replay",async()=>{
+  const source=await oneSignerTemplate();
+  const templateId=source.template.id;
+  const csv="name,email\nAvery Morgan,avery-batch@client.test\nJordan Lee,jordan-batch@client.test";
+  const bad=await bulkPreview(sender(),{templateId,csv:csv+"\nDuplicate,AVERY-BATCH@CLIENT.TEST\nInvalid,wrong"});
+  assert.equal(bad.fingerprint,null);
+  assert.deepEqual(bad.rows.filter(row=>"error" in row).map(row=>row.row),[4,5]);
+  await denied(bulkPreview(sender(),{templateId,csv:"name,email\n"+Array(26).fill("A,a@client.test").join("\n")}),"CSV_ROWS");
+  await denied(bulkPreview(users["b:read-only"],{templateId,csv}),"READ_ONLY");
+  await denied(bulkPreview(users["b:admin"],{templateId,csv}),"NOT_FOUND");
+
+  const prior=await bulkPreview(sender(),{templateId,csv});
+  await workflow.saveDraft(source.owner,source.envelope.id,{
+    version:source.envelope.version,title:"Updated synthetic source",routing:"parallel",fields:source.fields,recipients:[source.signer],
+  });
+  const requestKey=randomUUID();
+  await denied(bulkConfirm(sender(),{templateId,csv,fingerprint:prior.fingerprint,requestKey}),"BATCH_REVIEW_REQUIRED");
+  assert.deepEqual(await bulkHistory(sender()),[]);
+  const preview=await bulkPreview(sender(),{templateId,csv});
+  const request={templateId,csv,fingerprint:preview.fingerprint,requestKey};
+  const [batch,replay]=await Promise.all([bulkConfirm(sender(),request),bulkConfirm(sender(),request)]);
+  assert.equal(batch.id,replay.id);
+  assert.equal(batch.entries.length,2);
+  assert.notEqual(batch.entries[0].envelope_id,batch.entries[1].envelope_id);
+  assert.ok(batch.entries.every(row=>row.state==="sent"&&row.delivery==="not_configured"));
+  await denied(bulkConfirm(sender(),{...request,csv:csv.replace("Jordan Lee","Taylor Hart")}),"BATCH_CONFLICT");
+  assert.deepEqual(await bulkHistory(users["a:other-sender"]),[]);
+  assert.deepEqual(await bulkHistory(users["b:admin"]),[]);
+  await denied(bulkHistory(users["b:read-only"]),"READ_ONLY");
+  assert.equal((await bulkHistory(admin()))[0].id,batch.id);
+
+  const ids=batch.entries.map(e=>e.envelope_id);
+  const jobs=await getPool().query("SELECT payload FROM delivery_jobs WHERE kind='signing_request' AND envelope_id=ANY($1::uuid[])",[ids]);
+  assert.equal(jobs.rowCount,2);
+  const payloads=jobs.rows.map(r=>automation.unseal<{text:string}>(r.payload));
+  const token=payloads[0].text.split("/sign/")[1];
+  const view=await workflow.signingView({token}) as {documents:{id:string}[]};
+  const otherId=(await getPool().query("SELECT id FROM documents WHERE envelope_id=ANY($1::uuid[]) AND id<>ALL($2::uuid[]) LIMIT 1",[ids,view.documents.map(d=>d.id)])).rows[0].id;
+  await denied(workflow.signingDocument({token},otherId),"NOT_FOUND");
+});
+
+test("one PDF-only completion copy is issued, checked, revoked and renewed without signing authority",async()=>{
+  const fixture=await makeDraft("sequential");
+  const {e,owner,rs}=fixture;
+  const configured=await changeCompletionCopy(owner,e.id,{action:"save",email:"Archive@client.test",version:e.version});
+  assert.equal(configured.copy?.email,"archive@client.test");
+  assert.equal((await getCompletionCopy(admin(),e.id)).copy?.state,"awaiting_completion");
+  await denied(getCompletionCopy(users["b:sender"],e.id),"NOT_FOUND");
+  await denied(getCompletionCopy(users["a:other-sender"],e.id),"NOT_FOUND");
+  await denied(changeCompletionCopy(users["b:read-only"],e.id,{action:"revoke"}),"READ_ONLY");
+  await assert.rejects(changeCompletionCopy(owner,e.id,{action:"save",email:"bad address",version:configured.version}));
+  await denied(changeCompletionCopy(owner,e.id,{action:"save",email:null,version:e.version}),"VERSION_CONFLICT");
+  const getJobs=async()=>(await getPool().query("SELECT * FROM delivery_jobs WHERE envelope_id=$1 AND kind='external_completion_copy' ORDER BY created_at",[e.id])).rows;
+  assert.equal((await getJobs()).length,0);
+  await workflow.sendEnvelope(owner,e.id,{version:configured.version,confirmed:true,expiresInDays:7});
+  await denied(changeCompletionCopy(owner,e.id,{action:"save",email:null,version:configured.version}),"FROZEN");
+  const links=await workflow.verificationLinks(owner,e.id);
+  for(const [i,r] of rs.entries()){
+    const access={token:links.links[i].path.split("/").at(-1)!};
+    await workflow.consent(access);
+    await workflow.submit(access,payload(fixture,r.id));
+    assert.equal((await getJobs()).length,i);
+  }
+  const [job]=await getJobs();
+  const token=automation.unseal(job.payload).text.match(/\/complete\/([\w-]+)/)?.[1];
+  assert.ok(token);
+  const view=await workflow.completionView({token});
+  assert.equal(view.pdfsOnly,true);
+  assert.equal(view.outputs.length,2);
+  for(const output of view.outputs){
+    const d=await workflow.completionView({token},output.id);
+    assert.equal(d.kind,"signed_pdf");
+    assert.equal(hash(d.bytes),output.sha256);
+  }
+  const complete=await workflow.getEnvelope(owner,e.id);
+  await denied(workflow.completionView({token},complete.outputs.find((entry:any)=>entry.kind==="receipt")!.id),"NOT_FOUND");
+  await denied(workflow.completionView({token},complete.documents[0].id),"NOT_FOUND");
+  await denied(workflow.signingView({token}),"LINK_INVALID");
+  await denied(changeCompletionCopy(admin(),e.id,{action:"renew"}),"COPY_STILL_ACTIVE");
+  await getPool().query("UPDATE completion_copies SET expires_at=clock_timestamp()-interval '1 second' WHERE envelope_id=$1",[e.id]);
+  assert.equal((await getCompletionCopy(admin(),e.id)).copy?.state,"expired");
+  await denied(workflow.completionView({token}),"COMPLETION_LINK_INVALID");
+  await changeCompletionCopy(admin(),e.id,{action:"renew"});
+  const jobs=await getJobs();
+  assert.equal(jobs.length,2);
+  const renewed=automation.unseal(jobs[1].payload).text.match(/\/complete\/([\w-]+)/)?.[1];
+  assert.ok(renewed&&renewed!==token);
+  assert.equal((await workflow.completionView({token:renewed})).outputs.length,2);
+  await changeCompletionCopy(owner,e.id,{action:"revoke"});
+  await denied(workflow.completionView({token:renewed}),"COMPLETION_LINK_INVALID");
+  assert.equal((await workflow.getEnvelope(owner,e.id)).state,"completed");
+});
+
+async function claimToken(receipt:string|undefined) {
+  assert.ok(receipt);
+  const job=(await getPool().query("SELECT * FROM delivery_jobs WHERE event_key=$1",[`signing-start:${receipt}`])).rows[0];
+  const token=automation.unseal(job.payload).text.match(/\/start\/verify\/([\w-]+)/)?.[1];
+  assert.ok(token);
+  return {token,job};
+}
+
+test("public start verifies one private envelope per mailbox proof and respects expiry, publisher and publication state",async()=>{
+  const source=await oneSignerTemplate();
+  const publication={action:"publish",templateId:source.template.id,title:"Synthetic onboarding packet"};
+  await denied(managePublication(sender(),publication),"ADMIN_REQUIRED");
+  await denied(managePublication(users["b:admin"],publication),"NOT_FOUND");
+  const [link]=await managePublication(admin(),publication);
+  assert.equal((await listPublications(admin()))[0].id,link.id);
+  await denied(managePublication(users["b:admin"],{action:"disable",linkId:link.id}),"NOT_FOUND");
+  assert.deepEqual(await publicSigningPage(link.id,{}),{title:publication.title});
+  const first={name:"Intake Avery",email:"first@client.test"};
+  const queued=await requestSigningVerification(link.id,first,{});
+  assert.equal(queued.status,"verification_only");
+  assert.deepEqual(await requestSigningVerification(link.id,first,{}),{status:"verification_only"});
+  assert.deepEqual(await requestSigningVerification(link.id,first,{}),{status:"verification_only"});
+  await denied(requestSigningVerification(link.id,first,{}),"RATE_LIMIT");
+  const initial=await claimToken(queued.receipt);
+  assert.equal(await transaction(c=>automation.deliveryEligibility(c,initial.job,automation.unseal(initial.job.payload))),"eligible");
+  assert.equal((await getPool().query("SELECT envelope_id FROM signing_link_claims WHERE id=$1",[queued.receipt])).rows[0].envelope_id,null);
+  const results=await Promise.allSettled([redeemSigningVerification(initial.token,{}),redeemSigningVerification(initial.token,{})]);
+  const success=results.find(result=>result.status==="fulfilled");
+  const rejection=results.find(result=>result.status==="rejected");
+  assert.equal(rejection?.reason.code,"VERIFICATION_INVALID");
+  assert.ok(success);
+  const access={token:success.value.path.split("/").at(-1)!};
+  assert.notEqual(access.token,initial.token);
+  await denied(workflow.signingView({token:initial.token}),"LINK_INVALID");
+  const view=await workflow.signingView(access);
+  assert.equal(view.recipient.email,first.email);
+  assert.equal(view.documents.length,2);
+  await denied(workflow.getEnvelope(sender(),view.id),"NOT_FOUND");
+  await denied(workflow.getEnvelope(users["b:admin"],view.id),"NOT_FOUND");
+  assert.equal((await workflow.getEnvelope(admin(),view.id)).owner_id,admin().userId);
+  assert.equal((await getPool().query("SELECT count(*)::int AS n FROM delivery_jobs WHERE envelope_id=$1 AND kind='signing_request'",[view.id])).rows[0].n,0);
+
+  const expired=await requestSigningVerification(link.id,{name:"Expired Lee",email:"expired@client.test"},{});
+  const expiredToken=await claimToken(expired.receipt);
+  await getPool().query("UPDATE signing_link_claims SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",[expired.receipt]);
+  await denied(redeemSigningVerification(expiredToken.token,{}),"VERIFICATION_INVALID");
+  const pending=await requestSigningVerification(link.id,{name:"Disabled Lee",email:"disabled@client.test"},{});
+  const pendingToken=await claimToken(pending.receipt);
+  await managePublication(admin(),{action:"disable",linkId:link.id});
+  await denied(publicSigningPage(link.id,{}),"SIGNING_LINK_CLOSED");
+  await denied(redeemSigningVerification(pendingToken.token,{}),"SIGNING_LINK_CLOSED");
+  assert.equal(await transaction(c=>automation.deliveryEligibility(c,pendingToken.job,automation.unseal(pendingToken.job.payload))),"cancelled");
+  await workflow.consent(access);
+  await workflow.submit(access,{idempotencyKey:randomUUID(),values:Object.fromEntries(view.fields.map((field:Field)=>[field.id,field.type==="date"?"2026-11-25":"Intake Avery"]))});
+  assert.equal((await workflow.getEnvelope(admin(),view.id)).state,"completed");
+
+  const [republished]=await managePublication(admin(),publication);
+  assert.equal(republished.id,link.id);
+  await denied(redeemSigningVerification(pendingToken.token,{}),"VERIFICATION_INVALID");
+  const suspended=await requestSigningVerification(link.id,{name:"Suspended Lee",email:"suspended@client.test"},{});
+  const suspendedToken=await claimToken(suspended.receipt);
+  const colleague=users["a:other-sender"];
+  await workflow.changeMember(admin(),{memberId:colleague.memberId,role:"admin",active:true});
+  await workflow.changeMember(colleague,{memberId:admin().memberId,role:"admin",active:false});
+  try {
+    await denied(publicSigningPage(link.id,{}),"SIGNING_LINK_CLOSED");
+    await denied(redeemSigningVerification(suspendedToken.token,{}),"SIGNING_LINK_CLOSED");
+    assert.equal(await transaction(c=>automation.deliveryEligibility(c,suspendedToken.job,automation.unseal(suspendedToken.job.payload))),"cancelled");
+  } finally {
+    await workflow.changeMember(colleague,{memberId:admin().memberId,role:"admin",active:true});
+    await workflow.changeMember(admin(),{memberId:colleague.memberId,role:"sender",active:true});
+  }
+  await denied(publicSigningPage(link.id,{}),"SIGNING_LINK_CLOSED");
+  await managePublication(admin(),publication);
+  await denied(redeemSigningVerification(suspendedToken.token,{}),"VERIFICATION_INVALID");
+  await workflow.saveDraft(source.owner,source.envelope.id,{
+    version:source.envelope.version,title:"New revision",routing:"parallel",fields:source.fields,recipients:[source.signer],
+  });
+  await denied(publicSigningPage(link.id,{}),"SIGNING_LINK_CLOSED");
+  await denied(redeemSigningVerification(suspendedToken.token,{}),"SIGNING_LINK_CLOSED");
+  const a=await backupExport(admin()),b=await backupExport(users["b:admin"]);
+  assert.ok(a.tables.signing_link_claims.some(row=>row.id===queued.receipt));
+  assert.ok(a.tables.bulk_send_entries.length&&a.tables.completion_copies.length);
+  assert.equal(b.tables.signing_link_claims.length,0);
+  assert.equal(b.tables.bulk_send_entries.length,0);
+  assert.equal(b.tables.completion_copies.length,0);
+});
+
+test("configured delivery attempts record acceptance, definite failure, and retry for the three milestone jobs",async()=>{
+  const source=await oneSignerTemplate();
+  const [link]=await managePublication(admin(),{action:"publish",templateId:source.template.id,title:"Synthetic provider check"});
+  const fixture=await makeDraft("parallel");
+  const settings=["NODE_ENV","AWS_REGION","NEANDER_EMAIL_FROM","AWS_SES_CONFIGURATION_SET","BETTER_AUTH_URL","WEBHOOK_DISPATCH_ENABLED"];
+  const saved=Object.fromEntries(settings.map(key=>[key,process.env[key]]));
+  try {
+    Object.assign(process.env,{NODE_ENV:"production",BETTER_AUTH_URL:"https://accord.example.test",WEBHOOK_DISPATCH_ENABLED:"0"});
+    await denied(requestSigningVerification(link.id,{name:"Fictional",email:"fictional@example.com"},{}),"VERIFICATION_DELIVERY_UNAVAILABLE");
+    Object.assign(process.env,{AWS_REGION:"ap-south-1",AWS_SES_CONFIGURATION_SET:"fixture",NEANDER_EMAIL_FROM:"signed@example.com"});
+    const request=await requestSigningVerification(link.id,{name:"Fictional",email:"fictional@example.com"},{});
+    const queued=await claimToken(request.receipt);
+    assert.equal((await signingVerificationStatus(request.receipt!,{})).status,"pending");
+    const {e,owner,rs}=fixture;
+    const copy=await changeCompletionCopy(owner,e.id,{action:"save",email:"copy@example.com",version:e.version});
+    await workflow.sendEnvelope(owner,e.id,{version:copy.version,confirmed:true,expiresInDays:7});
+    const signJobs=(await getPool().query("SELECT payload FROM delivery_jobs WHERE envelope_id=$1 AND kind='signing_request' ORDER BY created_at",[e.id])).rows;
+    for(const r of rs){
+      const data=signJobs.map(row=>automation.unseal(row.payload)).find(data=>data.email===r.email);
+      const token=data.text.match(/\/sign\/([\w-]+)/)?.[1];assert.ok(token);
+      await workflow.consent({token});
+      await workflow.submit({token},payload(fixture,r.id));
+    }
+    const csv="name,email\nRejected,reject@example.com";
+    const templateId=source.template.id;
+    const preview=await bulkPreview(sender(),{templateId,csv});
+    const batch=await bulkConfirm(sender(),{templateId,csv,fingerprint:preview.fingerprint,requestKey:randomUUID()});
+    const selected=(await getPool().query("SELECT id,event_key,payload FROM delivery_jobs WHERE id=$1 OR (envelope_id=$2 AND kind='external_completion_copy') OR (envelope_id=$3 AND kind='signing_request')",[queued.job.id,e.id,batch.entries[0].envelope_id])).rows;
+    assert.equal(selected.length,3);
+    const resultByAddress:Record<string,string>={"fictional@example.com":"MessageRejected","copy@example.com":"accepted","reject@example.com":"TooManyRequestsException"};
+    const payloads=new Map(selected.map(row=>{
+      const message=automation.unseal(row.payload);
+      return [message.email,message];
+    }));
+    const seen=new Set<string>();
+    const transport:NonNullable<Parameters<typeof automation.runJobs>[0]>=async command=>{
+      const [address]=command.input.Destination?.ToAddresses??[];
+      assert.ok(address in resultByAddress);
+      assert.equal(command.input.ConfigurationSetName,"fixture");
+      const message=payloads.get(address);
+      assert.ok(message?.actionUrl.startsWith("https://accord.example.test/"));
+      const mime=command.input.Content?.Simple;
+      assert.equal(mime?.Subject?.Data,message.subject);
+      assert.ok(mime?.Body?.Html?.Data?.includes(`href="${message.actionUrl}"`));
+      assert.ok(mime?.Body?.Text?.Data?.includes(message.actionUrl));
+      const expiry=address==="copy@example.com"?"30 days":address==="fictional@example.com"?"15 minutes":null;
+      if(expiry){
+        assert.ok(mime?.Body?.Html?.Data?.includes(expiry));
+        assert.ok(mime?.Body?.Text?.Data?.includes(expiry));
+      }
+      seen.add(address);
+      const status=resultByAddress[address];
+      if(status!=="accepted")throw Object.assign(new Error("SES fixture rejection"),{name:status});
+      return {MessageId:"controlled-message"};
+    };
+    // Pick the three new jobs ahead of legacy fixture mail in the isolated integration database.
+    await getPool().query("UPDATE delivery_jobs SET created_at='2000-01-01',next_at=now() WHERE id=ANY($1::uuid[])",[selected.map(row=>row.id)]);
+    await automation.runJobs(transport);
+    assert.equal(seen.size,3);
+    assert.equal((await signingVerificationStatus(request.receipt!,{})).status,"failed");
+    assert.equal((await getCompletionCopy(admin(),e.id)).copy?.delivery,"provider_accepted");
+    assert.equal((await bulkHistory(sender())).find(row=>row.id===batch.id)?.entries[0].delivery,"retry");
+    const retried=await requestSigningVerification(link.id,{name:"Fictional",email:"fictional@example.com",retryReceipt:request.receipt},{});
+    assert.ok(retried.receipt&&retried.receipt!==request.receipt);
+    await denied(redeemSigningVerification(queued.token,{}),"VERIFICATION_INVALID");
+    assert.equal((await workflow.getEnvelope(owner,e.id)).state,"completed");
+  } finally {
+    for(const key of settings){if(saved[key]===undefined)delete process.env[key];else process.env[key]=saved[key];}
+  }
+});
+
+test("an interrupted historical SES delivery cannot be resent or rewritten after restart", async()=>{
+  const configuration={AWS_REGION:"ap-south-1",NEANDER_EMAIL_FROM:"signed@example.com",AWS_SES_CONFIGURATION_SET:"fixture"};
+  const saved=Object.fromEntries(Object.keys(configuration).map(name=>[name,process.env[name]]));
+  Object.assign(process.env,configuration);
+  const address=`historical-${randomUUID()}@example.com`;
+  const eventKey=`historical:${randomUUID()}`;
+  const payload=automation.seal({
+    companyId:admin().companyId,kind:"staff_invite",key:eventKey,email:address,
+    subject:"You are invited to Accord",text:"Accept your invitation within 7 days: https://accord.example.test/invite/fixture",
+  });
+  const pool=getPool();
+  try{
+    const {rows:[job]}=await pool.query(
+      "INSERT INTO delivery_jobs(company_id,kind,event_key,payload,status,next_at) VALUES($1,'staff_invite',$2,$3,'processing',now()+interval '1 minute') RETURNING id",
+      [admin().companyId,eventKey,payload],
+    );
+    let historicalCalls=0;
+    const transport:NonNullable<Parameters<typeof automation.runJobs>[0]>=async command=>{
+      if(command.input.Destination?.ToAddresses?.includes(address))historicalCalls++;
+      return {MessageId:"controlled-message"};
+    };
+    await automation.runJobs(transport);
+    assert.equal((await pool.query("SELECT status FROM delivery_jobs WHERE id=$1",[job.id])).rows[0].status,"processing");
+    await pool.query("UPDATE delivery_jobs SET next_at=now()-interval '1 second' WHERE id=$1",[job.id]);
+    await Promise.all([automation.runJobs(transport),automation.runJobs(transport)]);
+    await denied(f.retryDelivery(admin(),{id:job.id,kind:"mail"}),"RETRY_UNSAFE");
+    assert.equal(historicalCalls,0);
+    const {rows:[after]}=await pool.query(
+      "SELECT status,provider_id,attempts,payload FROM delivery_jobs WHERE id=$1",[job.id],
+    );
+    assert.deepEqual(after,{status:"uncertain",provider_id:null,attempts:0,payload});
+  }finally{
+    for(const name of Object.keys(configuration)){
+      if(saved[name]===undefined)delete process.env[name];
+      else process.env[name]=saved[name];
+    }
+  }
 });

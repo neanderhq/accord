@@ -1,25 +1,22 @@
 // Fictional template data only. An existing workspace is preserved in full on repeat runs.
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
-import { hashPassword } from 'better-auth/crypto';
 import { syntheticPdf, inspectPdf } from '../server/pdf';
 import type { Field } from '../lib/model';
 
 export const DEMO_COMPANY_ID = 'aaca0000-0000-4000-8000-000000000001';
-export async function seedTemplate(databaseUrl = process.env.DATABASE_URL, password = process.env.DEMO_PASSWORD) {
-  if (!databaseUrl || !password || password.length < 12 || password.length > 128) throw new Error('DATABASE_URL and a 12–128 character DEMO_PASSWORD are required');
+export async function seedTemplate(databaseUrl = process.env.DATABASE_URL) {
+  if (!databaseUrl) throw new Error('DATABASE_URL is required');
   const pool = new Pool({ connectionString: databaseUrl, connectionTimeoutMillis: 10000 });
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     const created = await client.query('INSERT INTO companies(id,name) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING id', [DEMO_COMPANY_ID, 'Northstar Studio']);
     if (!created.rowCount) { await client.query('COMMIT'); return { created: false }; }
-    const encoded = await hashPassword(password);
     const users: Record<string, string> = {};
     for (const [role, prefix, name] of [['admin', 'admin', 'Alex Rivera'], ['sender', 'sender', 'Sam Taylor'], ['read-only', 'viewer', 'Casey Chen']]) {
       const id = randomUUID(); users[role] = id;
       await client.query('INSERT INTO "user"(id,name,email,email_verified) VALUES($1,$2,$3,true)', [id, name, `${prefix}@accord.test`]);
-      await client.query("INSERT INTO account(id,account_id,provider_id,user_id,password,updated_at) VALUES($1,$2,'credential',$2,$3,now())", [randomUUID(), id, encoded]);
       await client.query('INSERT INTO memberships(company_id,user_id,role) VALUES($1,$2,$3)', [DEMO_COMPANY_ID, id, role]);
     }
     await client.query("INSERT INTO company_settings(company_id,brand_name,brand_color) VALUES($1,'Accord','#2563eb')", [DEMO_COMPANY_ID]);
