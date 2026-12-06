@@ -121,7 +121,7 @@ test("signed-out workspace uses the compact login card without errors or private
   assert.equal(link.length,1);assert.match(link[0],/href="\/login"/);assert.match(link[0],/class="[^"]*\bw-full\b/);
   assert.match(markup,/class="brand-link auth-brand"/);assert.match(markup,/class="auth-footer"><span>Private documents\. Clear evidence\.<\/span>/);
   assert.equal(markup.includes(message),false);
-  assert.doesNotMatch(markup,/role="alert"|data-slot="alert|<svg\b|eyebrow|SIGNED OUT|WORKSPACE SETUP|setup-state|Action needed|Check again|administrator|Sign in to access|Sign in to your company<|Private agreement contents|Northstar Studio|app-layout|<aside\b|<nav\b|<button\b/);
+  assert.doesNotMatch(markup,/role="alert"|data-slot="alert|<svg\b|eyebrow|SIGNED OUT|>Workspace setup<|setup-state|Action needed|Check again|administrator|Sign in to access|Sign in to your company<|Private agreement contents|Northstar Studio|app-layout|<aside\b|<nav\b|<button\b/);
  }
 });
 
@@ -129,7 +129,7 @@ test("non401 workspace errors retain diagnostics, setup guidance and recovery",(
  for(const loading of [true,false])for(const [status,code,message] of [[503,"DATABASE_UNAVAILABLE","The database is unavailable."],[500,"INTERNAL_ERROR","The server could not load your workspace."],[403,"FORBIDDEN","Access to this workspace was denied."]] as const){
   const markup=renderToStaticMarkup(createElement(PathnameContext.Provider,{value:"/envelopes"},createElement(Shell,{loading,error:new ApiError(message,code,status),children:"Private agreement contents"})));
   assert.match(markup,/class="app-layout"/);assert.match(markup,/class="setup-state"/);assert.match(markup,/lucide-database/);
-  assert.match(markup,/>WORKSPACE SETUP<\/p>/);assert.match(markup,/<h1>Your workspace needs a connection<\/h1>/);
+  assert.match(markup,/>Workspace setup<\/p>/);assert.match(markup,/<h1>Your workspace needs a connection<\/h1>/);
   assert.match(markup,/Private documents and signing records require the project’s PostgreSQL database\. Nothing is saved until setup is complete\./);
   assert.match(markup,/role="alert"/);assert.match(markup,/>Action needed<\/div>/);assert.ok(markup.includes(message));
   assert.match(markup,/<a\b[^>]*href="\/settings"[^>]*>View setup steps<\/a>/);assert.match(markup,/>Check again<\/button>/);
@@ -144,7 +144,7 @@ test("branded loading fills the viewport and stops spinning with reduced motion"
  const screen=declarations(".workspace-loading"),mark=declarations(".workspace-loading-mark");
  assert.equal(screen.get("display"),"grid");assert.equal(screen.get("place-items"),"center");
  assert.equal(screen.get("width"),"100%");assert.equal(screen.get("min-height"),"100dvh");
- assert.equal(screen.get("background"),"#f3f3f2");assert.equal(screen.has("background-image"),false);
+ assert.equal(screen.get("background"),"var(--background)");assert.equal(screen.has("background-image"),false);
  assert.equal(mark.get("height"),"auto");assert.equal(mark.get("object-fit"),"contain");
  assert.match(mark.get("animation")??"",/^workspace-loading-spin [2-9]s linear infinite$/);
  let reducedMotionStopsSpin=false;
@@ -330,7 +330,7 @@ test("signed-in empty previews and PDF surrounds match the card surface while th
  for(const selector of [".app-layout :is(.preview-empty,.pdf-frame)",".envelope-drawer :is(.preview-empty,.pdf-frame)"])assert.equal(surfaces.get(selector),"var(--card)");
  assert.equal(surfaces.get(".envelope-wizard-footer"),"var(--background)");
  assert.equal(surfaces.get(".recipient-pill"),"var(--muted)");
- assert.equal(surfaces.get(".login-page"),"var(--auth-background)");assert.equal(surfaces.get(".workspace-loading"),"#f3f3f2");
+ assert.equal(surfaces.get(".login-page"),"var(--auth-background)");assert.equal(surfaces.get(".workspace-loading"),"var(--background)");
 });
 
 test("workspace identity is a static muted card with only its name and a rounded-square building icon",()=>{
@@ -373,8 +373,8 @@ test("sidebar server render starts expanded with a named native toggle and label
  assert.match(markup,/data-sidebar-collapsed="false" data-sidebar-ready="false"/);
  assert.match(markup,/<button[^>]*aria-label="Collapse sidebar"[^>]*aria-expanded="true"[^>]*aria-controls="desktop-workspace-navigation"/);
  assert.equal((markup.match(/aria-label="Collapse sidebar"/g)??[]).length,1);
- for(const name of ["Overview","Envelopes","Team","Settings &amp; integrations","Sign out"])assert.ok(markup.includes(`aria-label="${name}"`));
- assert.match(markup,/aria-label="Envelopes" aria-current="page"[^>]*href="\/envelopes"/);
+ for(const name of ["Overview","Envelopes 0","Team","Settings &amp; integrations","Sign out"])assert.ok(markup.includes(`aria-label="${name}"`));
+ assert.match(markup,/aria-label="Envelopes 0" aria-current="page"[^>]*href="\/envelopes"/);
  assert.match(markup,/href="\/settings\/email-jobs"/);assert.match(markup,/>Workspace content</);
 });
 
@@ -434,7 +434,7 @@ test("Settings renders one selected section and denies admin deep links before m
 });
 
 test("Settings loads only the selected page's data and makes no admin requests for other roles",async()=>{
- const endpoints:Record<SettingsSectionId,string[]>={contacts:["/api/manage/contacts"],branding:["/api/manage/settings"],"email-jobs":["/api/manage/settings","/api/manage/deliveries"],"delivery-log":["/api/manage/deliveries"],webhook:["/api/manage/settings"],templates:["/api/manage/templates","/api/manage/colleagues"]};
+ const endpoints:Record<SettingsSectionId,string[]>={contacts:["/api/manage/contacts"],branding:["/api/manage/settings"],"email-jobs":["/api/manage/settings"],"delivery-log":["/api/manage/deliveries"],webhook:["/api/manage/settings"],templates:["/api/manage/templates","/api/manage/colleagues"]};
  for(const role of ["admin","sender","read-only"]){
   for(const section of settingsSections){
    const requests:string[]=[];
@@ -895,7 +895,7 @@ test("unsaved notices announce their message with a decorative info icon while s
  const rules=new Map<string,Map<string,string>>();
  postcss.parse(readFileSync(new URL("../app/style.css",import.meta.url),"utf8")).walkRules(rule=>{const declarations=new Map<string,string>();rule.walkDecls(decl=>{declarations.set(decl.prop,decl.value);});rules.set(rule.selector,declarations);});
  const unsaved=rules.get(".envelope-feedback .notice-unsaved")!;
- assert.equal(unsaved.get("color"),"#1d4ed8");assert.match(unsaved.get("background")!,/#2563eb 8%/);
+ assert.equal(unsaved.get("color"),"var(--foreground)");assert.equal(unsaved.get("background"),"var(--card)");
  assert.equal(rules.get(".notice")?.get("background"),"var(--muted)");
 });
 
