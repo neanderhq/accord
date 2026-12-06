@@ -97,7 +97,7 @@ async function layout(drawer){
     return {labels,gaps,insets,closeBesideSave:!save||save.nextElementSibling===close,headingCount:el.querySelectorAll('[data-slot="dialog-title"]').length,overflow:el.scrollWidth>el.clientWidth,heading:getComputedStyle(el.querySelector(".envelope-heading")).backgroundColor,form:getComputedStyle(el.querySelector(".composer-form")).backgroundColor,stroke:getComputedStyle(el.querySelector(".composer-form")).borderWidth,preview:getComputedStyle(el.querySelector(".pdf-frame,.preview-empty")).backgroundColor};
   });
   assert.equal(result.headingCount,1);assert.equal(result.closeBesideSave,true);assert.equal(result.overflow,false);
-  assert.equal(result.heading,"rgb(255, 255, 255)");assert.equal(result.preview,result.heading);assert.notEqual(result.form,result.heading);assert.equal(result.stroke,"0px");
+  assert.equal(result.heading,"lab(100 0 0)");assert.equal(result.preview,result.heading);assert.equal(result.form,result.heading);assert.equal(result.stroke,"1px");
   assert.ok(result.labels.length>5);assert.deepEqual(result.labels.filter(label=>label.height>label.lineHeight+1||label.overflow),[]);
   assert.ok(result.gaps.every(gap=>gap>=24),JSON.stringify(result.gaps));assert.ok(result.insets.every(inset=>inset===result.insets[0]));
   assert.equal(await drawer.getByRole("button",{name:"Sender preview",exact:true}).getAttribute("data-variant"),"ghost");
@@ -116,7 +116,7 @@ async function previewLayout(drawer,{truncated}={}){
       return {box:rect(trigger),gap:rect(icon).x-rect(value).right,padding:[style.paddingLeft,style.paddingRight],border:style.borderWidth,background:style.backgroundColor,justify:style.justifyContent,truncated:value.scrollWidth>value.clientWidth};
     })};
   });
-  assert.equal(result.position,"absolute");assert.equal(result.background,"rgb(255, 255, 255)");assert.equal(result.overflow,false);
+  assert.equal(result.position,"absolute");assert.equal(result.background,"lab(100 0 0)");assert.equal(result.overflow,false);
   assert.ok(result.toolbar.y>=result.frame.y&&result.toolbar.bottom<=result.canvas.y,"Selectors must stay in the preview gutter, above PDF content");
   const [document,page]=result.triggers;assert.equal(result.triggers.length,2);
   assert.ok(document.box.x>=result.frame.x&&page.box.right<=result.frame.right);assert.ok(document.box.right+15<=page.box.x);
@@ -174,7 +174,7 @@ try {
   assert.equal(await details.locator("canvas").evaluate(el=>window.retainedDrawerCanvas===el),true);
   assert.equal(await details.getByRole("button",{name:"Edit fields",exact:true}).count(),1);
   await details.getByRole("button",{name:"Edit fields",exact:true}).click();
-  check("single real-title header, adjacent guarded Close, white preview, muted form, aligned labels and spaced widgets; keyboard tabs retain PDF, preview, copy and template edits with exact activity timestamps");
+  check("single real-title header, adjacent guarded Close, white preview, bordered card form, aligned labels and spaced widgets; keyboard tabs retain PDF, preview, copy and template edits with exact activity timestamps");
   await details.getByLabel("Title",{exact:true}).fill("Fixture unsaved title");await page.keyboard.press("Escape");
   await discard.waitFor();await discard.getByRole("button",{name:"Keep editing"}).click();
   assert.equal(await details.getByLabel("Title",{exact:true}).inputValue(),"Fixture unsaved title");
@@ -314,11 +314,11 @@ try {
     assert.equal(await pageMenu.textContent(),"Page 2");await view.getByLabel("PDF page 2",{exact:true}).waitFor();
     await view.getByRole("tab",{name:"Activity",exact:true}).click();await view.getByRole("tab",{name:"Details",exact:true}).click();
     assert.equal(await documentMenu.textContent(),controls.existing.documents[1].name);assert.equal(await pageMenu.textContent(),"Page 2");
-    await view.getByLabel("Title",{exact:true}).fill(`Fixture blue notice ${width}`);
+    await view.getByLabel("Title",{exact:true}).fill(`Fixture unsaved notice ${width}`);
     const notice=view.locator(".notice");assert.equal(await notice.getAttribute("role"),"status");assert.equal(await notice.textContent(),"Unsaved changes");
     assert.equal(await notice.locator("svg.lucide-info").getAttribute("aria-hidden"),"true");
     const info=await notice.evaluate(el=>{const icon=el.querySelector("svg"),text=el.querySelector("span"),style=getComputedStyle(el),paint=new OffscreenCanvas(1,1).getContext("2d");paint.fillStyle=style.backgroundColor;paint.fillRect(0,0,1,1);return {color:style.color,background:[...paint.getImageData(0,0,1,1).data],iconLeft:icon.getBoundingClientRect().right<text.getBoundingClientRect().left};});
-    assert.equal(info.color,"rgb(29, 78, 216)");assert.deepEqual(info.background,[238,243,253,255]);assert.equal(info.iconLeft,true);
+    assert.equal(info.color,"lab(2.75381 0 0)");assert.deepEqual(info.background,[255,255,255,255]);assert.equal(info.iconLeft,true);
     await view.getByRole("button",{name:"Close",exact:true}).click();const discard=p.getByRole("alertdialog",{name:"Discard unsaved changes?"});await discard.getByRole("button",{name:"Keep editing",exact:true}).click();
     let finishSave;controls.state.hold=new Promise(resolve=>{finishSave=resolve;});await view.getByRole("button",{name:"Save draft",exact:true}).click();
     await wait(()=>documentMenu.isDisabled(),"Document selector was not disabled while saving");assert.equal(await pageMenu.isDisabled(),true);assert.equal(await view.getByRole("button",{name:"Close",exact:true}).isDisabled(),true);
