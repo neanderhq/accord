@@ -22,14 +22,16 @@ export function publicOrigin(){
  }
  return url.origin;
 }
-export async function queueMail(c:PoolClient,v:{companyId:string;envelopeId?:string;recipientId?:string;kind:string;key:string;email:string;subject:string;text:string;tokenHash?:string;actionTokenId?:string;signingClaimId?:string}) {
+export async function queueMail(c:PoolClient,v:{companyId:string;envelopeId?:string;recipientId?:string;kind:string;key:string;email:string;subject:string;text:string;actionUrl?:string;tokenHash?:string;actionTokenId?:string;signingClaimId?:string}) {
  // Returns true only when a new job was queued (the event key dedupes repeats).
  return ((await c.query("INSERT INTO delivery_jobs(company_id,envelope_id,recipient_id,kind,event_key,payload) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(event_key) DO NOTHING",[v.companyId,v.envelopeId??null,v.recipientId??null,v.kind,v.key,seal(v)])).rowCount??0)>0;
 }
 export async function queueSigning(c:PoolClient,e:any,r:any,kind='signing_request',suffix='initial') {
  const token=newToken(),digest=hash(token);
  await c.query("UPDATE recipients SET token_hash=$2 WHERE id=$1",[r.id,digest]);
- await queueMail(c,{companyId:e.company_id,envelopeId:e.id,recipientId:r.id,kind,key:`${kind}:${e.id}:${r.id}:${suffix}`,email:r.email,subject:`Signature requested: ${e.title}`,text:`Review and sign ${e.title}: ${publicOrigin()}/sign/${token}`,tokenHash:digest});
+ const actionUrl=`${publicOrigin()}/sign/${token}`;
+ await queueMail(c,{companyId:e.company_id,envelopeId:e.id,recipientId:r.id,kind,key:`${kind}:${e.id}:${r.id}:${suffix}`,
+   email:r.email,subject:`Signature requested: ${e.title}`,text:`Review and sign ${e.title}: ${actionUrl}`,actionUrl,tokenHash:digest});
 }
 export async function queueCompletionCopy(c:PoolClient,e:{id:string;company_id:string;title:string},initial:boolean) {
  const token=newToken(),digest=hash(token);
@@ -40,10 +42,11 @@ export async function queueCompletionCopy(c:PoolClient,e:{id:string;company_id:s
    [e.id,digest,initial],
  )).rows[0];
  if(!copy)return;
+ const actionUrl=`${publicOrigin()}/complete/${token}`;
  await queueMail(c,{companyId:e.company_id,envelopeId:e.id,kind:'external_completion_copy',
    key:`external-copy:${e.id}:${copy.generation}`,email:copy.email,tokenHash:digest,
    subject:`Completed documents: ${e.title}`,
-   text:`The signed PDFs are ready. Download within 30 days: ${publicOrigin()}/complete/${token}`});
+   text:`The signed PDFs are ready. Download within 30 days: ${actionUrl}`,actionUrl});
 }
 const statusEvents=['sent','sent_verification_only','viewed','signed','completed','declined','voided','expired'];
 export async function queueStatus(c:PoolClient,e:any,event:string,eventId:string) {
@@ -52,9 +55,19 @@ export async function queueStatus(c:PoolClient,e:any,event:string,eventId:string
  if(s?.webhook_url&&s.webhook_secret){const payload=JSON.stringify({id:eventId,type:event==='sent_verification_only'?'sent':event,envelopeId:e.id,companyId:e.company_id,occurredAt:new Date().toISOString()});await c.query('INSERT INTO webhook_events(id,company_id,envelope_id,event,payload,endpoint,secret) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING',[eventId,e.company_id,e.id,event,payload,s.webhook_url,s.webhook_secret]);}
  if(['signed','completed','declined','voided','expired'].includes(event)) {
   const owner=(await c.query('SELECT u.email FROM envelopes e JOIN "user" u ON u.id=e.owner_id WHERE e.id=$1',[e.id])).rows[0];
-  if(owner)await queueMail(c,{companyId:e.company_id,envelopeId:e.id,kind:'sender_notification',key:`notify:${eventId}`,email:owner.email,subject:`Envelope ${event}: ${e.title}`,text:`"${e.title}" is now ${event}. The activity record keeps every step. View the envelope: ${publicOrigin()}/envelopes/${e.id}`});
+  if(owner){
+   const actionUrl=`${publicOrigin()}/envelopes/${e.id}`;
+   await queueMail(c,{companyId:e.company_id,envelopeId:e.id,kind:'sender_notification',key:`notify:${eventId}`,email:owner.email,
+     subject:`Envelope ${event}: ${e.title}`,
+     text:`"${e.title}" is now ${event}. The activity record keeps every step. View the envelope: ${actionUrl}`,actionUrl});
+  }
  }
- if(event==='completed')for(const r of (await c.query('SELECT id,email FROM recipients WHERE envelope_id=$1',[e.id])).rows){const token=newToken();await c.query("INSERT INTO completion_links(recipient_id,token_hash,expires_at) VALUES($1,$2,clock_timestamp()+interval '30 days')",[r.id,hash(token)]);await queueMail(c,{companyId:e.company_id,envelopeId:e.id,recipientId:r.id,kind:'completion_copy',key:`copy:${e.id}:${r.id}`,email:r.email,subject:`Completed documents: ${e.title}`,text:`Download your completed PDFs and receipt: ${publicOrigin()}/complete/${token}`});}
+ if(event==='completed')for(const r of (await c.query('SELECT id,email FROM recipients WHERE envelope_id=$1',[e.id])).rows){
+  const token=newToken(),actionUrl=`${publicOrigin()}/complete/${token}`;
+  await c.query("INSERT INTO completion_links(recipient_id,token_hash,expires_at) VALUES($1,$2,clock_timestamp()+interval '30 days')",[r.id,hash(token)]);
+  await queueMail(c,{companyId:e.company_id,envelopeId:e.id,recipientId:r.id,kind:'completion_copy',key:`copy:${e.id}:${r.id}`,email:r.email,
+    subject:`Completed documents: ${e.title}`,text:`Download your completed PDFs and receipt: ${actionUrl}`,actionUrl});
+ }
  if(event==='completed')await queueCompletionCopy(c,e,true);
 }
 // Check immediately before every transport call while holding the envelope lock.
@@ -129,7 +142,7 @@ export async function runJobs(transport?:Parameters<typeof providerSend>[1]){
     else {
      const s=(await c.query('SELECT * FROM company_settings WHERE company_id=$1',[j.company_id])).rows[0],company=(await c.query('SELECT name FROM companies WHERE id=$1',[j.company_id])).rows[0];
      const name=s?.brand_name||company.name,color=/^#[a-fA-F0-9]{6}$/.test(s?.brand_color??'')?s.brand_color:'#2563eb';
-     const m=renderEmail({kind:j.kind,subject:p.subject,text:p.text,company:name,brandColor:color,logo:s?.logo});
+     const m=renderEmail({kind:j.kind,subject:p.subject,text:p.text,actionUrl:p.actionUrl,company:name,brandColor:color,logo:s?.logo});
      r=await providerSend({...p,text:m.text,html:m.html,key:j.event_key},transport);result.mail++;
     }
     const count=['retry','failed','uncertain','provider_accepted'].includes(r.status)?1:0;
