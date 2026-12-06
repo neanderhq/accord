@@ -199,6 +199,15 @@ test("two PDFs / two recipients: sequential turn, codes, explicit consent, requi
   assert.deepEqual(signed?.data.fields,f.fields.filter(field=>field.recipientId===recipient.id).map(field=>field.id));
  }
  assert.ok(receipt.events.every((v:any)=>["viewed","signing_accessed","document_accessed","consent","signed","completed"].includes(v.event)));
+ type ReceiptEventIdentity = { event:string; actor:string; created_at:string };
+ for(const event of ["completed","signing_accessed"]){
+  const identities=(entries:ReceiptEventIdentity[])=>entries
+   .filter(entry=>entry.event===event)
+   .map(({actor,created_at})=>({actor,created_at}));
+  const expected=identities(staffReceipt.events);
+  assert.ok(expected.length>0,`staff receipt includes ${event}`);
+  assert.deepEqual(identities(receipt.events),expected,`signer receipt preserves ${event} actors and timestamps`);
+ }
  assert.ok(!downloaded.bytes.includes(note));
  assert.ok(!downloaded.bytes.includes(signerIp));
  assert.ok(!downloaded.bytes.includes(signerAgent));
