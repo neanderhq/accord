@@ -120,7 +120,7 @@ export function BulkSend({templates}: {templates: Template[]}) {
       {notice&&<p role="status">{notice}</p>}
       <section className="form-stack" aria-label="Bulk send history">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-medium">Batch history</h3>
+          <h2 className="text-lg font-semibold tracking-normal">Batch history</h2>
           <Button type="button" variant="outline" size="sm" disabled={working} onClick={()=>void run(refresh)}>Refresh batches</Button>
         </div>
         {batches.length===0&&<p className="text-sm text-muted-foreground">No batches yet.</p>}

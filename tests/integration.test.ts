@@ -19,6 +19,7 @@ import { receiveWebhook } from "../server/webhook-receiver";
 import type { Principal, Access } from "../server/workflow";
 import type { Field } from "../lib/model";
 import { GET as workspaceRoute } from "../app/api/workspace/route";
+import { GET as manageResourceRoute } from "../app/api/manage/[resource]/route";
 import { GET as envelopeRoute, PATCH as saveRoute } from "../app/api/envelopes/[id]/route";
 import { POST as recipientAction } from "../app/api/sign/[token]/[action]/route";
 
@@ -233,6 +234,8 @@ test("durable scheduler expires envelopes and queues honest reminder mail",async
   for(const r of reminderSeed.rs)await automation.queueSigning(c,{...reminderSeed.e,state:"sent"},r);
   await c.query("UPDATE delivery_jobs SET created_at=now()-interval '4 days' WHERE envelope_id=$1 AND kind IN ('signing_request','link_reissue')",[reminderSeed.e.id]);
  });
+ const otherAdmin=users["b:admin"];
+ const previousRuns=(await getPool().query("SELECT count(*)::int AS count FROM job_runs")).rows[0].count;
  await automation.runJobs();
  const reminder=(await getPool().query("SELECT * FROM delivery_jobs WHERE envelope_id=$1 AND recipient_id=$2 AND kind='reminder'",[reminderSeed.e.id,reminderSeed.rs[0].id])).rows[0];
  assert.ok(reminder);
@@ -240,6 +243,13 @@ test("durable scheduler expires envelopes and queues honest reminder mail",async
  await automation.runJobs();
  const envelope=await workflow.getEnvelope(seed.owner,seed.e.id);
  assert.equal(envelope.state,"expired");
+ const storedRuns=(await getPool().query("SELECT count(*)::int AS count FROM job_runs")).rows[0].count;
+ assert.ok(storedRuns>previousRuns);
+ const adminCookie=await signIn(otherAdmin);
+ const deliveryResponse=await manageResourceRoute(new Request(origin+"/api/manage/deliveries",{headers:{cookie:adminCookie}}),
+  {params:Promise.resolve({resource:"deliveries"})});
+ assert.equal(deliveryResponse.status,200);
+ assert.deepEqual((await deliveryResponse.json()).runs,[]);
  assert.ok(envelope.events.some(v=>v.event==="expired"&&v.actor==="scheduler"));
  assert.equal((await getPool().query("SELECT status,last_error FROM delivery_jobs WHERE id=$1",[reminder.id])).rows[0].status,"not_configured");
  assert.equal((await getPool().query("SELECT last_error FROM delivery_jobs WHERE id=$1",[reminder.id])).rows[0].last_error,"Neander managed email is not provisioned");
@@ -495,14 +505,29 @@ test("configured delivery attempts record acceptance, definite failure, and retr
     const templateId=source.template.id;
     const preview=await bulkPreview(sender(),{templateId,csv});
     const batch=await bulkConfirm(sender(),{templateId,csv,fingerprint:preview.fingerprint,requestKey:randomUUID()});
-    const selected=(await getPool().query("SELECT id,event_key FROM delivery_jobs WHERE id=$1 OR (envelope_id=$2 AND kind='external_completion_copy') OR (envelope_id=$3 AND kind='signing_request')",[queued.job.id,e.id,batch.entries[0].envelope_id])).rows;
+    const selected=(await getPool().query("SELECT id,event_key,payload FROM delivery_jobs WHERE id=$1 OR (envelope_id=$2 AND kind='external_completion_copy') OR (envelope_id=$3 AND kind='signing_request')",[queued.job.id,e.id,batch.entries[0].envelope_id])).rows;
     assert.equal(selected.length,3);
     const resultByAddress:Record<string,string>={"fictional@example.com":"MessageRejected","copy@example.com":"accepted","reject@example.com":"TooManyRequestsException"};
+    const payloads=new Map(selected.map(row=>{
+      const message=automation.unseal(row.payload);
+      return [message.email,message];
+    }));
     const seen=new Set<string>();
     const transport:NonNullable<Parameters<typeof automation.runJobs>[0]>=async command=>{
       const [address]=command.input.Destination?.ToAddresses??[];
       assert.ok(address in resultByAddress);
       assert.equal(command.input.ConfigurationSetName,"fixture");
+      const message=payloads.get(address);
+      assert.ok(message?.actionUrl.startsWith("https://accord.example.test/"));
+      const mime=command.input.Content?.Simple;
+      assert.equal(mime?.Subject?.Data,message.subject);
+      assert.ok(mime?.Body?.Html?.Data?.includes(`href="${message.actionUrl}"`));
+      assert.ok(mime?.Body?.Text?.Data?.includes(message.actionUrl));
+      const expiry=address==="copy@example.com"?"30 days":address==="fictional@example.com"?"15 minutes":null;
+      if(expiry){
+        assert.ok(mime?.Body?.Html?.Data?.includes(expiry));
+        assert.ok(mime?.Body?.Text?.Data?.includes(expiry));
+      }
       seen.add(address);
       const status=resultByAddress[address];
       if(status!=="accepted")throw Object.assign(new Error("SES fixture rejection"),{name:status});
@@ -521,5 +546,44 @@ test("configured delivery attempts record acceptance, definite failure, and retr
     assert.equal((await workflow.getEnvelope(owner,e.id)).state,"completed");
   } finally {
     for(const key of settings){if(saved[key]===undefined)delete process.env[key];else process.env[key]=saved[key];}
+  }
+});
+
+test("an interrupted historical SES delivery cannot be resent or rewritten after restart", async()=>{
+  const configuration={AWS_REGION:"ap-south-1",NEANDER_EMAIL_FROM:"signed@example.com",AWS_SES_CONFIGURATION_SET:"fixture"};
+  const saved=Object.fromEntries(Object.keys(configuration).map(name=>[name,process.env[name]]));
+  Object.assign(process.env,configuration);
+  const address=`historical-${randomUUID()}@example.com`;
+  const eventKey=`historical:${randomUUID()}`;
+  const payload=automation.seal({
+    companyId:admin().companyId,kind:"staff_invite",key:eventKey,email:address,
+    subject:"You are invited to Accord",text:"Accept your invitation within 7 days: https://accord.example.test/invite/fixture",
+  });
+  const pool=getPool();
+  try{
+    const {rows:[job]}=await pool.query(
+      "INSERT INTO delivery_jobs(company_id,kind,event_key,payload,status,next_at) VALUES($1,'staff_invite',$2,$3,'processing',now()+interval '1 minute') RETURNING id",
+      [admin().companyId,eventKey,payload],
+    );
+    let historicalCalls=0;
+    const transport:NonNullable<Parameters<typeof automation.runJobs>[0]>=async command=>{
+      if(command.input.Destination?.ToAddresses?.includes(address))historicalCalls++;
+      return {MessageId:"controlled-message"};
+    };
+    await automation.runJobs(transport);
+    assert.equal((await pool.query("SELECT status FROM delivery_jobs WHERE id=$1",[job.id])).rows[0].status,"processing");
+    await pool.query("UPDATE delivery_jobs SET next_at=now()-interval '1 second' WHERE id=$1",[job.id]);
+    await Promise.all([automation.runJobs(transport),automation.runJobs(transport)]);
+    await denied(f.retryDelivery(admin(),{id:job.id,kind:"mail"}),"RETRY_UNSAFE");
+    assert.equal(historicalCalls,0);
+    const {rows:[after]}=await pool.query(
+      "SELECT status,provider_id,attempts,payload FROM delivery_jobs WHERE id=$1",[job.id],
+    );
+    assert.deepEqual(after,{status:"uncertain",provider_id:null,attempts:0,payload});
+  }finally{
+    for(const name of Object.keys(configuration)){
+      if(saved[name]===undefined)delete process.env[name];
+      else process.env[name]=saved[name];
+    }
   }
 });
