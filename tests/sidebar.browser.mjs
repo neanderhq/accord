@@ -55,7 +55,7 @@ try{
  await toggle(page).click();const compact=await layout(page,true);
  assert.ok(Math.abs(compact.main.width-expanded.main.width-164)<.1);assert.ok(Math.abs(compact.content.width-expanded.content.width-164)<.1);
  assert.deepEqual(await sidebar(page).getByRole('navigation',{name:'Main navigation'}).getByRole('link').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),['Overview','Envelopes','Team']);
- assert.equal(await sidebar(page).getByRole('link',{name:'Envelopes',exact:true}).getAttribute('aria-current'),'page');
+ assert.equal(await sidebar(page).getByRole('link',{name:/^Envelopes( \d+)?$/}).getAttribute('aria-current'),'page');
  await f.stable();assert.deepEqual(await f.identity(),identity);assert.equal(state.documents,documents);
  pass('expanded 240px and compact 76px widths resize main content together and keep shell, icon order and active state');
 
@@ -123,7 +123,7 @@ try{
  assert.equal(await sidebar(page).evaluate(node=>getComputedStyle(node).transitionTimingFunction),'cubic-bezier(0.22, 0.61, 0.36, 1)');
  pass('rapid reversals continue from the current width; content follows each eased frame without overflow');
 
- await sidebar(page).getByRole('link',{name:'Envelopes',exact:true}).click();await f.waitReady();
+ await sidebar(page).getByRole('link',{name:/^Envelopes( \d+)?$/}).click();await f.waitReady();
  for(const width of [901,1024,1280,1440,1920]){
   await page.setViewportSize({width,height:800});await layout(page,false);await noClippedControls(page);
   await toggle(page).click();await layout(page,true);await noClippedControls(page);await toggle(page).click();await layout(page,false);
@@ -141,7 +141,7 @@ try{
   assert.equal(await sidebar(page).isVisible(),false);assert.equal(await page.locator('.app-main').evaluate(node=>node.getBoundingClientRect().left),0);
   await page.getByRole('button',{name:'Toggle menu',exact:true}).click();const menu=page.getByRole('dialog',{name:'Workspace menu'});
   await menu.waitFor();assert.equal(await menu.locator('aside').getAttribute('data-collapsed'),'false');assert.equal(await menu.locator('.sidebar-toggle').count(),0);
-  for(const name of ['Accord overview','Overview','Envelopes','Team','Settings & integrations'])assert.equal(await menu.getByRole('link',{name,exact:true}).isVisible(),true);
+  for(const name of ['Accord overview','Overview','Envelopes','Team','Settings & integrations'])assert.equal(await menu.getByRole('link',name==='Envelopes'?{name:/^Envelopes \d+$/}:{name,exact:true}).isVisible(),true);
   assert.ok((await menu.locator('.workspace-card').innerText()).includes('Northstar Studio'));assert.equal(await menu.getByRole('button',{name:'Sign out',exact:true}).isVisible(),true);
   assert.equal(await menu.locator('.sidebar-label').first().evaluate(node=>+getComputedStyle(node).opacity),1);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);

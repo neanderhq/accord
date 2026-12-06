@@ -19,6 +19,7 @@ import { receiveWebhook } from "../server/webhook-receiver";
 import type { Principal, Access } from "../server/workflow";
 import type { Field } from "../lib/model";
 import { GET as workspaceRoute } from "../app/api/workspace/route";
+import { GET as manageResourceRoute } from "../app/api/manage/[resource]/route";
 import { GET as envelopeRoute, PATCH as saveRoute } from "../app/api/envelopes/[id]/route";
 import { POST as recipientAction } from "../app/api/sign/[token]/[action]/route";
 
@@ -355,6 +356,8 @@ test("durable scheduler expires envelopes and queues honest reminder mail",async
   for(const r of reminderSeed.rs)await automation.queueSigning(c,{...reminderSeed.e,state:"sent"},r);
   await c.query("UPDATE delivery_jobs SET created_at=now()-interval '4 days' WHERE envelope_id=$1 AND kind IN ('signing_request','link_reissue')",[reminderSeed.e.id]);
  });
+ const otherAdmin=users["b:admin"];
+ const previousRuns=(await getPool().query("SELECT count(*)::int AS count FROM job_runs")).rows[0].count;
  await automation.runJobs();
  const reminder=(await getPool().query("SELECT * FROM delivery_jobs WHERE envelope_id=$1 AND recipient_id=$2 AND kind='reminder'",[reminderSeed.e.id,reminderSeed.rs[0].id])).rows[0];
  assert.ok(reminder);
@@ -362,6 +365,13 @@ test("durable scheduler expires envelopes and queues honest reminder mail",async
  await automation.runJobs();
  const envelope=await workflow.getEnvelope(seed.owner,seed.e.id);
  assert.equal(envelope.state,"expired");
+ const storedRuns=(await getPool().query("SELECT count(*)::int AS count FROM job_runs")).rows[0].count;
+ assert.ok(storedRuns>previousRuns);
+ const adminCookie=await signIn(otherAdmin);
+ const deliveryResponse=await manageResourceRoute(new Request(origin+"/api/manage/deliveries",{headers:{cookie:adminCookie}}),
+  {params:Promise.resolve({resource:"deliveries"})});
+ assert.equal(deliveryResponse.status,200);
+ assert.deepEqual((await deliveryResponse.json()).runs,[]);
  assert.ok(envelope.events.some(v=>v.event==="expired"&&v.actor==="scheduler"));
  assert.equal((await getPool().query("SELECT status,last_error FROM delivery_jobs WHERE id=$1",[reminder.id])).rows[0].status,"not_configured");
  assert.equal((await getPool().query("SELECT last_error FROM delivery_jobs WHERE id=$1",[reminder.id])).rows[0].last_error,"Neander managed email is not provisioned");
