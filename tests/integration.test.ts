@@ -230,6 +230,10 @@ test("signer output listings preserve PDFs and expose only verified, projected l
   const consentText="Synthetic legacy consent";
   const consent={textVersion:"electronic-consent-v1",text:consentText,textSha256:hash(consentText),typedSignature:true};
   const documentAccess={documentId:f.e.documents[0].id};
+  const metadataEvents=["viewed","signing_accessed","completed"].map(event=>({
+   id:randomUUID(),actor,event,created_at:completedAt,data:{internalNote:privateStaffNote},
+  }));
+  const [viewEvent,signingAccessEvent,completedEvent]=metadataEvents;
   const bytes=Buffer.from(JSON.stringify({
    format:sample==="unknown-format"?"Different evidence format":"Accord evidence v1",
    envelopeId:sample==="wrong-envelope"?anotherEnvelopeId:f.e.id,title:f.e.title,completedAt,routing:"parallel",
@@ -237,7 +241,7 @@ test("signer output listings preserve PDFs and expose only verified, projected l
     completedSha256:d.sha256,completedBytes:d.size})),
    recipients:f.rs.map(r=>({id:r.id,name:r.name,email:r.email,consent_at:completedAt,signed_at:completedAt})),
    events:[
-    {id:randomUUID(),actor,event:"viewed",created_at:completedAt,ip,ua},
+    {...viewEvent,ip,ua},
     {id:randomUUID(),actor,event:"consent",created_at:completedAt,data:{...consent,internalNote:privateStaffNote}},
     {id:randomUUID(),actor,event:"document_accessed",created_at:completedAt,data:{...documentAccess,internalNote:privateStaffNote}},
     {id:randomUUID(),actor:admin().userId,event:"staff_note",created_at:completedAt,data:{note:privateStaffNote}},
@@ -245,6 +249,8 @@ test("signer output listings preserve PDFs and expose only verified, projected l
     {id:randomUUID(),actor,event:"signed",created_at:completedAt,data:{
      fields:[sample==="wrong-field-type"?{value:field}:field],idempotencyKey,
     }},
+    signingAccessEvent,
+    completedEvent,
    ],
   }));
   const sha=sample==="wrong-digest"?hash("Unavailable legacy receipt fixture"):hash(bytes);
@@ -271,7 +277,10 @@ test("signer output listings preserve PDFs and expose only verified, projected l
    assert.equal(hash(download.bytes),listedReceipt.sha256);
    assert.equal(download.bytes.length,listedReceipt.size);
    const events=JSON.parse(download.bytes.toString()).events;
-   assert.deepEqual(events.map((event:{event:string})=>event.event),["viewed","consent","document_accessed","signed"]);
+   assert.deepEqual(events.map((event:{event:string})=>event.event),["viewed","consent","document_accessed","signed","signing_accessed","completed"]);
+   const metadataIds=new Set<string>(metadataEvents.map(({id})=>id));
+   assert.deepEqual(events.filter(({id}:{id:string})=>metadataIds.has(id)),
+    metadataEvents.map(({id,actor,event,created_at})=>({id,actor,event,created_at})));
    assert.ok(events.every((event:{actor:string})=>event.actor===actor));
    assert.deepEqual(events[1].data,consent);
    assert.deepEqual(events[2].data,documentAccess);
