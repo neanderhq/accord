@@ -14,7 +14,13 @@ import { queueMail,queueSigning,seal,unseal,publicOrigin,safeWebhookUrl,mailConf
 const uid=z.uuid(),role=z.enum(['admin','sender','read-only']);
 const email=z.email().max(200).transform(v=>v.toLowerCase()).refine(v=>process.env.NODE_ENV==='production'||v.endsWith('.test'),'Use synthetic .test addresses in development');
 export async function admin(c:PoolClient,p:Principal){const m=await member(c,p);if(m.role!=='admin')fail(403,'ADMIN_REQUIRED','Only company administrators can do this.');return m;}
-export async function consumeLimit(key:string,max=60){const count=await transaction(async c=>(await c.query("INSERT INTO request_limits(key) VALUES($1) ON CONFLICT(key) DO UPDATE SET count=CASE WHEN request_limits.window_start<clock_timestamp()-interval '1 minute' THEN 1 ELSE request_limits.count+1 END,window_start=CASE WHEN request_limits.window_start<clock_timestamp()-interval '1 minute' THEN clock_timestamp() ELSE request_limits.window_start END RETURNING count",[hash(key)])).rows[0].count);if(count>max)fail(429,'RATE_LIMIT','Too many requests. Wait one minute and retry.');}
+export async function consumeLimit(key:string,max=60,authorize?:(c:PoolClient)=>Promise<unknown>){
+ const count=await transaction(async c=>{
+  await authorize?.(c);
+  return (await c.query("INSERT INTO request_limits(key) VALUES($1) ON CONFLICT(key) DO UPDATE SET count=CASE WHEN request_limits.window_start<clock_timestamp()-interval '1 minute' THEN 1 ELSE request_limits.count+1 END,window_start=CASE WHEN request_limits.window_start<clock_timestamp()-interval '1 minute' THEN clock_timestamp() ELSE request_limits.window_start END RETURNING count",[hash(key)])).rows[0].count;
+ });
+ if(count>max)fail(429,'RATE_LIMIT','Too many requests. Wait one minute and retry.');
+}
 export async function contactList(p:Principal){return transaction(async c=>{await member(c,p);return (await c.query('SELECT * FROM contacts WHERE company_id=$1 ORDER BY name LIMIT 5000',[p.companyId])).rows;});}
 export async function contactSave(p:Principal,input:unknown){const v=z.object({id:uid.optional(),name:z.string().trim().min(1).max(100),email}).parse(input);return transaction(async c=>{await member(c,p,true);const q=v.id?await c.query('UPDATE contacts SET name=$3,email=$4 WHERE id=$1 AND company_id=$2 RETURNING *',[v.id,p.companyId,v.name,v.email]):await c.query('INSERT INTO contacts(company_id,name,email) VALUES($1,$2,$3) ON CONFLICT(company_id,email) DO NOTHING RETURNING *',[p.companyId,v.name,v.email]);if(!q.rowCount)fail(409,'CONTACT_CONFLICT','Contact not found or email already exists.');await audit(c,{company_id:p.companyId},p,'contact_saved',{id:q.rows[0].id});return q.rows[0];});}
 export async function contactDelete(p:Principal,contactId:string){return transaction(async c=>{await member(c,p,true);if(!(await c.query('DELETE FROM contacts WHERE id=$1 AND company_id=$2 RETURNING id',[uid.parse(contactId),p.companyId])).rowCount)fail(404,'NOT_FOUND','Contact not found.');await audit(c,{company_id:p.companyId},p,'contact_deleted',{id:contactId});return {deleted:true};});}
@@ -22,7 +28,7 @@ export async function importContacts(p:Principal,csv:string){let rows:string[][]
 function developmentPath(token:string,kind:string,address:string){return process.env.NODE_ENV!=='production'&&process.env.DEV_VERIFICATION_LINKS==='1'&&address.endsWith('.test')?{path:`/${kind}/${token}`}:{}};
 export async function inviteStaff(p:Principal,input:unknown){
  const v=z.object({email,role}).parse(input);
- await consumeLimit(`invites:${p.companyId}`,10);
+ await consumeLimit(`invites:${p.companyId}`,10,c=>admin(c,p));
  return transaction(async c=>{
   await admin(c,p);
   await c.query("UPDATE action_tokens SET used_at=clock_timestamp() WHERE company_id=$1 AND email=$2 AND kind='invite' AND used_at IS NULL",[p.companyId,v.email]);

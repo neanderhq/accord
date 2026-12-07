@@ -727,3 +727,13 @@ test("an interrupted historical SES delivery cannot be resent or rewritten after
     }
   }
 });
+
+test("only administrators consume the company invitation allowance",async()=>{
+ const invite=(caller:Principal,index:number)=>f.inviteStaff(caller,{email:`invite.${index}.${suffix}@qa.test`,role:"sender"});
+ await denied(invite(users["b:sender"],0),"ADMIN_REQUIRED");
+ await denied(invite(users["b:read-only"],0),"ADMIN_REQUIRED");
+ for(let index=0;index<10;index++){
+  assert.equal((await invite(users["b:admin"],index)).queued,true);
+ }
+ await denied(invite(users["b:admin"],10),"RATE_LIMIT");
+});
