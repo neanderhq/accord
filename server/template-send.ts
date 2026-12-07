@@ -24,8 +24,8 @@ const snapshotInput = z.object({
   fields: z.array(fieldInput).min(1).max(200),
 });
 
-export async function singleSignerTemplate(c: PoolClient, p: Principal, templateId: string) {
-  const template = await templateAccess(c, p, templateId);
+export async function singleSignerTemplate(c: PoolClient, p: Principal, templateId: string, lock = true) {
+  const template = await templateAccess(c, p, templateId, false, lock);
   const parsed = snapshotInput.safeParse(template.snapshot);
   if (!parsed.success) fail(409, "TEMPLATE_INVALID", "Choose a template with one signer, documents and assigned fields.");
   const snapshot = parsed.data;
@@ -36,7 +36,7 @@ export async function singleSignerTemplate(c: PoolClient, p: Principal, template
   }
   const source = (await c.query(
     `SELECT e.version FROM envelopes e LEFT JOIN envelope_lifecycle l ON l.envelope_id=e.id
-      WHERE e.id=$1 AND e.company_id=$2 AND l.deleted_at IS NULL FOR SHARE OF e`,
+      WHERE e.id=$1 AND e.company_id=$2 AND l.deleted_at IS NULL${lock ? " FOR SHARE OF e" : ""}`,
     [template.source_envelope_id, p.companyId],
   )).rows[0];
   if (!source) fail(409, "TEMPLATE_UNAVAILABLE", "The template source is unavailable.");

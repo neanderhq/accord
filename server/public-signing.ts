@@ -20,8 +20,8 @@ const publishInput=z.discriminatedUnion("action",[
   z.object({action:z.literal("disable"),linkId:idInput}),
 ]);
 
-async function requireAdmin(c:PoolClient,p:Principal) {
-  if((await member(c,p)).role!=="admin")fail(403,"ADMIN_REQUIRED","Only administrators can manage signing links.");
+async function requireAdmin(c:PoolClient,p:Principal,lock=true) {
+  if((await member(c,p,false,lock)).role!=="admin")fail(403,"ADMIN_REQUIRED","Only administrators can manage signing links.");
 }
 async function list(c:PoolClient,companyId:string) {
   return (await c.query(
@@ -75,13 +75,13 @@ function invalid():never {
   return fail(410,"VERIFICATION_INVALID","This verification link expired, was used, or was withdrawn. Request a new email from the signing page.");
 }
 
-async function currentPublication(c:PoolClient,id:string,visitor:Visitor) {
-  const link=(await c.query<Publication>("SELECT * FROM published_signing_links WHERE id=$1 FOR UPDATE",[id])).rows[0];
+async function currentPublication(c:PoolClient,id:string,visitor:Visitor,lock=true) {
+  const link=(await c.query<Publication>(`SELECT * FROM published_signing_links WHERE id=$1${lock?" FOR UPDATE":""}`,[id])).rows[0];
   if(!link?.active)closed();
   const p={userId:link.owner_id,companyId:link.company_id,...visitor};
   try {
-    await requireAdmin(c,p);
-    const template=await singleSignerTemplate(c,p,link.template_id);
+    await requireAdmin(c,p,lock);
+    const template=await singleSignerTemplate(c,p,link.template_id,lock);
     if(link.template_fingerprint!==template.fingerprint)closed();
     return {link,p,template};
   }catch(err){
@@ -92,8 +92,11 @@ async function currentPublication(c:PoolClient,id:string,visitor:Visitor) {
 
 export async function publicSigningPage(input:string,visitor:Visitor) {
   const id=idInput.parse(input);
-  if(visitor.ip)await consumeLimit(`public-signing-page:${visitor.ip}`,60);
-  return transaction(async c=>({title:(await currentPublication(c,id,visitor)).link.title}));
+  await consumeLimit(visitor.ip?`public-signing-page:${visitor.ip}`:"public-signing-page",60);
+  return transaction(async c=>{
+    await c.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+    return {title:(await currentPublication(c,id,visitor,false)).link.title};
+  });
 }
 export async function requestSigningVerification(input:string,body:unknown,visitor:Visitor) {
   const id=idInput.parse(input);

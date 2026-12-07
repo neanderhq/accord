@@ -546,7 +546,17 @@ test("public start verifies one private envelope per mailbox proof and respects 
   const [link]=await managePublication(admin(),publication);
   assert.equal((await listPublications(admin()))[0].id,link.id);
   await denied(managePublication(users["b:admin"],{action:"disable",linkId:link.id}),"NOT_FOUND");
-  assert.deepEqual(await publicSigningPage(link.id,{}),{title:publication.title});
+  await transaction(async c=>{
+    await c.query("SELECT id FROM published_signing_links WHERE id=$1 FOR UPDATE",[link.id]);
+    assert.deepEqual(await publicSigningPage(link.id,{}),{title:publication.title});
+  });
+  const titleBudgetKey=hash("public-signing-page");
+  await getPool().query("INSERT INTO request_limits(key,count) VALUES($1,60) ON CONFLICT(key) DO UPDATE SET count=60,window_start=clock_timestamp()",[titleBudgetKey]);
+  try {
+    await denied(publicSigningPage(link.id,{}),"RATE_LIMIT");
+  } finally {
+    await getPool().query("DELETE FROM request_limits WHERE key=$1",[titleBudgetKey]);
+  }
   const first={name:"Intake Avery",email:"first@client.test"};
   const queued=await requestSigningVerification(link.id,first,{});
   assert.equal(queued.status,"verification_only");
