@@ -119,7 +119,40 @@ export function Signing({token}:{token:string}) {
  </>}</>}</main></div>;
 }
 export function Completion({token}:{token:string}) {
- const [value,setValue]=useState<{title:string;outputs:OutputView[];pdfsOnly?:boolean}|null>(null),[error,setError]=useState<Error|null>(null);
- useEffect(()=>{api<{title:string;outputs:OutputView[];pdfsOnly?:boolean}>(`/api/complete/${token}`).then(setValue).catch(setError);},[token]);
- return <div className="signing-layout"><SigningHeader/><main className="signing-content max-w-3xl"><p className="eyebrow">Completion record</p><h1>{value?.title??"Completed documents"}</h1><p className="my-4">{value?.pdfsOnly?"Read-only access to the signed PDFs.":"Read-only access to the flattened PDFs and evidence receipt."} Every download is checked against its SHA-256 digest.</p><ErrorNotice error={error}/>{value?<Downloads outputs={value.outputs} url={o=>`/api/complete/${token}?file=${o.id}`}/>:!error&&<p role="status">Checking your download link…</p>}</main></div>;
+ return <CompletionAccess key={token} token={token}/>;
+}
+
+type CompletionView={title:string;outputs:OutputView[];pdfsOnly?:boolean};
+function CompletionAccess({token}:{token:string}) {
+ const [value,setValue]=useState<(CompletionView&{code:string})|null>(null);
+ const [error,setError]=useState<Error|null>(null),[busy,setBusy]=useState(true);
+ const base=`/api/complete/${token}`;
+ async function load(code:string,signal?:AbortSignal) {
+   setBusy(true);
+   try {
+     const next=await api<CompletionView>(base,{signal,headers:code?{"x-access-code":code}:{}});
+     if(!signal?.aborted){setValue({...next,code});setError(null);}
+   } catch(error) {
+     if(!signal?.aborted)setError(error as Error);
+   } finally {
+     if(!signal?.aborted)setBusy(false);
+   }
+ }
+ useEffect(()=>{
+   const controller=new AbortController();
+   void load("",controller.signal);
+   return ()=>controller.abort();
+ },[token]);
+ const needsCode=error instanceof ApiError&&(error.code==="CODE_REQUIRED"||error.code==="CODE_INVALID");
+ return <div className="signing-layout"><SigningHeader/><main className="signing-content max-w-3xl">
+   <p className="eyebrow">Completion record</p><h1>{value?.title??"Completed documents"}</h1>
+   <p className="my-4">{value?.pdfsOnly?"Read-only access to the signed PDFs.":"Read-only access to the flattened PDFs and evidence receipt."} Every download is checked against its SHA-256 digest.</p>
+   <ErrorNotice error={error}/>
+   {value?<Downloads outputs={value.outputs} url={o=>`${base}?file=${o.id}`} code={value.code}/>:needsCode?
+     <form className="form-stack" onSubmit={event=>{event.preventDefault();if(!busy)void load(String(new FormData(event.currentTarget).get("code")??""));}}>
+       <Label htmlFor="completion-code">Recipient access code</Label>
+       <Input id="completion-code" name="code" type="password" maxLength={64} autoComplete="off" required/>
+       <Button disabled={busy}>{busy?"Checking…":"Open completed documents"}</Button>
+     </form>:busy&&<p role="status">Checking your download link…</p>}
+ </main></div>;
 }

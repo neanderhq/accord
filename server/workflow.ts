@@ -174,18 +174,24 @@ async function codeGate(a:Access) {
     if(!r) return new AppError(404,"LINK_INVALID","This link was revoked.");
     await expire(c,e,a);
     if(["declined","expired","voided","draft"].includes(e.state)) return new AppError(410,"SIGNING_CLOSED","Signing is closed for this envelope.");
-    if(!r.access_verifier) return null;
-    if(r.attempts>=5) return new AppError(429,"CODE_LOCKED","Access code locked after five failed attempts. Ask the sender to void and recreate the envelope.");
-    if(!a.code) return new AppError(401,"CODE_REQUIRED","Enter the recipient access code.");
-    if(!verifyCode(a.code,r.access_verifier)) {
-      if(r.status==="signed") return new AppError(410,"SIGNING_CLOSED","Signing is closed for this recipient.");
-      await c.query("UPDATE recipients SET attempts=attempts+1 WHERE id=$1",[r.id]);
-      await audit(c,e,{...a,userId:`recipient:${r.id}`},"code_failed",{attempt:r.attempts+1});
-      return new AppError(r.attempts+1>=5?429:401,r.attempts+1>=5?"CODE_LOCKED":"CODE_INVALID","Access code incorrect. Five failed attempts lock this link.");
-    }
-    return null;
+    return checkRecipientCode(c,e,r,a);
   });
   if(denied) throw denied;
+}
+// Call with the recipient row locked and commit any failed attempt before returning the denial.
+async function checkRecipientCode(c:PoolClient,e:Envelope,r:Pick<Recipient,"id"|"access_verifier"|"attempts"|"status">,a:Access,completion=false) {
+  if(!r.access_verifier) return null;
+  if(r.attempts>=5) return new AppError(429,"CODE_LOCKED",completion
+    ?"Access code locked after five failed attempts. Contact the sender for your completed files."
+    :"Access code locked after five failed attempts. Ask the sender to void and recreate the envelope.");
+  if(!a.code) return new AppError(401,"CODE_REQUIRED","Enter the recipient access code.");
+  if(verifyCode(a.code,r.access_verifier)) return null;
+  if(!completion&&r.status==="signed") return new AppError(410,"SIGNING_CLOSED","Signing is closed for this recipient.");
+  await c.query("UPDATE recipients SET attempts=attempts+1 WHERE id=$1",[r.id]);
+  await audit(c,e,{...a,userId:`recipient:${r.id}`},"code_failed",{attempt:r.attempts+1});
+  return r.attempts+1>=5
+    ?new AppError(429,"CODE_LOCKED","Access code incorrect. Five failed attempts lock this link.")
+    :new AppError(401,"CODE_INVALID","Access code incorrect. Five failed attempts lock this link.");
 }
 async function signing<T>(a:Access,fn:(c:PoolClient,e:Envelope,r:Recipient)=>Promise<T>,duplicate?:{key:string;digest:string}) {
   await throttle(a);await codeGate(a);
@@ -325,7 +331,7 @@ export async function senderDocument(p:Principal,envelopeId:string,documentId:st
 });}
 export async function completionView(a:Access,outputId?:string) {
   await throttle(a);
-  return transaction(async c=>{
+  const result=await transaction(async c=>{
     const digest=hash(a.token);
     const signer=(await c.query(`SELECT r.id,r.envelope_id FROM completion_links l JOIN recipients r ON r.id=l.recipient_id
       WHERE l.token_hash=$1 AND l.expires_at>clock_timestamp()`,[digest])).rows[0];
@@ -339,6 +345,14 @@ export async function completionView(a:Access,outputId?:string) {
     }
     if(e.state!=="completed"||(await c.query("SELECT 1 FROM envelope_lifecycle WHERE envelope_id=$1 AND deleted_at IS NOT NULL",[e.id])).rowCount){
       fail(410,"COMPLETION_UNAVAILABLE","Completed files are unavailable.");
+    }
+    if(signer){
+      const r=(await c.query(`SELECT r.id,r.access_verifier,r.attempts,r.status FROM completion_links l
+        JOIN recipients r ON r.id=l.recipient_id WHERE l.token_hash=$1 AND r.envelope_id=$2
+        AND l.expires_at>clock_timestamp() FOR NO KEY UPDATE OF r`,[digest,e.id])).rows[0];
+      if(!r)fail(410,"COMPLETION_LINK_INVALID","This completion link is invalid or expired.");
+      const denied=await checkRecipientCode(c,e,r,a,true);
+      if(denied)return denied;
     }
     if(!outputId){
       const {rows}=await c.query(`SELECT id,name,kind,sha256,size,CASE WHEN kind='receipt' THEN bytes END AS bytes FROM outputs
@@ -357,6 +371,8 @@ export async function completionView(a:Access,outputId?:string) {
     await audit(c,e,{...a,userId:copy?"completion-copy":`completion:${signer.id}`},"completion_downloaded",{outputId,sha256:d.sha256});
     return d;
   });
+  if(result instanceof AppError)throw result;
+  return result;
 }
 export async function team(p:Principal) {return transaction(async c=>{const m=await member(c,p);if(m.role!=="admin") fail(403,"ADMIN_REQUIRED","Only a company administrator can manage the team.");return (await c.query('SELECT m.id,m.user_id,m.role,m.active,u.name,u.email,(SELECT count(*)::int FROM envelopes e WHERE e.owner_id=m.user_id AND e.company_id=m.company_id) AS envelopes FROM memberships m JOIN "user" u ON u.id=m.user_id WHERE m.company_id=$1 ORDER BY u.name',[p.companyId])).rows;});}
 export async function changeMember(p:Principal,input:unknown) {const v=z.object({memberId:z.uuid(),active:z.boolean(),role:z.enum(["admin","sender","read-only"]),reassignTo:z.string().optional()}).parse(input);return transaction(async c=>{

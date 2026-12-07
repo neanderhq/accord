@@ -164,7 +164,7 @@ test("two PDFs / two recipients: sequential turn, codes, explicit consent, requi
  await workflow.signingView(f.access[1]);await workflow.consent(f.access[1]);const last=payload(f,f.rs[1].id);assert.equal((await workflow.submit(f.access[1],last)).state,"completed");assert.equal((await workflow.submit(f.access[1],last)).idempotent,true);
  const e=await assertComplete(f);await denied(workflow.senderDocument(users["b:admin"],e.id,e.outputs[0].id,true),"NOT_FOUND");await denied(workflow.signingDocument(f.access[0],e.documents[0].id),"SIGNING_CLOSED");await denied(workflow.consent(f.access[1]),"SIGNING_CLOSED");await denied(workflow.decline(f.access[1],"Synthetic decline"),"SIGNING_CLOSED");
  const events=(await getPool().query("SELECT count(*)::int n FROM audit_events WHERE envelope_id=$1 AND event='consent'",[e.id])).rows[0];assert.equal(events.n,2);
- const links=await workflow.verificationLinks(f.owner,e.id,"complete"),token=links.links[0].path.split("/").at(-1)!;const completeAccess={token,ip:"127.0.0.1"};
+ const links=await workflow.verificationLinks(f.owner,e.id,"complete"),token=links.links.find(l=>l.email===f.rs[0].email)!.path.split("/").at(-1)!;const completeAccess={...f.access[0],token,ip:"127.0.0.1"};
  const result=await workflow.completionView(completeAccess) as {outputs:{id:string;kind:string;sha256:string;size:number}[]};
  assert.equal(result.outputs.length,3);
  for(const entry of result.outputs)assert.deepEqual(Object.keys(entry).sort(),["id","kind","name","sha256","size"]);
@@ -479,7 +479,7 @@ test("bulk preflight is bounded and stale-safe, and a confirmed roster is atomic
 });
 
 test("one PDF-only completion copy is issued, checked, revoked and renewed without signing authority",async()=>{
-  const fixture=await makeDraft("sequential");
+  const fixture=await makeDraft("sequential",true);
   const {e,owner,rs}=fixture;
   const configured=await changeCompletionCopy(owner,e.id,{action:"save",email:"Archive@client.test",version:e.version});
   assert.equal(configured.copy?.email,"archive@client.test");
@@ -495,11 +495,30 @@ test("one PDF-only completion copy is issued, checked, revoked and renewed witho
   await denied(changeCompletionCopy(owner,e.id,{action:"save",email:null,version:configured.version}),"FROZEN");
   const links=await workflow.verificationLinks(owner,e.id);
   for(const [i,r] of rs.entries()){
-    const access={token:links.links[i].path.split("/").at(-1)!};
+    const access={token:links.links[i].path.split("/").at(-1)!,code:r.accessCode};
     await workflow.consent(access);
     await workflow.submit(access,payload(fixture,r.id));
     assert.equal((await getJobs()).length,i);
   }
+  const complete=await workflow.getEnvelope(owner,e.id);
+  const receipt=complete.outputs.find(entry=>entry.kind==="receipt")!;
+  const signerLinks=await workflow.verificationLinks(owner,e.id,"complete");
+  const signerToken=signerLinks.links.find(link=>link.email===rs[0].email)!.path.split("/").at(-1)!;
+  const signer={token:signerToken,code:rs[0].accessCode};
+  const wrongCode={token:signerToken,code:"wrong-code"};
+  await denied(workflow.completionView({token:signerToken}),"CODE_REQUIRED");
+  await denied(workflow.completionView({token:signerToken},receipt.id),"CODE_REQUIRED");
+  await denied(workflow.completionView(wrongCode),"CODE_INVALID");
+  await denied(workflow.completionView(wrongCode,receipt.id),"CODE_INVALID");
+  const signerView=await workflow.completionView(signer);
+  assert.ok(signerView.outputs.some((entry:{id:string})=>entry.id===receipt.id));
+  assert.equal((await workflow.completionView(signer,receipt.id)).kind,"receipt");
+  await denied(workflow.completionView(wrongCode),"CODE_INVALID");
+  await denied(workflow.completionView(wrongCode,receipt.id),"CODE_INVALID");
+  await denied(workflow.completionView(wrongCode),"CODE_LOCKED");
+  await denied(workflow.completionView(signer),"CODE_LOCKED");
+  await denied(workflow.completionView(signer,receipt.id),"CODE_LOCKED");
+
   const [job]=await getJobs();
   const token=automation.unseal(job.payload).text.match(/\/complete\/([\w-]+)/)?.[1];
   assert.ok(token);
@@ -511,8 +530,7 @@ test("one PDF-only completion copy is issued, checked, revoked and renewed witho
     assert.equal(d.kind,"signed_pdf");
     assert.equal(hash(d.bytes),output.sha256);
   }
-  const complete=await workflow.getEnvelope(owner,e.id);
-  await denied(workflow.completionView({token},complete.outputs.find((entry:any)=>entry.kind==="receipt")!.id),"NOT_FOUND");
+  await denied(workflow.completionView({token},receipt.id),"NOT_FOUND");
   await denied(workflow.completionView({token},complete.documents[0].id),"NOT_FOUND");
   await denied(workflow.signingView({token}),"LINK_INVALID");
   await denied(changeCompletionCopy(admin(),e.id,{action:"renew"}),"COPY_STILL_ACTIVE");
