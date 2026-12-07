@@ -13,6 +13,11 @@ type Publication = {
   template_fingerprint:string; title:string; active:boolean;
 };
 type Visitor = Pick<Principal,"ip"|"ua">;
+const redemptionLimits = {
+  copiedBytes: 64 * 1024 * 1024,
+  companyBytes: 256 * 1024 * 1024,
+  mailboxClaims: 3,
+};
 const idInput=z.uuid();
 const tokenInput=z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const publishInput=z.discriminatedUnion("action",[
@@ -145,12 +150,16 @@ export async function signingVerificationStatus(input:string,visitor:Visitor) {
   return {status:deliveryStatus(row.status)};
 }
 
-export async function redeemSigningVerification(input:string,visitor:Visitor) {
+export async function redeemSigningVerification(input:string,visitor:Visitor,limits=redemptionLimits) {
   const digest=hash(tokenInput.parse(input));
   if(visitor.ip)await consumeLimit(`public-signing-verify-ip:${visitor.ip}`,30);
   await consumeLimit(`public-signing-verify:${digest}`,8);
   return transaction(async c=>{
-    const entry=(await c.query("SELECT link_id FROM signing_link_claims WHERE token_hash=$1",[digest])).rows[0];
+    // Take the company lock before the publication lock, matching publication management.
+    const entry=(await c.query(
+      `SELECT a.link_id FROM signing_link_claims a JOIN published_signing_links l ON l.id=a.link_id
+       JOIN companies company ON company.id=l.company_id WHERE a.token_hash=$1 FOR NO KEY UPDATE OF company`,[digest],
+    )).rows[0];
     if(!entry)invalid();
     const {link,p,template}=await currentPublication(c,entry.link_id,visitor);
     const claim=(await c.query(
@@ -158,6 +167,20 @@ export async function redeemSigningVerification(input:string,visitor:Visitor) {
         AND cancelled_at IS NULL AND expires_at>clock_timestamp() FOR UPDATE`,[digest],
     )).rows[0];
     if(!claim)invalid();
+    if(template.bytes>limits.copiedBytes)fail(413,"SIGNING_COPY_LIMIT","This signing link exceeds the document size limit. Contact the sender.");
+    const prior=(await c.query(
+      `SELECT count(*) AS claims FROM signing_link_claims WHERE link_id=$1 AND email=$2 AND used_at IS NOT NULL`,
+      [link.id,claim.email],
+    )).rows[0];
+    if(Number(prior.claims)>=limits.mailboxClaims)fail(409,"SIGNING_CLAIM_LIMIT","This email has reached the claim limit for this signing link. Contact the sender.");
+    const storage=(await c.query(
+      `SELECT coalesce(sum(octet_length(d.original)+octet_length(d.signing)+coalesce(octet_length(s.bytes),0)),0) AS bytes
+       FROM published_signing_links l JOIN signing_link_claims a ON a.link_id=l.id
+       JOIN documents d ON d.envelope_id=a.envelope_id LEFT JOIN source_files s ON s.document_id=d.id
+       WHERE l.company_id=$1 AND a.used_at IS NOT NULL`,[link.company_id],
+    )).rows[0];
+    if(Number(storage.bytes)+template.bytes>limits.companyBytes)fail(409,"SIGNING_STORAGE_LIMIT","This signing link has reached its workspace storage limit. Contact the sender.");
+    // The copied rows and used claim account for this reservation when the transaction commits.
     const e=await copyDraft(c,p,link.title,template.snapshot,[{
       roleId:template.role.recipientId,order:template.role.order,name:claim.name,email:claim.email,
     }]);

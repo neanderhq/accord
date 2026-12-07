@@ -61,9 +61,9 @@ before(async()=>{
 after(async()=>{await getPool().end();});
 const sender=()=>users["a:sender"],admin=()=>users["a:admin"];
 async function denied(action:Promise<unknown>,code:string){await assert.rejects(action,(e:unknown)=>(e as {code?:string})?.code===code);}
-async function makeDraft(mode:"parallel"|"sequential",codes=false,owner=sender()) {
+async function makeDraft(mode:"parallel"|"sequential",codes=false,owner=sender(),firstDocument={name:"Agreement.pdf",bytes:portrait}) {
  let e=await workflow.createEnvelope(owner,`Synthetic ${mode} two PDFs / two recipients`);
- e=await workflow.uploadDocument(owner,e.id,e.version,"Agreement.pdf",portrait);
+ e=await workflow.uploadDocument(owner,e.id,e.version,firstDocument.name,firstDocument.bytes);
  e=await workflow.uploadDocument(owner,e.id,e.version,"Rotated schedule.pdf",rotated);
  const rs=[{id:randomUUID(),name:"Avery Morgan",email:"avery@client.test",order:1,...(codes?{accessCode:"Avery-code-123"}:{})},{id:randomUUID(),name:"Jordan Lee",email:"jordan@client.test",order:2,...(codes?{accessCode:"Jordan-code-123"}:{})}];
  const fields:Field[]=e.documents.flatMap(d=>rs.flatMap((r,i)=>[{id:randomUUID(),documentId:d.id,recipientId:r.id,type:"signature" as const,page:0,x:60+i*250,y:100,width:180,height:40,required:true},{id:randomUUID(),documentId:d.id,recipientId:r.id,type:"date" as const,page:0,x:60+i*250,y:60,width:150,height:24,required:true}]));
@@ -424,8 +424,8 @@ test("STEP 2 features: contact import, reusable template, real DOCX conversion, 
  await denied(f.retryDelivery(admin(),{id:mailJob.id,kind:"mail"}),"RETRY_UNSAFE");
 });
 
-async function oneSignerTemplate(owner=sender()) {
-  const fixture=await makeDraft("parallel",false,owner);
+async function oneSignerTemplate(owner=sender(),firstDocument?:{name:string;bytes:Buffer}) {
+  const fixture=await makeDraft("parallel",false,owner,firstDocument);
   const signer=fixture.rs[0];
   const fields=fixture.fields.filter(field=>field.recipientId===signer.id);
   const envelope=await workflow.saveDraft(owner,fixture.e.id,{
@@ -616,6 +616,57 @@ test("public start verifies one private envelope per mailbox proof and respects 
   assert.equal(b.tables.signing_link_claims.length,0);
   assert.equal(b.tables.bulk_send_entries.length,0);
   assert.equal(b.tables.completion_copies.length,0);
+});
+
+test("public signing redemptions share company storage and respect verified mailbox limits",async()=>{
+  const publisher=users["b:admin"];
+  const source=await oneSignerTemplate(publisher,{name:"Synthetic.docx",bytes:await realDocx("Synthetic intake fixture")});
+  const other=await f.saveTemplate(publisher,{
+    envelopeId:source.envelope.id,name:"Second synthetic template",roles:[{recipientId:source.signer.id,name:"Signer"}],
+  });
+  const first=(await managePublication(publisher,{action:"publish",templateId:source.template.id,title:"First synthetic link"}))
+    .find(link=>link.template_id===source.template.id)!;
+  const second=(await managePublication(publisher,{action:"publish",templateId:other.id,title:"Second synthetic link"}))
+    .find(link=>link.template_id===other.id)!;
+  const totals=async()=>(await getPool().query(
+    `SELECT count(DISTINCT e.id)::int AS envelopes,count(d.id)::int AS documents,count(s.document_id)::int AS sources,
+      coalesce(sum(octet_length(d.original)+octet_length(d.signing)+coalesce(octet_length(s.bytes),0)),0) AS bytes
+     FROM envelopes e LEFT JOIN documents d ON d.envelope_id=e.id LEFT JOIN source_files s ON s.document_id=d.id
+     WHERE e.company_id=$1`,[publisher.companyId],
+  )).rows[0];
+  const initial=await totals();
+  const copiedBytes=(await getPool().query(
+    `SELECT sum(octet_length(d.original)+octet_length(d.signing)+coalesce(octet_length(s.bytes),0))::int AS bytes
+     FROM documents d LEFT JOIN source_files s ON s.document_id=d.id WHERE d.envelope_id=$1`,[source.envelope.id],
+  )).rows[0].bytes;
+  const limits={copiedBytes,companyBytes:copiedBytes*2,mailboxClaims:1};
+  const issue=async(linkId:string,email:string)=>{
+    const {receipt}=await requestSigningVerification(linkId,{name:"Synthetic signer",email},{});
+    return {receipt,token:(await claimToken(receipt)).token};
+  };
+  const mailbox="intake@client.test";
+  const accepted=await issue(first.id,mailbox);
+  await denied(redeemSigningVerification(accepted.token,{},{...limits,copiedBytes:copiedBytes-1}),"SIGNING_COPY_LIMIT");
+  assert.deepEqual(await totals(),initial);
+  await redeemSigningVerification(accepted.token,{},limits);
+
+  const claims=await Promise.all([
+    issue(first.id,mailbox),issue(first.id,"first@client.test"),issue(second.id,"second@client.test"),
+  ]);
+  const results=await Promise.allSettled(claims.map(({token})=>redeemSigningVerification(token,{},limits)));
+  const outcomes=results.map(result=>result.status==="fulfilled"?"accepted":result.reason.code);
+  assert.equal(outcomes[0],"SIGNING_CLAIM_LIMIT");
+  assert.deepEqual(outcomes.slice(1).sort(),["SIGNING_STORAGE_LIMIT","accepted"]);
+  const used=(await getPool().query(
+    "SELECT id FROM signing_link_claims WHERE id=ANY($1::uuid[]) AND used_at IS NOT NULL AND envelope_id IS NOT NULL",
+    [claims.map(claim=>claim.receipt)],
+  )).rows;
+  assert.deepEqual(used.map(row=>row.id),[claims[results.findIndex(result=>result.status==="fulfilled")].receipt]);
+  const final=await totals();
+  assert.equal(final.envelopes-initial.envelopes,2);
+  assert.equal(final.documents-initial.documents,4);
+  assert.equal(final.sources-initial.sources,2);
+  assert.equal(Number(final.bytes)-Number(initial.bytes),limits.companyBytes);
 });
 
 test("configured delivery attempts record acceptance, definite failure, and retry for the three milestone jobs",async()=>{
