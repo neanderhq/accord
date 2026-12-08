@@ -80,9 +80,9 @@ async function identity(action, body) {
 
 const credentials = { email: inbox, password: `Accord-${randomUUID()}`, returnSecureToken: true };
 const registered = await identity('signUp', credentials);
+const seen = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
 await identity('sendOobCode', { idToken: registered.idToken, requestType: 'VERIFY_EMAIL' });
 const mailDeadline = Date.now() + 150_000;
-const seen = new Set();
 let verificationCode;
 while (!verificationCode && Date.now() < mailDeadline) {
   for (const listed of (await mailbox('/messages'))['hydra:member']) {
@@ -93,7 +93,7 @@ while (!verificationCode && Date.now() < mailDeadline) {
     for (const raw of message.text?.match(/https:\/\/[^\s<>]+/g) || []) {
       const link = new URL(raw);
       if (link.host !== config.authDomain && link.host !== `${config.projectId}.firebaseapp.com`) continue;
-      if (link.searchParams.get('mode') !== 'verifyEmail') continue;
+      if (link.searchParams.get('mode') !== 'verifyEmail' || link.searchParams.get('tenantId') !== config.tenantId) continue;
       verificationCode = link.searchParams.get('oobCode');
       if (verificationCode) break;
     }
