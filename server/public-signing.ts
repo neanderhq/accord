@@ -91,8 +91,8 @@ async function currentPublication(c:PoolClient,id:string,visitor:Visitor,lock=tr
 }
 
 export async function publicSigningPage(input:string,visitor:Visitor) {
-  const id=idInput.parse(input);
-  await consumeLimit(visitor.ip?`public-signing-page:${visitor.ip}`:"public-signing-page",60);
+  const id=idInput.parse(input).toLowerCase();
+  await consumeLimit(visitor.ip?`public-signing-page:${visitor.ip}`:`public-signing-page-link:${id}`,60);
   return transaction(async c=>{
     await c.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
     return {title:(await currentPublication(c,id,visitor,false)).link.title};

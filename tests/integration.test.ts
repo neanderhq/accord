@@ -548,12 +548,26 @@ test("public start verifies one private envelope per mailbox proof and respects 
   await denied(managePublication(users["b:admin"],{action:"disable",linkId:link.id}),"NOT_FOUND");
   await transaction(async c=>{
     await c.query("SELECT id FROM published_signing_links WHERE id=$1 FOR UPDATE",[link.id]);
-    assert.deepEqual(await publicSigningPage(link.id,{}),{title:publication.title});
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    try {
+      const deadline=new Promise<never>((_,reject)=>{
+        timer=setTimeout(()=>reject(new Error("Title lookup did not finish while the publication row was locked")),5000);
+      });
+      assert.deepEqual(await Promise.race([publicSigningPage(link.id,{}),deadline]),{title:publication.title});
+    } finally {
+      clearTimeout(timer);
+    }
   });
-  const titleBudgetKey=hash("public-signing-page");
+  const otherAdmin=users["b:admin"];
+  const otherSource=await oneSignerTemplate(otherAdmin);
+  const otherPublication={action:"publish",templateId:otherSource.template.id,title:"Synthetic second onboarding packet"};
+  const [otherLink]=await managePublication(otherAdmin,otherPublication);
+  const titleBudgetKey=hash(`public-signing-page-link:${link.id}`);
   await getPool().query("INSERT INTO request_limits(key,count) VALUES($1,60) ON CONFLICT(key) DO UPDATE SET count=60,window_start=clock_timestamp()",[titleBudgetKey]);
   try {
     await denied(publicSigningPage(link.id,{}),"RATE_LIMIT");
+    await denied(publicSigningPage(link.id.toUpperCase(),{}),"RATE_LIMIT");
+    assert.deepEqual(await publicSigningPage(otherLink.id,{}),{title:otherPublication.title});
   } finally {
     await getPool().query("DELETE FROM request_limits WHERE key=$1",[titleBudgetKey]);
   }
