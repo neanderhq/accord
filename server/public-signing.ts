@@ -150,17 +150,29 @@ export async function signingVerificationStatus(input:string,visitor:Visitor) {
   return {status:deliveryStatus(row.status)};
 }
 
+async function eligibleRedemption(c:PoolClient,digest:string) {
+  const entry=(await c.query<{link_id:string;company_id:string;active:boolean;eligible:boolean}>(
+    `SELECT a.link_id,l.company_id,l.active,
+       a.used_at IS NULL AND a.cancelled_at IS NULL AND a.expires_at>clock_timestamp() AS eligible
+     FROM signing_link_claims a JOIN published_signing_links l ON l.id=a.link_id
+     WHERE a.token_hash=$1`,[digest],
+  )).rows[0];
+  if(!entry)invalid();
+  if(!entry.active)closed();
+  if(!entry.eligible)invalid();
+  return entry;
+}
+
 export async function redeemSigningVerification(input:string,visitor:Visitor,limits=redemptionLimits) {
   const digest=hash(tokenInput.parse(input));
   if(visitor.ip)await consumeLimit(`public-signing-verify-ip:${visitor.ip}`,30);
   await consumeLimit(`public-signing-verify:${digest}`,8);
   return transaction(async c=>{
+    const entry=await eligibleRedemption(c,digest);
     // Take the company lock before the publication lock, matching publication management.
-    const entry=(await c.query(
-      `SELECT a.link_id FROM signing_link_claims a JOIN published_signing_links l ON l.id=a.link_id
-       JOIN companies company ON company.id=l.company_id WHERE a.token_hash=$1 FOR NO KEY UPDATE OF company`,[digest],
-    )).rows[0];
-    if(!entry)invalid();
+    await c.query("SELECT id FROM companies WHERE id=$1 FOR NO KEY UPDATE",[entry.company_id]);
+    // Eligibility can change while waiting for the company lock.
+    await eligibleRedemption(c,digest);
     const {link,p,template}=await currentPublication(c,entry.link_id,visitor);
     const claim=(await c.query(
       `SELECT id,name,email FROM signing_link_claims WHERE token_hash=$1 AND used_at IS NULL

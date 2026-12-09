@@ -605,11 +605,13 @@ test("public start verifies one private envelope per mailbox proof and respects 
   await denied(publicSigningPage(link.id,{}),"SIGNING_LINK_CLOSED");
   await managePublication(admin(),publication);
   await denied(redeemSigningVerification(suspendedToken.token,{}),"VERIFICATION_INVALID");
+  const stale=await requestSigningVerification(link.id,{name:"Stale Lee",email:"stale@client.test"},{});
+  const staleToken=await claimToken(stale.receipt);
   await workflow.saveDraft(source.owner,source.envelope.id,{
     version:source.envelope.version,title:"New revision",routing:"parallel",fields:source.fields,recipients:[source.signer],
   });
   await denied(publicSigningPage(link.id,{}),"SIGNING_LINK_CLOSED");
-  await denied(redeemSigningVerification(suspendedToken.token,{}),"SIGNING_LINK_CLOSED");
+  await denied(redeemSigningVerification(staleToken.token,{}),"SIGNING_LINK_CLOSED");
   const a=await backupExport(admin()),b=await backupExport(users["b:admin"]);
   assert.ok(a.tables.signing_link_claims.some(row=>row.id===queued.receipt));
   assert.ok(a.tables.bulk_send_entries.length&&a.tables.completion_copies.length);
@@ -620,14 +622,13 @@ test("public start verifies one private envelope per mailbox proof and respects 
 
 test("public signing redemptions share company storage and respect verified mailbox limits",async()=>{
   const publisher=users["b:admin"];
-  const source=await oneSignerTemplate(publisher,{name:"Synthetic.docx",bytes:await realDocx("Synthetic intake fixture")});
-  const other=await f.saveTemplate(publisher,{
-    envelopeId:source.envelope.id,name:"Second synthetic template",roles:[{recipientId:source.signer.id,name:"Signer"}],
-  });
+  const docx={name:"Synthetic.docx",bytes:await realDocx("Synthetic intake fixture")};
+  const source=await oneSignerTemplate(publisher,docx);
+  const other=await oneSignerTemplate(publisher,docx);
   const first=(await managePublication(publisher,{action:"publish",templateId:source.template.id,title:"First synthetic link"}))
     .find(link=>link.template_id===source.template.id)!;
-  const second=(await managePublication(publisher,{action:"publish",templateId:other.id,title:"Second synthetic link"}))
-    .find(link=>link.template_id===other.id)!;
+  const second=(await managePublication(publisher,{action:"publish",templateId:other.template.id,title:"Second synthetic link"}))
+    .find(link=>link.template_id===other.template.id)!;
   const totals=async()=>(await getPool().query(
     `SELECT count(DISTINCT e.id)::int AS envelopes,count(d.id)::int AS documents,count(s.document_id)::int AS sources,
       coalesce(sum(octet_length(d.original)+octet_length(d.signing)+coalesce(octet_length(s.bytes),0)),0) AS bytes
@@ -635,38 +636,91 @@ test("public signing redemptions share company storage and respect verified mail
      WHERE e.company_id=$1`,[publisher.companyId],
   )).rows[0];
   const initial=await totals();
-  const copiedBytes=(await getPool().query(
+  const storedBytes=async(envelopeId:string)=>(await getPool().query<{bytes:number}>(
     `SELECT sum(octet_length(d.original)+octet_length(d.signing)+coalesce(octet_length(s.bytes),0))::int AS bytes
-     FROM documents d LEFT JOIN source_files s ON s.document_id=d.id WHERE d.envelope_id=$1`,[source.envelope.id],
+     FROM documents d LEFT JOIN source_files s ON s.document_id=d.id WHERE d.envelope_id=$1`,[envelopeId],
   )).rows[0].bytes;
-  const limits={copiedBytes,companyBytes:copiedBytes*2,mailboxClaims:1};
+  const firstBytes=await storedBytes(source.envelope.id);
+  const secondBytes=await storedBytes(other.envelope.id);
+  const copiedBytes=Math.max(firstBytes,secondBytes);
+  const limits={copiedBytes,companyBytes:firstBytes+copiedBytes,mailboxClaims:1};
   const issue=async(linkId:string,email:string)=>{
     const {receipt}=await requestSigningVerification(linkId,{name:"Synthetic signer",email},{});
     return {receipt,token:(await claimToken(receipt)).token};
   };
   const mailbox="intake@client.test";
   const accepted=await issue(first.id,mailbox);
-  await denied(redeemSigningVerification(accepted.token,{},{...limits,copiedBytes:copiedBytes-1}),"SIGNING_COPY_LIMIT");
+  await denied(redeemSigningVerification(accepted.token,{},{...limits,copiedBytes:firstBytes-1}),"SIGNING_COPY_LIMIT");
   assert.deepEqual(await totals(),initial);
   await redeemSigningVerification(accepted.token,{},limits);
 
   const claims=await Promise.all([
     issue(first.id,mailbox),issue(first.id,"first@client.test"),issue(second.id,"second@client.test"),
   ]);
-  const results=await Promise.allSettled(claims.map(({token})=>redeemSigningVerification(token,{},limits)));
-  const outcomes=results.map(result=>result.status==="fulfilled"?"accepted":result.reason.code);
-  assert.equal(outcomes[0],"SIGNING_CLAIM_LIMIT");
-  assert.deepEqual(outcomes.slice(1).sort(),["SIGNING_STORAGE_LIMIT","accepted"]);
-  const used=(await getPool().query(
-    "SELECT id FROM signing_link_claims WHERE id=ANY($1::uuid[]) AND used_at IS NOT NULL AND envelope_id IS NOT NULL",
+  const [repeat,winner,competitor]=claims;
+  const expired=await issue(first.id,"expired-budget@client.test");
+  const cancelled=await issue(first.id,"cancelled-budget@client.test");
+  await getPool().query("UPDATE signing_link_claims SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",[expired.receipt]);
+  await getPool().query("UPDATE signing_link_claims SET cancelled_at=clock_timestamp() WHERE id=$1",[cancelled.receipt]);
+
+  const pending:Promise<unknown>[]=[];
+  const track=<T>(action:Promise<T>)=>{
+    pending.push(action);
+    void action.catch(()=>{});
+    return action;
+  };
+  const waitFor=async<T>(check:()=>Promise<T|undefined>,message:string)=>{
+    const deadline=Date.now()+10_000;
+    do {
+      const result=await check();
+      if(result!==undefined)return result;
+      await new Promise(resolve=>setTimeout(resolve,20));
+    } while(Date.now()<deadline);
+    assert.fail(message);
+  };
+  try {
+    await transaction(async gate=>{
+      // Pause the first redemption after it locks the company and before it copies.
+      const {rows:[{pid:gatePid}]}=await gate.query(
+        "SELECT pg_backend_pid() AS pid FROM published_signing_links WHERE id=$1 FOR UPDATE",[first.id],
+      );
+      const blockedBy=async(pid:number)=>(await gate.query<{pid:number}>(
+        "SELECT DISTINCT pid FROM pg_locks WHERE NOT granted AND $1::int=ANY(pg_blocking_pids(pid))",[pid],
+      )).rows[0]?.pid;
+      track(redeemSigningVerification(winner.token,{},limits));
+      const winnerPid=await waitFor(()=>blockedBy(gatePid),"The first redemption must wait on its publication.");
+
+      // Ineligible proofs must finish while the company and first publication are locked.
+      let rejected=false;
+      const invalidProofs=[accepted,expired,cancelled].map(({token})=>
+        track(denied(redeemSigningVerification(token,{},limits),"VERIFICATION_INVALID")));
+      const rejection=track(Promise.all(invalidProofs).finally(()=>{rejected=true;}));
+      await waitFor(async()=>rejected||undefined,"Used, expired and cancelled proofs must bypass the company lock.");
+      await rejection;
+
+      track(denied(redeemSigningVerification(competitor.token,{},limits),"SIGNING_STORAGE_LIMIT"));
+      await waitFor(()=>blockedBy(winnerPid),"The competing redemption must wait on the first redemption.");
+      track(denied(redeemSigningVerification(repeat.token,{},limits),"SIGNING_CLAIM_LIMIT"));
+    });
+    await Promise.all(pending);
+  } finally {
+    await Promise.allSettled(pending);
+  }
+  const storedClaims=(await getPool().query(
+    "SELECT id,used_at IS NOT NULL AS used,envelope_id IS NOT NULL AS copied FROM signing_link_claims WHERE id=ANY($1::uuid[])",
     [claims.map(claim=>claim.receipt)],
   )).rows;
-  assert.deepEqual(used.map(row=>row.id),[claims[results.findIndex(result=>result.status==="fulfilled")].receipt]);
+  assert.equal(storedClaims.length,claims.length);
+  for(const row of storedClaims){
+    assert.equal(row.used,row.id===winner.receipt);
+    assert.equal(row.copied,row.id===winner.receipt);
+  }
   const final=await totals();
   assert.equal(final.envelopes-initial.envelopes,2);
   assert.equal(final.documents-initial.documents,4);
   assert.equal(final.sources-initial.sources,2);
-  assert.equal(Number(final.bytes)-Number(initial.bytes),limits.companyBytes);
+  assert.equal(Number(final.bytes)-Number(initial.bytes),2*firstBytes);
+  assert.ok(Number(final.bytes)-Number(initial.bytes)<=limits.companyBytes);
 });
 
 test("configured delivery attempts record acceptance, definite failure, and retry for the three milestone jobs",async()=>{
