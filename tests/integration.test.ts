@@ -22,6 +22,7 @@ import { GET as workspaceRoute } from "../app/api/workspace/route";
 import { GET as manageResourceRoute } from "../app/api/manage/[resource]/route";
 import { GET as envelopeRoute, PATCH as saveRoute } from "../app/api/envelopes/[id]/route";
 import { POST as recipientAction } from "../app/api/sign/[token]/[action]/route";
+import { GET as completionRoute } from "../app/api/complete/[token]/route";
 
 // No schema reset, truncation, fake database or network server. Fixtures remain synthetic
 // and auditable in the explicitly approved development database after the test run.
@@ -494,10 +495,11 @@ test("one PDF-only completion copy is issued, checked, revoked and renewed witho
   await workflow.sendEnvelope(owner,e.id,{version:configured.version,confirmed:true,expiresInDays:7});
   await denied(changeCompletionCopy(owner,e.id,{action:"save",email:null,version:configured.version}),"FROZEN");
   const links=await workflow.verificationLinks(owner,e.id);
-  for(const [i,r] of rs.entries()){
-    const access={token:links.links[i].path.split("/").at(-1)!,code:r.accessCode};
+  const signingAccess=rs.map(r=>({token:links.links.find(link=>link.email===r.email)!.path.split("/").at(-1)!,code:r.accessCode}));
+  const submissions=rs.map(r=>payload(fixture,r.id));
+  for(const [i,access] of signingAccess.entries()){
     await workflow.consent(access);
-    await workflow.submit(access,payload(fixture,r.id));
+    await workflow.submit(access,submissions[i]);
     assert.equal((await getJobs()).length,i);
   }
   const complete=await workflow.getEnvelope(owner,e.id);
@@ -518,6 +520,43 @@ test("one PDF-only completion copy is issued, checked, revoked and renewed witho
   await denied(workflow.completionView(wrongCode),"CODE_LOCKED");
   await denied(workflow.completionView(signer),"CODE_LOCKED");
   await denied(workflow.completionView(signer,receipt.id),"CODE_LOCKED");
+  await denied(workflow.submit({...signingAccess[0],code:undefined},submissions[0]),"CODE_REQUIRED");
+  assert.deepEqual(await workflow.submit(signingAccess[0],submissions[0]),{state:"completed",idempotent:true});
+
+  const reissued=await workflow.verificationLinks(owner,e.id,"complete");
+  const reissuedToken=reissued.links.find(link=>link.email===rs[0].email)!.path.split("/").at(-1)!;
+  assert.notEqual(reissuedToken,signerToken);
+  await denied(workflow.completionView({...signer,token:reissuedToken}),"CODE_LOCKED");
+
+  const routeToken=signerLinks.links.find(link=>link.email===rs[1].email)!.path.split("/").at(-1)!;
+  const requestCompletion=(code?:string,outputId?:string)=>completionRoute(
+    new Request(`${origin}/api/complete/${routeToken}${outputId?`?file=${outputId}`:""}`,{
+      headers:code?{"x-access-code":code}:{},
+    }),{params:Promise.resolve({token:routeToken})},
+  );
+  const pdf=complete.outputs.find(entry=>entry.kind==="signed_pdf")!;
+  for(const outputId of [undefined,pdf.id,receipt.id]){
+    for(const code of [undefined,"wrong-code"]){
+      const response=await requestCompletion(code,outputId);
+      assert.equal(response.status,401);
+      assert.equal(response.headers.get("content-disposition"),null);
+      assert.equal((await response.json()).outputs,undefined);
+    }
+  }
+  const listing=await requestCompletion(rs[1].accessCode);
+  assert.equal(listing.status,200);
+  const {outputs}=await listing.json() as {outputs:{id:string;kind:string;size:number;sha256:string}[]};
+  assert.equal(outputs.length,3);
+  for(const output of [pdf,receipt]){
+    const metadata=outputs.find(entry=>entry.id===output.id);
+    assert.ok(metadata);
+    assert.equal(metadata.kind,output.kind);
+    const response=await requestCompletion(rs[1].accessCode,metadata.id);
+    assert.equal(response.status,200);
+    const bytes=Buffer.from(await response.arrayBuffer());
+    assert.equal(hash(bytes),metadata.sha256);
+    assert.equal(bytes.length,metadata.size);
+  }
 
   const [job]=await getJobs();
   const token=automation.unseal(job.payload).text.match(/\/complete\/([\w-]+)/)?.[1];

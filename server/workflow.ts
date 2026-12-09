@@ -181,15 +181,20 @@ async function codeGate(a:Access) {
 // Call with the recipient row locked and commit any failed attempt before returning the denial.
 async function checkRecipientCode(c:PoolClient,e:Envelope,r:Pick<Recipient,"id"|"access_verifier"|"attempts"|"status">,a:Access,completion=false) {
   if(!r.access_verifier) return null;
-  if(r.attempts>=5) return new AppError(429,"CODE_LOCKED",completion
+  // Completion uses its own durable failures so it cannot lock the signing credential.
+  const actor=`recipient:${r.id}`;
+  const attempts=completion?(await c.query(`SELECT count(*)::int AS attempts FROM audit_events
+    WHERE envelope_id=$1 AND actor=$2 AND event='code_failed' AND data->>'scope'='completion'`,[e.id,actor])).rows[0].attempts:r.attempts;
+  if(attempts>=5) return new AppError(429,"CODE_LOCKED",completion
     ?"Access code locked after five failed attempts. Contact the sender for your completed files."
     :"Access code locked after five failed attempts. Ask the sender to void and recreate the envelope.");
   if(!a.code) return new AppError(401,"CODE_REQUIRED","Enter the recipient access code.");
   if(verifyCode(a.code,r.access_verifier)) return null;
   if(!completion&&r.status==="signed") return new AppError(410,"SIGNING_CLOSED","Signing is closed for this recipient.");
-  await c.query("UPDATE recipients SET attempts=attempts+1 WHERE id=$1",[r.id]);
-  await audit(c,e,{...a,userId:`recipient:${r.id}`},"code_failed",{attempt:r.attempts+1});
-  return r.attempts+1>=5
+  if(!completion) await c.query("UPDATE recipients SET attempts=attempts+1 WHERE id=$1",[r.id]);
+  const attempt=attempts+1;
+  await audit(c,e,{...a,userId:actor},"code_failed",completion?{attempt,scope:"completion"}:{attempt});
+  return attempt>=5
     ?new AppError(429,"CODE_LOCKED","Access code incorrect. Five failed attempts lock this link.")
     :new AppError(401,"CODE_INVALID","Access code incorrect. Five failed attempts lock this link.");
 }
