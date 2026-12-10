@@ -186,6 +186,7 @@ export async function redeemSigningVerification(input:string,visitor:Visitor,lim
   if(visitor.ip)await consumeLimit(`public-signing-verify-ip:${visitor.ip}`,30);
   await consumeLimit(`public-signing-verify:${digest}`,8);
   return transaction(async c=>{
+    await c.query("SET LOCAL lock_timeout = '750ms'");
     const entry=await eligibleRedemption(c,digest);
     // Take the company lock before the publication lock, matching publication management.
     await c.query("SELECT id FROM companies WHERE id=$1 FOR NO KEY UPDATE",[entry.company_id]);
@@ -222,5 +223,10 @@ export async function redeemSigningVerification(input:string,visitor:Visitor,lim
     await c.query("UPDATE signing_link_claims SET used_at=clock_timestamp(),envelope_id=$2 WHERE id=$1",[claim.id,e.id]);
     await audit(c,e,{...visitor,userId:"self-service-signer"},"signing_link_verified",{linkId:link.id});
     return {path:`/sign/${token}`};
+  }).catch((error: unknown)=>{
+    if((error as {code?:string})?.code==="55P03") {
+      fail(503,"SIGNING_BUSY","This signing link is busy. Wait a moment and try the same verification link again.");
+    }
+    throw error;
   });
 }
