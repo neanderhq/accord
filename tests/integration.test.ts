@@ -663,19 +663,23 @@ test("public start verifies one private envelope per mailbox proof and respects 
     try {
       await transaction(async gate=>{
         await gate.query("LOCK TABLE published_signing_links IN ACCESS EXCLUSIVE MODE");
-        pendingTitles.push(titleRequest(link.id),titleRequest(link.id,freshIp));
-        assert.equal((await titleRequest(link.id)).status,503);
-        const deadline=Date.now()+3000;
-        let blocked=0;
-        while(Date.now()<deadline) {
-          const {rows:[row]}=await gate.query<{count:number}>(
-            "SELECT count(DISTINCT pid)::int AS count FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))",
-          );
-          blocked=row.count;
-          if(blocked===2)break;
-          await new Promise(resolve=>setTimeout(resolve,10));
-        }
-        assert.equal(blocked,2,"Both title lookups must be waiting on the database");
+        const waiters=async(expected:number)=>{
+          const deadline=Date.now()+3000;
+          let blocked=0;
+          while(Date.now()<deadline) {
+            const {rows:[row]}=await gate.query<{count:number}>(
+              "SELECT count(DISTINCT pid)::int AS count FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))",
+            );
+            blocked=row.count;
+            if(blocked===expected)break;
+            await new Promise(resolve=>setTimeout(resolve,10));
+          }
+          return blocked;
+        };
+        pendingTitles.push(titleRequest(link.id),titleRequest(link.id));
+        assert.equal(await waiters(1),1,"Anonymous visitors to the same link share one title lookup");
+        pendingTitles.push(titleRequest(link.id,freshIp));
+        assert.equal(await waiters(2),2,"An identified visitor has a separate slot");
         const busy=await titleRequest(otherLink.id,anotherIp);
         assert.equal(busy.status,503);
         assert.equal((await busy.json()).code,"SIGNING_BUSY");
@@ -683,8 +687,11 @@ test("public start verifies one private envelope per mailbox proof and respects 
         await new Promise<void>(resolve=>setImmediate(resolve));
       });
       const resolved=await Promise.all(pendingTitles);
-      assert.deepEqual(resolved.map(response=>response.status),[200,200,200]);
-      assert.deepEqual(await resolved[2].json(),{title:otherPublication.title});
+      assert.deepEqual(resolved.map(response=>response.status),[200,200,200,200]);
+      assert.deepEqual(await Promise.all(resolved.slice(0,2).map(response=>response.json())),[
+        {title:publication.title},{title:publication.title},
+      ]);
+      assert.deepEqual(await resolved[3].json(),{title:otherPublication.title});
     } finally {
       await Promise.allSettled(pendingTitles);
     }

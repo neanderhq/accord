@@ -41,9 +41,11 @@ const tokenInput=z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const maxPendingTitleLookups = 2;
 const maxWaitingTitleLookups = 4;
 const maxWaitingAnonymousTitles = 2;
+const maxAnonymousTitleReaders = 4;
 let pendingTitleLookups = 0;
 let anonymousTitleLookup = false;
 const outstandingTitleClients = new Set<string>();
+const anonymousTitles = new Map<string, { readers: number; result: Promise<{ title: string }> }>();
 const waitingTitleLookups = new Map<string, { anonymous: boolean; admit: () => void }>();
 const publishInput=z.discriminatedUnion("action",[
   z.object({action:z.literal("publish"),templateId:idInput,title:z.string().trim().min(1).max(120)}),
@@ -160,9 +162,8 @@ async function acquireTitleLookup(key: string, anonymous: boolean): Promise<(() 
   });
 }
 
-export async function publicSigningPage(input:string,visitor:Visitor) {
-  const id=idInput.parse(input).toLowerCase();
-  // Without trusted identity, group requests by link and reserve a slot for identified clients.
+async function readSigningTitle(id: string, visitor: Visitor) {
+  // Reserve shared lookup capacity for identified clients.
   const release = await acquireTitleLookup(visitor.ip ? `ip:${visitor.ip}` : `link:${id}`, !visitor.ip);
   if (!release) fail(503,"SIGNING_BUSY","Signing links are busy. Try again shortly.");
   try {
@@ -174,6 +175,22 @@ export async function publicSigningPage(input:string,visitor:Visitor) {
   } finally {
     release();
   }
+}
+
+export async function publicSigningPage(input:string,visitor:Visitor) {
+  const id=idInput.parse(input).toLowerCase();
+  if(visitor.ip)return readSigningTitle(id,visitor);
+  const active=anonymousTitles.get(id);
+  if(active){
+    if(active.readers>=maxAnonymousTitleReaders)fail(503,"SIGNING_BUSY","Signing links are busy. Try again shortly.");
+    active.readers++;
+    try {return await active.result;}
+    finally {active.readers--;}
+  }
+  const result=readSigningTitle(id,visitor);
+  anonymousTitles.set(id,{readers:1,result});
+  try {return await result;}
+  finally {anonymousTitles.delete(id);}
 }
 export async function requestSigningVerification(input:string,body:unknown,visitor:Visitor) {
   const id=idInput.parse(input);
