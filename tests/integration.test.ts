@@ -662,10 +662,17 @@ test("public start verifies one private envelope per mailbox proof and respects 
     const workspaceCookie=await signIn(admin());
     const unknownIds:string[]=[randomUUID(),randomUUID(),randomUUID()];
     const waiting=Promise.withResolvers<void>(),saturated=Promise.withResolvers<void>();
+    const publicationProbe=Promise.withResolvers<void>(),releasePublication=Promise.withResolvers<void>();
+    let heldPublication:string|undefined;
     const probeReleases=new Map(unknownIds.map(id=>[id,Promise.withResolvers<void>()]));
     const pool=getPool(),query=pool.query.bind(pool);
     let lookups=0;
     const held=context.mock.method(pool,"query",(statement:unknown,values?:unknown[])=>{
+      if(heldPublication&&typeof statement==='string'&&statement.startsWith('SELECT id FROM published_signing_links')
+        &&values?.[0]===heldPublication){
+        publicationProbe.resolve();
+        return releasePublication.promise.then(()=>Reflect.apply(query,pool,[statement,values]));
+      }
       if(typeof statement==="string"&&statement.startsWith("SELECT id FROM published_signing_links")
         && unknownIds.includes(values?.[0] as string)){
         return pool.connect().then(async client=>{
@@ -735,14 +742,21 @@ test("public start verifies one private envelope per mailbox proof and respects 
         assert.deepEqual(await coldPublished.json(),{title:publication.title});
         assert.deepEqual((await Promise.all(waitingProbes)).map(response=>response.status),[503,503,503,503]);
 
+        heldPublication=otherLink.id;
         const uncached=titleRequest(otherLink.id);
-        await new Promise<void>(resolve=>setImmediate(resolve));
         probeReleases.get(unknownIds[0])!.resolve();
+        await Promise.race([publicationProbe.promise,uncached.then(()=>assert.fail('The publication probe should be held'))]);
+        assert.ok(otherLink.titleHint);
+        const signedWhileProbing=await titleRequest(otherLink.id,undefined,otherLink.titleHint);
+        assert.equal(signedWhileProbing.status,200);
+        assert.deepEqual(await signedWhileProbing.json(),{title:otherPublication.title});
+        releasePublication.resolve();
         const completed=await uncached;
         assert.equal(completed.status,200);
         assert.deepEqual(await completed.json(),{title:otherPublication.title});
       } finally {ageOut.mock.restore();}
     } finally {
+      releasePublication.resolve();
       for(const probe of probeReleases.values())probe.resolve();
       held.mock.restore();
       await Promise.allSettled(unresolved);

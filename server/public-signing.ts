@@ -239,9 +239,9 @@ async function acquireTitleLookup(key: string, anonymous: boolean): Promise<(() 
   });
 }
 
-async function readSigningTitle(id: string, visitor: Visitor, titleHint: string | null, closeBatch?: () => void) {
+async function readSigningTitle(id: string, visitor: Visitor, hasHint: boolean, closeBatch?: () => void) {
   // Admission hints skip the public probe, while every title still checks current authorization.
-  if (!visitor.ip && !hasRecentPublication(id) && !validTitleHint(id,titleHint)) {
+  if (!visitor.ip && !hasRecentPublication(id) && !hasHint) {
     const releaseProbe=await acquirePublicationProbe();
     if(!releaseProbe)fail(503,"SIGNING_BUSY","Signing links are busy. Try again shortly.");
     try {
@@ -273,17 +273,19 @@ async function readSigningTitle(id: string, visitor: Visitor, titleHint: string 
 
 export async function publicSigningPage(input:string,visitor:Visitor,titleHint:string|null=null) {
   const id=idInput.parse(input).toLowerCase();
-  if(visitor.ip)return readSigningTitle(id,visitor,titleHint);
-  const active=anonymousTitles.get(id);
+  if(visitor.ip)return readSigningTitle(id,visitor,false);
+  const hasHint=validTitleHint(id,titleHint);
+  const batch=hasHint?`published:${id}`:id;
+  const active=anonymousTitles.get(batch);
   if(active){
     if(active.readers>=maxAnonymousTitleReaders)fail(503,"SIGNING_BUSY","Signing links are busy. Try again shortly.");
     active.readers++;
     try {return await active.result;}
     finally {active.readers--;}
   }
-  const closeBatch=()=>{if(anonymousTitles.get(id)===entry)anonymousTitles.delete(id);};
-  const entry={readers:1,result:readSigningTitle(id,visitor,titleHint,closeBatch)};
-  anonymousTitles.set(id,entry);
+  const closeBatch=()=>{if(anonymousTitles.get(batch)===entry)anonymousTitles.delete(batch);};
+  const entry={readers:1,result:readSigningTitle(id,visitor,hasHint,closeBatch)};
+  anonymousTitles.set(batch,entry);
   try {return await entry.result;}
   finally {closeBatch();}
 }
