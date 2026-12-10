@@ -42,6 +42,8 @@ const maxPendingTitleLookups = 2;
 const maxWaitingTitleLookups = 4;
 const maxWaitingAnonymousTitles = 2;
 const maxAnonymousTitleReaders = 4;
+const maxPendingPublicationProbes = 3;
+let activePublicationProbes = 0;
 let pendingTitleLookups = 0;
 let anonymousTitleLookup = false;
 const outstandingTitleClients = new Set<string>();
@@ -165,8 +167,16 @@ async function acquireTitleLookup(key: string, anonymous: boolean): Promise<(() 
 async function readSigningTitle(id: string, visitor: Visitor) {
   // A primary-key lookup can reject an unknown publication without taking a title slot.
   if (!visitor.ip) {
-    const candidate = await getPool().query("SELECT id FROM published_signing_links WHERE id=$1 AND active", [id]);
-    if (!candidate.rowCount) closed();
+    if (activePublicationProbes >= maxPendingPublicationProbes) {
+      fail(503,"SIGNING_BUSY","Signing links are busy. Try again shortly.");
+    }
+    activePublicationProbes++;
+    try {
+      const candidate = await getPool().query("SELECT id FROM published_signing_links WHERE id=$1 AND active", [id]);
+      if (!candidate.rowCount) closed();
+    } finally {
+      activePublicationProbes--;
+    }
   }
   const release = await acquireTitleLookup(visitor.ip ? `ip:${visitor.ip}` : `link:${id}`, !visitor.ip);
   if (!release) fail(503,"SIGNING_BUSY","Signing links are busy. Try again shortly.");

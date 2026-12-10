@@ -658,24 +658,40 @@ test("public start verifies one private envelope per mailbox proof and respects 
     assert.equal(unknown.status,410);
     assert.equal((await getPool().query("SELECT count(*)::int AS count FROM request_limits")).rows[0].count,before);
     assert.deepEqual(await (await titleRequest(link.id.toUpperCase())).json(),{title:publication.title});
+    const workspaceCookie=await signIn(admin());
     const unknownIds:string[]=[randomUUID(),randomUUID(),randomUUID()];
-    const waiting=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
+    const waiting=Promise.withResolvers<void>(),saturated=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
     const pool=getPool(),query=pool.query.bind(pool);
     let lookups=0;
     const held=context.mock.method(pool,"query",(statement:unknown,values?:unknown[])=>{
       if(typeof statement==="string"&&statement.startsWith("SELECT id FROM published_signing_links")
         && unknownIds.includes(values?.[0] as string)){
-        if(++lookups===unknownIds.length)waiting.resolve();
-        return release.promise.then(()=>Reflect.apply(query,pool,[statement,values]));
+        return pool.connect().then(async client=>{
+          try {
+            if(++lookups===2)waiting.resolve();
+            if(lookups===3)saturated.resolve();
+            await release.promise;
+            return await client.query(statement,values);
+          } finally {
+            client.release();
+          }
+        });
       }
       return Reflect.apply(query,pool,[statement,values]);
     });
-    const unresolved=unknownIds.map(id=>titleRequest(id));
+    const unresolved=unknownIds.slice(0,2).map(id=>titleRequest(id));
     try {
       await Promise.race([waiting.promise,Promise.all(unresolved).then(()=>assert.fail("Expected the fixture lookups to wait"))]);
       const opened=await titleRequest(otherLink.id);
       assert.equal(opened.status,200);
       assert.deepEqual(await opened.json(),{title:otherPublication.title});
+      unresolved.push(titleRequest(unknownIds[2]));
+      await Promise.race([saturated.promise,unresolved[2].then(()=>assert.fail("Expected a third probe to hold a connection"))]);
+      const extra=await titleRequest(randomUUID());
+      assert.equal(extra.status,503);
+      assert.equal((await extra.json()).code,"SIGNING_BUSY");
+      const workspace=await workspaceRoute(new Request(origin+"/api/workspace",{headers:{cookie:workspaceCookie}}));
+      assert.equal(workspace.status,200);
     } finally {
       release.resolve();
       held.mock.restore();
