@@ -23,6 +23,7 @@ import { GET as manageResourceRoute } from "../app/api/manage/[resource]/route";
 import { GET as envelopeRoute, PATCH as saveRoute } from "../app/api/envelopes/[id]/route";
 import { GET as signerRoute } from "../app/api/sign/[token]/route";
 import { POST as recipientAction } from "../app/api/sign/[token]/[action]/route";
+import { POST as publicSigningAction } from "../app/api/public-signing/[action]/[token]/route";
 import { GET as completionRoute } from "../app/api/complete/[token]/route";
 
 // No schema reset, truncation, fake database or network server. Fixtures remain synthetic
@@ -63,9 +64,9 @@ before(async()=>{
 after(async()=>{await getPool().end();});
 const sender=()=>users["a:sender"],admin=()=>users["a:admin"];
 async function denied(action:Promise<unknown>,code:string){await assert.rejects(action,(e:unknown)=>(e as {code?:string})?.code===code);}
-async function makeDraft(mode:"parallel"|"sequential",codes=false,owner=sender()) {
+async function makeDraft(mode:"parallel"|"sequential",codes=false,owner=sender(),firstDocument={name:"Agreement.pdf",bytes:portrait}) {
  let e=await workflow.createEnvelope(owner,`Synthetic ${mode} two PDFs / two recipients`);
- e=await workflow.uploadDocument(owner,e.id,e.version,"Agreement.pdf",portrait);
+ e=await workflow.uploadDocument(owner,e.id,e.version,firstDocument.name,firstDocument.bytes);
  e=await workflow.uploadDocument(owner,e.id,e.version,"Rotated schedule.pdf",rotated);
  const rs=[{id:randomUUID(),name:"Avery Morgan",email:"avery@client.test",order:1,...(codes?{accessCode:"Avery-code-123"}:{})},{id:randomUUID(),name:"Jordan Lee",email:"jordan@client.test",order:2,...(codes?{accessCode:"Jordan-code-123"}:{})}];
  const fields:Field[]=e.documents.flatMap(d=>rs.flatMap((r,i)=>[{id:randomUUID(),documentId:d.id,recipientId:r.id,type:"signature" as const,page:0,x:60+i*250,y:100,width:180,height:40,required:true},{id:randomUUID(),documentId:d.id,recipientId:r.id,type:"date" as const,page:0,x:60+i*250,y:60,width:150,height:24,required:true}]));
@@ -445,8 +446,8 @@ test("STEP 2 features: contact import, reusable template, real DOCX conversion, 
  await denied(f.retryDelivery(admin(),{id:mailJob.id,kind:"mail"}),"RETRY_UNSAFE");
 });
 
-async function oneSignerTemplate(owner=sender()) {
-  const fixture=await makeDraft("parallel",false,owner);
+async function oneSignerTemplate(owner=sender(),firstDocument?:{name:string;bytes:Buffer}) {
+  const fixture=await makeDraft("parallel",false,owner,firstDocument);
   const signer=fixture.rs[0];
   const fields=fixture.fields.filter(field=>field.recipientId===signer.id);
   const envelope=await workflow.saveDraft(owner,fixture.e.id,{
@@ -682,17 +683,155 @@ test("public start verifies one private envelope per mailbox proof and respects 
   await denied(publicSigningPage(link.id,{}),"SIGNING_LINK_CLOSED");
   await managePublication(admin(),publication);
   await denied(redeemSigningVerification(suspendedToken.token,{}),"VERIFICATION_INVALID");
+  const stale=await requestSigningVerification(link.id,{name:"Stale Lee",email:"stale@client.test"},{});
+  const staleToken=await claimToken(stale.receipt);
   await workflow.saveDraft(source.owner,source.envelope.id,{
     version:source.envelope.version,title:"New revision",routing:"parallel",fields:source.fields,recipients:[source.signer],
   });
   await denied(publicSigningPage(link.id,{}),"SIGNING_LINK_CLOSED");
-  await denied(redeemSigningVerification(suspendedToken.token,{}),"SIGNING_LINK_CLOSED");
+  await denied(redeemSigningVerification(staleToken.token,{}),"SIGNING_LINK_CLOSED");
   const a=await backupExport(admin()),b=await backupExport(users["b:admin"]);
   assert.ok(a.tables.signing_link_claims.some(row=>row.id===queued.receipt));
   assert.ok(a.tables.bulk_send_entries.length&&a.tables.completion_copies.length);
   assert.equal(b.tables.signing_link_claims.length,0);
   assert.equal(b.tables.bulk_send_entries.length,0);
   assert.equal(b.tables.completion_copies.length,0);
+});
+
+test("public signing redemptions share company storage and respect verified mailbox limits",async()=>{
+  const publisher=users["b:admin"];
+  const docx={name:"Synthetic.docx",bytes:await realDocx("Synthetic intake fixture")};
+  const source=await oneSignerTemplate(publisher,docx);
+  const other=await oneSignerTemplate(publisher,docx);
+  const first=(await managePublication(publisher,{action:"publish",templateId:source.template.id,title:"First synthetic link"}))
+    .find(link=>link.template_id===source.template.id)!;
+  const second=(await managePublication(publisher,{action:"publish",templateId:other.template.id,title:"Second synthetic link"}))
+    .find(link=>link.template_id===other.template.id)!;
+  const totals=async()=>(await getPool().query(
+    `SELECT count(DISTINCT e.id)::int AS envelopes,count(d.id)::int AS documents,count(s.document_id)::int AS sources,
+      coalesce(sum(octet_length(d.original)+octet_length(d.signing)+coalesce(octet_length(s.bytes),0)),0) AS bytes
+     FROM envelopes e LEFT JOIN documents d ON d.envelope_id=e.id LEFT JOIN source_files s ON s.document_id=d.id
+     WHERE e.company_id=$1`,[publisher.companyId],
+  )).rows[0];
+  const initial=await totals();
+  const storedBytes=async(envelopeId:string)=>(await getPool().query<{bytes:number}>(
+    `SELECT sum(octet_length(d.original)+octet_length(d.signing)+coalesce(octet_length(s.bytes),0))::int AS bytes
+     FROM documents d LEFT JOIN source_files s ON s.document_id=d.id WHERE d.envelope_id=$1`,[envelopeId],
+  )).rows[0].bytes;
+  const firstBytes=await storedBytes(source.envelope.id);
+  const secondBytes=await storedBytes(other.envelope.id);
+  const copiedBytes=Math.max(firstBytes,secondBytes);
+  const limits={copiedBytes,companyBytes:firstBytes+copiedBytes,mailboxClaims:1};
+  const issue=async(linkId:string,email:string)=>{
+    const {receipt}=await requestSigningVerification(linkId,{name:"Synthetic signer",email},{});
+    return {receipt,token:(await claimToken(receipt)).token};
+  };
+  const mailbox="intake@client.test";
+  const accepted=await issue(first.id,mailbox);
+  await denied(redeemSigningVerification(accepted.token,{},{...limits,copiedBytes:firstBytes-1}),"SIGNING_COPY_LIMIT");
+  assert.deepEqual(await totals(),initial);
+  await redeemSigningVerification(accepted.token,{},limits);
+
+  const claims=await Promise.all([
+    issue(first.id,mailbox),issue(first.id,"first@client.test"),issue(second.id,"second@client.test"),
+  ]);
+  const [repeat,winner,competitor]=claims;
+  const expired=await issue(first.id,"expired-budget@client.test");
+  const cancelled=await issue(first.id,"cancelled-budget@client.test");
+  await getPool().query("UPDATE signing_link_claims SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",[expired.receipt]);
+  await getPool().query("UPDATE signing_link_claims SET cancelled_at=clock_timestamp() WHERE id=$1",[cancelled.receipt]);
+
+  const pending:Promise<unknown>[]=[];
+  const track=<T>(action:Promise<T>)=>{
+    pending.push(action);
+    void action.catch(()=>{});
+    return action;
+  };
+  const waitFor=async<T>(check:()=>Promise<T|undefined>,message:string)=>{
+    const deadline=Date.now()+10_000;
+    do {
+      const result=await check();
+      if(result!==undefined)return result;
+      await new Promise(resolve=>setTimeout(resolve,20));
+    } while(Date.now()<deadline);
+    assert.fail(message);
+  };
+  try {
+    await transaction(async gate=>{
+      // Pause the first redemption after it locks the company and before it copies.
+      const {rows:[{pid:gatePid}]}=await gate.query(
+        "SELECT pg_backend_pid() AS pid FROM published_signing_links WHERE id=$1 FOR UPDATE",[first.id],
+      );
+      const blockedBy=async(pid:number)=>(await gate.query<{pid:number}>(
+        "SELECT DISTINCT pid FROM pg_locks WHERE NOT granted AND $1::int=ANY(pg_blocking_pids(pid))",[pid],
+      )).rows[0]?.pid;
+      track(redeemSigningVerification(winner.token,{},limits));
+      const winnerPid=await waitFor(()=>blockedBy(gatePid),"The first redemption must wait on its publication.");
+
+      // Ineligible proofs must finish while the company and first publication are locked.
+      let rejected=false;
+      const invalidProofs=[accepted,expired,cancelled].map(({token})=>
+        track(denied(redeemSigningVerification(token,{},limits),"VERIFICATION_INVALID")));
+      const rejection=track(Promise.all(invalidProofs).finally(()=>{rejected=true;}));
+      await waitFor(async()=>rejected||undefined,"Used, expired and cancelled proofs must bypass the company lock.");
+      await rejection;
+
+      track(denied(redeemSigningVerification(competitor.token,{},limits),"SIGNING_STORAGE_LIMIT"));
+      await waitFor(()=>blockedBy(winnerPid),"The competing redemption must wait on the first redemption.");
+      track(denied(redeemSigningVerification(repeat.token,{},limits),"SIGNING_CLAIM_LIMIT"));
+    });
+    await Promise.all(pending);
+  } finally {
+    await Promise.allSettled(pending);
+  }
+  const storedClaims=(await getPool().query(
+    "SELECT id,used_at IS NOT NULL AS used,envelope_id IS NOT NULL AS copied FROM signing_link_claims WHERE id=ANY($1::uuid[])",
+    [claims.map(claim=>claim.receipt)],
+  )).rows;
+  assert.equal(storedClaims.length,claims.length);
+  for(const row of storedClaims){
+    assert.equal(row.used,row.id===winner.receipt);
+    assert.equal(row.copied,row.id===winner.receipt);
+  }
+  const final=await totals();
+  assert.equal(final.envelopes-initial.envelopes,2);
+  assert.equal(final.documents-initial.documents,4);
+  assert.equal(final.sources-initial.sources,2);
+  assert.equal(Number(final.bytes)-Number(initial.bytes),2*firstBytes);
+  assert.ok(Number(final.bytes)-Number(initial.bytes)<=limits.companyBytes);
+
+  const retainedBytes=Number(final.bytes)-Number(initial.bytes);
+  const waiting = await issue(first.id,"after-storage-increase@client.test");
+  const redeem = () => publicSigningAction(new Request(origin+"/api/public-signing/verify/"+waiting.token,{
+    method:"POST", headers:{origin},
+  }),{params:Promise.resolve({action:"verify",token:waiting.token})});
+  const oldQuota = process.env.ACCORD_PUBLIC_SIGNING_QUOTA_BYTES;
+  try {
+    process.env.ACCORD_PUBLIC_SIGNING_QUOTA_BYTES=JSON.stringify({
+      [publisher.companyId.toUpperCase()]:retainedBytes,
+      [publisher.companyId]:retainedBytes+firstBytes,
+    });
+    const deniedByQuota=await redeem();
+    assert.equal(deniedByQuota.status,409);
+    assert.equal((await deniedByQuota.json()).code,"SIGNING_STORAGE_LIMIT");
+    process.env.ACCORD_PUBLIC_SIGNING_QUOTA_BYTES=JSON.stringify({[publisher.companyId]:retainedBytes+firstBytes});
+    await transaction(async sender=>{
+      await sender.query("SELECT id FROM published_signing_links WHERE id=$1 FOR UPDATE",[first.id]);
+      const started=Date.now();
+      const busy=await redeem();
+      assert.equal(busy.status,503);
+      assert.equal((await busy.json()).code,"SIGNING_BUSY");
+      assert.ok(Date.now()-started<3_000,"A busy publication returns before the connection acquisition deadline");
+      const {rows:[proof]}=await sender.query("SELECT used_at FROM signing_link_claims WHERE id=$1",[waiting.receipt]);
+      assert.equal(proof.used_at,null);
+    });
+    const acceptedAfterIncrease=await redeem();
+    assert.equal(acceptedAfterIncrease.status,200,await acceptedAfterIncrease.clone().text());
+    assert.match((await acceptedAfterIncrease.json()).path,/^\/sign\//);
+  }finally{
+    if(oldQuota===undefined)delete process.env.ACCORD_PUBLIC_SIGNING_QUOTA_BYTES;
+    else process.env.ACCORD_PUBLIC_SIGNING_QUOTA_BYTES=oldQuota;
+  }
 });
 
 test("configured delivery attempts record acceptance, definite failure, and retry for the three milestone jobs",async()=>{
