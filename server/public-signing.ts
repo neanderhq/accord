@@ -25,8 +25,11 @@ function companyStorageLimit(companyId: string) {
   if (overrides) {
     try {
       const parsed = storageOverrides.safeParse(JSON.parse(overrides));
-      const configured = parsed.success ? parsed.data[companyId] : undefined;
-      if (configured !== undefined) return configured;
+      if (parsed.success) {
+        const canonicalId = companyId.toLowerCase();
+        const matching = Object.entries(parsed.data).filter(([id]) => id.toLowerCase() === canonicalId);
+        if (matching.length) return Math.min(...matching.map(([, bytes]) => bytes));
+      }
     } catch {
       // An invalid optional override leaves the default limit in force.
     }

@@ -23,7 +23,7 @@ async function main() {
   const bundle = join(directory, 'neander_environment'), runtimeDatabase = new URL(databaseUrl);
   if (process.platform === 'darwin' && ['127.0.0.1', 'localhost'].includes(runtimeDatabase.hostname)) runtimeDatabase.hostname = 'host.docker.internal';
   const environment = { DATABASE_URL: runtimeDatabase.href, BETTER_AUTH_URL: origin.origin, BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET, COMPANY_SETUP_KEY: process.env.COMPANY_SETUP_KEY,
-    ACCORD_PUBLIC_SIGNING_QUOTA_BYTES: JSON.stringify({ [COMPANY]: 1 }) };
+    ACCORD_PUBLIC_SIGNING_QUOTA_BYTES: JSON.stringify({ [COMPANY.replace('aaca','AaCa')]: 1 }) };
   const writeEnvironment = () => writeFile(bundle,Object.entries(environment).map(([key,value])=>`${key}=${value}`).join('\n')+'\n',{mode:0o644});
   const db = new pg.Client({ connectionString: databaseUrl });
   let browser, authFixture, connected = false;

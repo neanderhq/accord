@@ -730,7 +730,10 @@ test("public signing redemptions share company storage and respect verified mail
   }),{params:Promise.resolve({action:"verify",token:waiting.token})});
   const oldQuota = process.env.ACCORD_PUBLIC_SIGNING_QUOTA_BYTES;
   try {
-    process.env.ACCORD_PUBLIC_SIGNING_QUOTA_BYTES=JSON.stringify({[publisher.companyId]:retainedBytes});
+    process.env.ACCORD_PUBLIC_SIGNING_QUOTA_BYTES=JSON.stringify({
+      [publisher.companyId.toUpperCase()]:retainedBytes,
+      [publisher.companyId]:retainedBytes+firstBytes,
+    });
     const deniedByQuota=await redeem();
     assert.equal(deniedByQuota.status,409);
     assert.equal((await deniedByQuota.json()).code,"SIGNING_STORAGE_LIMIT");
