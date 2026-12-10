@@ -39,7 +39,9 @@ function companyStorageLimit(companyId: string) {
 const idInput=z.uuid();
 const tokenInput=z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const maxPendingTitleLookups = 2;
+const maxWaitingTitleLookups = 4;
 let pendingTitleLookups = 0;
+const waitingTitleLookups = new Set<() => void>();
 const publishInput=z.discriminatedUnion("action",[
   z.object({action:z.literal("publish"),templateId:idInput,title:z.string().trim().min(1).max(120)}),
   z.object({action:z.literal("disable"),linkId:idInput}),
@@ -115,10 +117,30 @@ async function currentPublication(c:PoolClient,id:string,visitor:Visitor,lock=tr
   }
 }
 
+async function acquireTitleLookup() {
+  if (pendingTitleLookups < maxPendingTitleLookups) {
+    pendingTitleLookups++;
+    return true;
+  }
+  if (waitingTitleLookups.size >= maxWaitingTitleLookups) return false;
+  return new Promise<boolean>((resolve) => {
+    const admit = () => {
+      clearTimeout(timeout);
+      waitingTitleLookups.delete(admit);
+      pendingTitleLookups++;
+      resolve(true);
+    };
+    const timeout = setTimeout(() => {
+      waitingTitleLookups.delete(admit);
+      resolve(false);
+    }, 300);
+    waitingTitleLookups.add(admit);
+  });
+}
+
 export async function publicSigningPage(input:string,visitor:Visitor) {
   const id=idInput.parse(input).toLowerCase();
-  if(pendingTitleLookups>=maxPendingTitleLookups) fail(503,"SIGNING_BUSY","Signing links are busy. Try again shortly.");
-  pendingTitleLookups++;
+  if (!await acquireTitleLookup()) fail(503,"SIGNING_BUSY","Signing links are busy. Try again shortly.");
   try {
     if(visitor.ip) await consumeLimit(`public-signing-page:${visitor.ip}`,60);
     return await transaction(async c=>{
@@ -127,6 +149,7 @@ export async function publicSigningPage(input:string,visitor:Visitor) {
     });
   } finally {
     pendingTitleLookups--;
+    waitingTitleLookups.values().next().value?.();
   }
 }
 export async function requestSigningVerification(input:string,body:unknown,visitor:Visitor) {

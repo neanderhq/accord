@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { AuthFrame } from "./auth-frame";
-import { api, ErrorNotice } from "./app-kit";
+import { api, ApiError, ErrorNotice } from "./app-kit";
 import { Button } from "./ui/button";
 import { Card, CardContent, CardHeader } from "./ui/card";
 import { Input } from "./ui/input";
@@ -39,12 +39,13 @@ export function PublicSigning({id}:{id:string}) {
   const [receipt,setReceipt]=useState("");
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState<Error|null>(null);
+  const [titleAttempt,setTitleAttempt]=useState(0);
   const url=`/api/public-signing/start/${id}`;
   useEffect(()=>{
     let active=true;
     api<{title:string}>(url).then(result=>{if(active)setTitle(result.title);}).catch(err=>{if(active)setError(err);});
     return()=>{active=false;};
-  },[url]);
+  },[url,titleAttempt]);
   async function request() {
     setBusy(true);setError(null);
     try{
@@ -59,6 +60,8 @@ export function PublicSigning({id}:{id:string}) {
   }
   return <StartFrame title={title||"Start signing"}>
     {!title&&!error&&<p role="status">Opening signing link…</p>}
+    {!title&&error instanceof ApiError&&error.status===503&&
+      <Button variant="outline" onClick={()=>{setError(null);setTitleAttempt((attempt)=>attempt+1);}}>Try opening the link again</Button>}
     {title&&<>
       <p className="text-muted-foreground">Enter your name and email. After you confirm your email, you’ll open your own copy for signing.</p>
       <form className="form-stack" onSubmit={event=>{event.preventDefault();void request();}}>

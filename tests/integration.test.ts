@@ -656,6 +656,34 @@ test("public start verifies one private envelope per mailbox proof and respects 
     assert.equal(unknown.status,410);
     assert.equal((await getPool().query("SELECT count(*)::int AS count FROM request_limits")).rows[0].count,before);
     assert.deepEqual(await (await titleRequest(link.id.toUpperCase())).json(),{title:publication.title});
+    const pendingTitles: Promise<Response>[]=[];
+    try {
+      await transaction(async gate=>{
+        await gate.query("LOCK TABLE published_signing_links IN ACCESS EXCLUSIVE MODE");
+        pendingTitles.push(titleRequest(link.id),titleRequest(link.id));
+        const deadline=Date.now()+3000;
+        let blocked=0;
+        while(Date.now()<deadline) {
+          const {rows:[row]}=await gate.query<{count:number}>(
+            "SELECT count(DISTINCT pid)::int AS count FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))",
+          );
+          blocked=row.count;
+          if(blocked===2)break;
+          await new Promise(resolve=>setTimeout(resolve,10));
+        }
+        assert.equal(blocked,2,"Both title lookups must be waiting on the database");
+        const busy=await titleRequest(otherLink.id);
+        assert.equal(busy.status,503);
+        assert.equal((await busy.json()).code,"SIGNING_BUSY");
+        pendingTitles.push(titleRequest(otherLink.id));
+        await new Promise<void>(resolve=>setImmediate(resolve));
+      });
+      const resolved=await Promise.all(pendingTitles);
+      assert.deepEqual(resolved.map(response=>response.status),[200,200,200]);
+      assert.deepEqual(await resolved[2].json(),{title:otherPublication.title});
+    } finally {
+      await Promise.allSettled(pendingTitles);
+    }
     process.env.TRUST_PROXY_IP="1";
     await getPool().query("INSERT INTO request_limits(key,count) VALUES($1,60) ON CONFLICT(key) DO UPDATE SET count=60,window_start=clock_timestamp()",[titleBudgetKey]);
     const blocked=await titleRequest(link.id,limitedIp);
