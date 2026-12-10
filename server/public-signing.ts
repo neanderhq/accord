@@ -43,6 +43,7 @@ const maxWaitingTitleLookups = 4;
 const maxWaitingAnonymousTitles = 2;
 const maxAnonymousTitleReaders = 4;
 const maxPendingPublicationProbes = 3;
+const maxActivePublicLookups = 4;
 let activePublicationProbes = 0;
 let pendingTitleLookups = 0;
 let anonymousTitleLookup = false;
@@ -124,8 +125,17 @@ async function currentPublication(c:PoolClient,id:string,visitor:Visitor,lock=tr
   }
 }
 
+function databaseLookupAvailable() {
+  return activePublicationProbes + pendingTitleLookups < maxActivePublicLookups;
+}
+
 function titleLookupAvailable(anonymous: boolean) {
-  return pendingTitleLookups < maxPendingTitleLookups && (!anonymous || !anonymousTitleLookup);
+  return databaseLookupAvailable() && pendingTitleLookups < maxPendingTitleLookups && (!anonymous || !anonymousTitleLookup);
+}
+
+function admitWaitingTitle() {
+  const next = [...waitingTitleLookups.values()].find(waiter => titleLookupAvailable(waiter.anonymous));
+  next?.admit();
 }
 
 async function acquireTitleLookup(key: string, anonymous: boolean): Promise<(() => void) | undefined> {
@@ -137,8 +147,7 @@ async function acquireTitleLookup(key: string, anonymous: boolean): Promise<(() 
       outstandingTitleClients.delete(key);
       pendingTitleLookups--;
       if (anonymous) anonymousTitleLookup = false;
-      const next = [...waitingTitleLookups.values()].find(waiter => titleLookupAvailable(waiter.anonymous));
-      next?.admit();
+      admitWaitingTitle();
     };
   };
 
@@ -164,10 +173,10 @@ async function acquireTitleLookup(key: string, anonymous: boolean): Promise<(() 
   });
 }
 
-async function readSigningTitle(id: string, visitor: Visitor) {
+async function readSigningTitle(id: string, visitor: Visitor, closeBatch?: () => void) {
   // A primary-key lookup can reject an unknown publication without taking a title slot.
   if (!visitor.ip) {
-    if (activePublicationProbes >= maxPendingPublicationProbes) {
+    if (activePublicationProbes >= maxPendingPublicationProbes || !databaseLookupAvailable()) {
       fail(503,"SIGNING_BUSY","Signing links are busy. Try again shortly.");
     }
     activePublicationProbes++;
@@ -176,11 +185,14 @@ async function readSigningTitle(id: string, visitor: Visitor) {
       if (!candidate.rowCount) closed();
     } finally {
       activePublicationProbes--;
+      admitWaitingTitle();
     }
   }
   const release = await acquireTitleLookup(visitor.ip ? `ip:${visitor.ip}` : `link:${id}`, !visitor.ip);
   if (!release) fail(503,"SIGNING_BUSY","Signing links are busy. Try again shortly.");
   try {
+    // New anonymous readers need a fresh preflight once this snapshot can start.
+    closeBatch?.();
     if(visitor.ip) await consumeLimit(`public-signing-page:${visitor.ip}`,60);
     return await transaction(async c=>{
       await c.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
@@ -201,10 +213,11 @@ export async function publicSigningPage(input:string,visitor:Visitor) {
     try {return await active.result;}
     finally {active.readers--;}
   }
-  const result=readSigningTitle(id,visitor);
-  anonymousTitles.set(id,{readers:1,result});
-  try {return await result;}
-  finally {anonymousTitles.delete(id);}
+  const closeBatch=()=>{if(anonymousTitles.get(id)===entry)anonymousTitles.delete(id);};
+  const entry={readers:1,result:readSigningTitle(id,visitor,closeBatch)};
+  anonymousTitles.set(id,entry);
+  try {return await entry.result;}
+  finally {closeBatch();}
 }
 export async function requestSigningVerification(input:string,body:unknown,visitor:Visitor) {
   const id=idInput.parse(input);

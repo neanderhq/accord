@@ -2,6 +2,7 @@ import { before, after, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID, randomBytes } from "node:crypto";
 import { PDFDocument, degrees, PDFName } from "pdf-lib";
+import { Client } from "pg";
 import { getPool, transaction } from "../server/db";
 import { tenantAuth } from "../server/auth";
 import { nativeToken } from "../scripts/test-native-auth.mjs";
@@ -690,14 +691,41 @@ test("public start verifies one private envelope per mailbox proof and respects 
       const extra=await titleRequest(randomUUID());
       assert.equal(extra.status,503);
       assert.equal((await extra.json()).code,"SIGNING_BUSY");
-      const workspace=await workspaceRoute(new Request(origin+"/api/workspace",{headers:{cookie:workspaceCookie}}));
-      assert.equal(workspace.status,200);
+      process.env.TRUST_PROXY_IP="1";
+      const gate=new Client({connectionString:process.env.DATABASE_URL});
+      let admittedTitle:Promise<Response>|undefined;
+      try {
+        await gate.connect();
+        await gate.query("INSERT INTO request_limits(key,count) VALUES($1,1) ON CONFLICT DO NOTHING",[freshKey]);
+        await gate.query("BEGIN");
+        await gate.query("SELECT key FROM request_limits WHERE key=$1 FOR UPDATE",[freshKey]);
+        admittedTitle=titleRequest(otherLink.id,freshIp);
+        const deadline=Date.now()+3000;
+        let blocked=false;
+        while(!blocked&&Date.now()<deadline){
+          const {rows:[row]}=await gate.query<{waiting:boolean}>(
+            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))) AS waiting",
+          );
+          blocked=row.waiting;
+          if(!blocked)await new Promise(resolve=>setTimeout(resolve,10));
+        }
+        assert.ok(blocked,"One identified title lookup shares the available database budget");
+        const busy=await titleRequest(link.id,anotherIp);
+        assert.equal(busy.status,503);
+        assert.equal((await busy.json()).code,"SIGNING_BUSY");
+        const workspace=await workspaceRoute(new Request(origin+"/api/workspace",{headers:{cookie:workspaceCookie}}));
+        assert.equal(workspace.status,200);
+      } finally {
+        await gate.end();
+        if(admittedTitle)assert.equal((await admittedTitle).status,200);
+      }
     } finally {
       release.resolve();
       held.mock.restore();
       await Promise.allSettled(unresolved);
     }
     assert.deepEqual((await Promise.all(unresolved)).map(result=>result.status),[410,410,410]);
+    await getPool().query("DELETE FROM request_limits WHERE key=$1",[freshKey]);
     process.env.TRUST_PROXY_IP="1";
     const pendingTitles: Promise<Response>[]=[];
     try {
