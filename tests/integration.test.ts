@@ -737,6 +737,15 @@ test("public start verifies one private envelope per mailbox proof and respects 
         assert.ok(link.titleHint);
         const waitingProbes=Array.from({length:4},()=>titleRequest(randomUUID()));
         await new Promise<void>(resolve=>setImmediate(resolve));
+        const legacyAddress="legacy-title-contention@example.test";
+        const legacyStart=await publicSigningAction(new Request(origin+"/api/public-signing/start/"+link.id,{
+          method:"POST",headers:{Origin:origin,"Content-Type":"application/json"},
+          body:JSON.stringify({name:"Legacy signing visitor",email:legacyAddress}),
+        }),{params:Promise.resolve({action:"start",token:link.id})});
+        assert.equal(legacyStart.status,202);
+        const {receipt}=await legacyStart.json();
+        assert.ok(receipt);
+        assert.equal((await pool.query("SELECT email FROM signing_link_claims WHERE id=$1",[receipt])).rows[0].email,legacyAddress);
         const coldPublished=await titleRequest(link.id,undefined,link.titleHint);
         assert.equal(coldPublished.status,200);
         assert.deepEqual(await coldPublished.json(),{title:publication.title});

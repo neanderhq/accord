@@ -39,12 +39,13 @@ export function PublicSigning({id,titleHint}:{id:string;titleHint?:string}) {
   const [receipt,setReceipt]=useState("");
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState<Error|null>(null);
+  const [titleError,setTitleError]=useState<Error|null>(null);
   const [titleAttempt,setTitleAttempt]=useState(0);
   const url=`/api/public-signing/start/${id}`;
   const titleUrl=titleHint?`${url}?hint=${titleHint}`:url;
   useEffect(()=>{
     let active=true;
-    api<{title:string}>(titleUrl).then(result=>{if(active)setTitle(result.title);}).catch(err=>{if(active)setError(err);});
+    api<{title:string}>(titleUrl).then(result=>{if(active)setTitle(result.title);}).catch(err=>{if(active)setTitleError(err);});
     return()=>{active=false;};
   },[titleUrl,titleAttempt]);
   async function request() {
@@ -59,11 +60,15 @@ export function PublicSigning({id,titleHint}:{id:string;titleHint?:string}) {
     try{setStatus((await api<{status:string}>(`/api/public-signing/status/${receipt}`)).status);}
     catch(err){setError(err as Error);}finally{setBusy(false);}
   }
+  const titleBusy=titleError instanceof ApiError&&titleError.code==="SIGNING_BUSY";
   return <StartFrame title={title||"Start signing"}>
-    {!title&&!error&&<p role="status">Opening signing link…</p>}
-    {!title&&error instanceof ApiError&&error.status===503&&
-      <Button variant="outline" onClick={()=>{setError(null);setTitleAttempt((attempt)=>attempt+1);}}>Try opening the link again</Button>}
-    {title&&<>
+    {!title&&!titleError&&<p role="status">Opening signing link…</p>}
+    {titleBusy&&<p role="status">The document title is temporarily unavailable. You can still request email verification.</p>}
+    {!title&&!titleBusy&&titleError instanceof ApiError&&titleError.status===503&&
+      <Button variant="outline" onClick={()=>{setTitleError(null);setTitleAttempt((attempt)=>attempt+1);}}>
+        Try opening the link again
+      </Button>}
+    {(title||titleBusy)&&<>
       <p className="text-muted-foreground">Enter your name and email. After you confirm your email, you’ll open your own copy for signing.</p>
       <form className="form-stack" onSubmit={event=>{event.preventDefault();void request();}}>
         <Label htmlFor="public-name">Full name</Label>
@@ -75,7 +80,7 @@ export function PublicSigning({id,titleHint}:{id:string;titleHint?:string}) {
       {status&&<p role="status">{progress[status]}</p>}
       {receipt&&status!=="verification_only"&&<Button variant="outline" disabled={busy} onClick={()=>void refresh()}>Check delivery status</Button>}
     </>}
-    <ErrorNotice error={error}/>
+    <ErrorNotice error={error??(titleBusy?null:titleError)}/>
   </StartFrame>;
 }
 
