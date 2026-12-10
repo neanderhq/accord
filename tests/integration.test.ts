@@ -691,6 +691,9 @@ test("public start verifies one private envelope per mailbox proof and respects 
       const extra=await titleRequest(randomUUID());
       assert.equal(extra.status,503);
       assert.equal((await extra.json()).code,"SIGNING_BUSY");
+      const known=await titleRequest(otherLink.id);
+      assert.equal(known.status,200);
+      assert.deepEqual(await known.json(),{title:otherPublication.title});
       process.env.TRUST_PROXY_IP="1";
       const gate=new Client({connectionString:process.env.DATABASE_URL});
       let admittedTitle:Promise<Response>|undefined;

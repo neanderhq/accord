@@ -44,6 +44,9 @@ const maxWaitingAnonymousTitles = 2;
 const maxAnonymousTitleReaders = 4;
 const maxPendingPublicationProbes = 3;
 const maxActivePublicLookups = 4;
+const knownPublicationLimit = 256;
+const knownPublicationAge = 5 * 60_000;
+const knownPublicationIds = new Map<string, number>();
 let activePublicationProbes = 0;
 let pendingTitleLookups = 0;
 let anonymousTitleLookup = false;
@@ -75,7 +78,7 @@ async function cancelPending(c:PoolClient,linkId:string) {
 }
 export async function managePublication(p:Principal,input:unknown) {
   const v=publishInput.parse(input);
-  return transaction(async c=>{
+  const publications=await transaction(async c=>{
     // Match team administration's company-first order when changing publisher authority.
     await c.query("SELECT id FROM companies WHERE id=$1 FOR UPDATE",[p.companyId]);
     await requireAdmin(c,p);
@@ -101,6 +104,12 @@ export async function managePublication(p:Principal,input:unknown) {
     }
     return list(c,p.companyId);
   });
+  if(v.action==='disable')knownPublicationIds.delete(v.linkId.toLowerCase());
+  else {
+    const published=publications.find(link=>link.template_id===v.templateId&&link.active);
+    if(published)rememberPublication(published.id);
+  }
+  return publications;
 }
 
 function closed():never {
@@ -123,6 +132,23 @@ async function currentPublication(c:PoolClient,id:string,visitor:Visitor,lock=tr
     if(err instanceof AppError)closed();
     throw err;
   }
+}
+
+function rememberPublication(id: string) {
+  knownPublicationIds.delete(id);
+  knownPublicationIds.set(id,Date.now()+knownPublicationAge);
+  if(knownPublicationIds.size>knownPublicationLimit) {
+    const oldest=knownPublicationIds.keys().next().value;
+    if(oldest!==undefined)knownPublicationIds.delete(oldest);
+  }
+}
+
+function hasRecentPublication(id: string) {
+  const expires=knownPublicationIds.get(id);
+  if(expires===undefined)return false;
+  if(expires>Date.now())return true;
+  knownPublicationIds.delete(id);
+  return false;
 }
 
 function databaseLookupAvailable() {
@@ -174,8 +200,8 @@ async function acquireTitleLookup(key: string, anonymous: boolean): Promise<(() 
 }
 
 async function readSigningTitle(id: string, visitor: Visitor, closeBatch?: () => void) {
-  // A primary-key lookup can reject an unknown publication without taking a title slot.
-  if (!visitor.ip) {
+  // Admission hints skip the public probe, while every title still checks current authorization.
+  if (!visitor.ip && !hasRecentPublication(id)) {
     if (activePublicationProbes >= maxPendingPublicationProbes || !databaseLookupAvailable()) {
       fail(503,"SIGNING_BUSY","Signing links are busy. Try again shortly.");
     }
@@ -194,10 +220,15 @@ async function readSigningTitle(id: string, visitor: Visitor, closeBatch?: () =>
     // New anonymous readers need a fresh preflight once this snapshot can start.
     closeBatch?.();
     if(visitor.ip) await consumeLimit(`public-signing-page:${visitor.ip}`,60);
-    return await transaction(async c=>{
+    const result=await transaction(async c=>{
       await c.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
       return {title:(await currentPublication(c,id,visitor,false)).link.title};
     });
+    rememberPublication(id);
+    return result;
+  } catch(error) {
+    if(error instanceof AppError && error.code==='SIGNING_LINK_CLOSED')knownPublicationIds.delete(id);
+    throw error;
   } finally {
     release();
   }
