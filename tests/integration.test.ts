@@ -2,6 +2,7 @@ import { before, after, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID, randomBytes } from "node:crypto";
 import { PDFDocument, degrees, PDFName } from "pdf-lib";
+import { Client } from "pg";
 import { getPool, transaction } from "../server/db";
 import { tenantAuth } from "../server/auth";
 import { nativeToken } from "../scripts/test-native-auth.mjs";
@@ -22,6 +23,7 @@ import { GET as workspaceRoute } from "../app/api/workspace/route";
 import { GET as manageResourceRoute } from "../app/api/manage/[resource]/route";
 import { GET as envelopeRoute, PATCH as saveRoute } from "../app/api/envelopes/[id]/route";
 import { GET as signerRoute } from "../app/api/sign/[token]/route";
+import { GET as publicSigningRoute } from "../app/api/public-signing/[action]/[token]/route";
 import { POST as recipientAction } from "../app/api/sign/[token]/[action]/route";
 import { POST as publicSigningAction } from "../app/api/public-signing/[action]/[token]/route";
 import { GET as completionRoute } from "../app/api/complete/[token]/route";
@@ -616,7 +618,7 @@ async function claimToken(receipt:string|undefined) {
   return {token,job};
 }
 
-test("public start verifies one private envelope per mailbox proof and respects expiry, publisher and publication state",async()=>{
+test("public start verifies one private envelope per mailbox proof and respects expiry, publisher and publication state",async context=>{
   const source=await oneSignerTemplate();
   const publication={action:"publish",templateId:source.template.id,title:"Synthetic onboarding packet"};
   await denied(managePublication(sender(),publication),"ADMIN_REQUIRED");
@@ -624,7 +626,227 @@ test("public start verifies one private envelope per mailbox proof and respects 
   const [link]=await managePublication(admin(),publication);
   assert.equal((await listPublications(admin()))[0].id,link.id);
   await denied(managePublication(users["b:admin"],{action:"disable",linkId:link.id}),"NOT_FOUND");
-  assert.deepEqual(await publicSigningPage(link.id,{}),{title:publication.title});
+  await transaction(async c=>{
+    await c.query("SELECT id FROM published_signing_links WHERE id=$1 FOR UPDATE",[link.id]);
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    try {
+      const deadline=new Promise<never>((_,reject)=>{
+        timer=setTimeout(()=>reject(new Error("Title lookup did not finish while the publication row was locked")),5000);
+      });
+      assert.deepEqual(await Promise.race([publicSigningPage(link.id,{}),deadline]),{title:publication.title});
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+  const otherAdmin=users["b:admin"];
+  const otherSource=await oneSignerTemplate(otherAdmin);
+  const otherPublication={action:"publish",templateId:otherSource.template.id,title:"Synthetic second onboarding packet"};
+  const [otherLink]=await managePublication(otherAdmin,otherPublication);
+  const limitedIp="192.0.2.7";
+  const freshIp="192.0.2.8";
+  const anotherIp="192.0.2.9";
+  const titleBudgetKey=hash(`public-signing-page:${limitedIp}`);
+  const freshKey=hash(`public-signing-page:${freshIp}`);
+  const anotherKey=hash(`public-signing-page:${anotherIp}`);
+  const priorProxyTrust=process.env.TRUST_PROXY_IP;
+  const titleRequest=(id:string, ip?:string, hint?:string)=>publicSigningRoute(new Request(origin+"/api/public-signing/start/"+id+(hint?`?hint=${hint}`:''),{
+    headers:ip?{"x-forwarded-for":ip}:{},
+  }),{params:Promise.resolve({action:"start",token:id})});
+  try {
+    delete process.env.TRUST_PROXY_IP;
+    const before=(await getPool().query("SELECT count(*)::int AS count FROM request_limits")).rows[0].count;
+    const unknown=await titleRequest(randomUUID());
+    assert.equal(unknown.status,410);
+    assert.equal((await getPool().query("SELECT count(*)::int AS count FROM request_limits")).rows[0].count,before);
+    assert.deepEqual(await (await titleRequest(link.id.toUpperCase())).json(),{title:publication.title});
+    const workspaceCookie=await signIn(admin());
+    const unknownIds:string[]=[randomUUID(),randomUUID(),randomUUID()];
+    const waiting=Promise.withResolvers<void>(),saturated=Promise.withResolvers<void>();
+    const publicationProbe=Promise.withResolvers<void>(),releasePublication=Promise.withResolvers<void>();
+    let heldPublication:string|undefined;
+    const probeReleases=new Map(unknownIds.map(id=>[id,Promise.withResolvers<void>()]));
+    const pool=getPool(),query=pool.query.bind(pool);
+    let lookups=0;
+    const held=context.mock.method(pool,"query",(statement:unknown,values?:unknown[])=>{
+      if(heldPublication&&typeof statement==='string'&&statement.startsWith('SELECT id FROM published_signing_links')
+        &&values?.[0]===heldPublication){
+        publicationProbe.resolve();
+        return releasePublication.promise.then(()=>Reflect.apply(query,pool,[statement,values]));
+      }
+      if(typeof statement==="string"&&statement.startsWith("SELECT id FROM published_signing_links")
+        && unknownIds.includes(values?.[0] as string)){
+        return pool.connect().then(async client=>{
+          try {
+            if(++lookups===2)waiting.resolve();
+            if(lookups===3)saturated.resolve();
+            await probeReleases.get(String(values?.[0]))!.promise;
+            return await client.query(statement,values);
+          } finally {
+            client.release();
+          }
+        });
+      }
+      return Reflect.apply(query,pool,[statement,values]);
+    });
+    const unresolved=unknownIds.slice(0,2).map(id=>titleRequest(id));
+    try {
+      await Promise.race([waiting.promise,Promise.all(unresolved).then(()=>assert.fail("Expected the fixture lookups to wait"))]);
+      const opened=await titleRequest(otherLink.id);
+      assert.equal(opened.status,200);
+      assert.deepEqual(await opened.json(),{title:otherPublication.title});
+      unresolved.push(titleRequest(unknownIds[2]));
+      await Promise.race([saturated.promise,unresolved[2].then(()=>assert.fail("Expected a third probe to hold a connection"))]);
+      const extra=await titleRequest(randomUUID());
+      assert.equal(extra.status,503);
+      assert.equal((await extra.json()).code,"SIGNING_BUSY");
+      const known=await titleRequest(otherLink.id);
+      assert.equal(known.status,200);
+      assert.deepEqual(await known.json(),{title:otherPublication.title});
+      process.env.TRUST_PROXY_IP="1";
+      const gate=new Client({connectionString:process.env.DATABASE_URL});
+      let admittedTitle:Promise<Response>|undefined;
+      try {
+        await gate.connect();
+        await gate.query("INSERT INTO request_limits(key,count) VALUES($1,1) ON CONFLICT DO NOTHING",[freshKey]);
+        await gate.query("BEGIN");
+        await gate.query("SELECT key FROM request_limits WHERE key=$1 FOR UPDATE",[freshKey]);
+        admittedTitle=titleRequest(otherLink.id,freshIp);
+        const deadline=Date.now()+3000;
+        let blocked=false;
+        while(!blocked&&Date.now()<deadline){
+          const {rows:[row]}=await gate.query<{waiting:boolean}>(
+            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))) AS waiting",
+          );
+          blocked=row.waiting;
+          if(!blocked)await new Promise(resolve=>setTimeout(resolve,10));
+        }
+        assert.ok(blocked,"One identified title lookup shares the available database budget");
+        const busy=await titleRequest(link.id,anotherIp);
+        assert.equal(busy.status,503);
+        assert.equal((await busy.json()).code,"SIGNING_BUSY");
+        const workspace=await workspaceRoute(new Request(origin+"/api/workspace",{headers:{cookie:workspaceCookie}}));
+        assert.equal(workspace.status,200);
+      } finally {
+        await gate.end();
+        if(admittedTitle)assert.equal((await admittedTitle).status,200);
+      }
+      delete process.env.TRUST_PROXY_IP;
+      const now=Date.now.bind(Date);
+      const ageOut=context.mock.method(Date,'now',()=>now()+6*60_000);
+      try {
+        assert.ok(link.titleHint);
+        const waitingProbes=Array.from({length:4},()=>titleRequest(randomUUID()));
+        await new Promise<void>(resolve=>setImmediate(resolve));
+        const legacyAddress="legacy-title-contention@example.test";
+        const legacyStart=await publicSigningAction(new Request(origin+"/api/public-signing/start/"+link.id,{
+          method:"POST",headers:{Origin:origin,"Content-Type":"application/json"},
+          body:JSON.stringify({name:"Legacy signing visitor",email:legacyAddress}),
+        }),{params:Promise.resolve({action:"start",token:link.id})});
+        assert.equal(legacyStart.status,202);
+        const {receipt}=await legacyStart.json();
+        assert.ok(receipt);
+        assert.equal((await pool.query("SELECT email FROM signing_link_claims WHERE id=$1",[receipt])).rows[0].email,legacyAddress);
+        const coldPublished=await titleRequest(link.id,undefined,link.titleHint);
+        assert.equal(coldPublished.status,200);
+        assert.deepEqual(await coldPublished.json(),{title:publication.title});
+        assert.deepEqual((await Promise.all(waitingProbes)).map(response=>response.status),[503,503,503,503]);
+
+        heldPublication=otherLink.id;
+        const uncached=titleRequest(otherLink.id);
+        probeReleases.get(unknownIds[0])!.resolve();
+        await Promise.race([publicationProbe.promise,uncached.then(()=>assert.fail('The publication probe should be held'))]);
+        assert.ok(otherLink.titleHint);
+        const signedWhileProbing=await titleRequest(otherLink.id,undefined,otherLink.titleHint);
+        assert.equal(signedWhileProbing.status,200);
+        assert.deepEqual(await signedWhileProbing.json(),{title:otherPublication.title});
+        releasePublication.resolve();
+        const completed=await uncached;
+        assert.equal(completed.status,200);
+        assert.deepEqual(await completed.json(),{title:otherPublication.title});
+      } finally {ageOut.mock.restore();}
+    } finally {
+      releasePublication.resolve();
+      for(const probe of probeReleases.values())probe.resolve();
+      held.mock.restore();
+      await Promise.allSettled(unresolved);
+    }
+    assert.deepEqual((await Promise.all(unresolved)).map(result=>result.status),[410,410,410]);
+    await getPool().query("DELETE FROM request_limits WHERE key=$1",[freshKey]);
+    process.env.TRUST_PROXY_IP="1";
+    const pendingTitles: Promise<Response>[]=[];
+    try {
+      await transaction(async gate=>{
+        await gate.query("LOCK TABLE templates IN ACCESS EXCLUSIVE MODE");
+        const waiters=async(expected:number)=>{
+          const deadline=Date.now()+3000;
+          let blocked=0;
+          while(Date.now()<deadline) {
+            const {rows:[row]}=await gate.query<{count:number}>(
+              "SELECT count(DISTINCT pid)::int AS count FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))",
+            );
+            blocked=row.count;
+            if(blocked===expected)break;
+            await new Promise(resolve=>setTimeout(resolve,10));
+          }
+          return blocked;
+        };
+        pendingTitles.push(titleRequest(link.id),titleRequest(link.id));
+        assert.equal(await waiters(1),1,"Anonymous visitors to the same link share one title lookup");
+        pendingTitles.push(titleRequest(link.id,freshIp));
+        assert.equal(await waiters(2),2,"An identified visitor has a separate slot");
+        const busy=await titleRequest(otherLink.id,anotherIp);
+        assert.equal(busy.status,503);
+        assert.equal((await busy.json()).code,"SIGNING_BUSY");
+        pendingTitles.push(titleRequest(otherLink.id,anotherIp));
+        pendingTitles.push(titleRequest(link.id));
+        await new Promise<void>(resolve=>setImmediate(resolve));
+      });
+      const resolved=await Promise.all(pendingTitles);
+      assert.deepEqual(resolved.map(response=>response.status),[200,200,200,200,200]);
+      assert.deepEqual(await Promise.all(resolved.slice(0,2).map(response=>response.json())),[
+        {title:publication.title},{title:publication.title},
+      ]);
+      assert.deepEqual(await resolved[3].json(),{title:otherPublication.title});
+      assert.deepEqual(await resolved[4].json(),{title:publication.title});
+    } finally {
+      await Promise.allSettled(pendingTitles);
+    }
+    process.env.TRUST_PROXY_IP="1";
+    await getPool().query("INSERT INTO request_limits(key,count) VALUES($1,60) ON CONFLICT(key) DO UPDATE SET count=60,window_start=clock_timestamp()",[titleBudgetKey]);
+    let overBudget: Promise<Response> | undefined;
+    try {
+      await transaction(async gate=>{
+        await gate.query("SELECT key FROM request_limits WHERE key=$1 FOR UPDATE",[titleBudgetKey]);
+        overBudget=titleRequest(link.id,limitedIp);
+        const deadline=Date.now()+3000;
+        let blocked=false;
+        while (Date.now()<deadline && !blocked) {
+          const {rows:[row]}=await gate.query<{waiting:boolean}>(
+            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))) AS waiting",
+          );
+          blocked=row.waiting;
+          if (!blocked) await new Promise(resolve=>setTimeout(resolve,10));
+        }
+        assert.ok(blocked,"The first client's rate check is in flight");
+        const duplicate=await titleRequest(link.id,limitedIp);
+        assert.equal(duplicate.status,503);
+        const accessible=await titleRequest(otherLink.id,freshIp);
+        assert.equal(accessible.status,200);
+        assert.deepEqual(await accessible.json(),{title:otherPublication.title});
+      });
+      const blocked=await overBudget;
+      assert.ok(blocked);
+      assert.equal(blocked.status,429);
+      assert.equal((await blocked.json()).code,"RATE_LIMIT");
+    } finally {
+      await overBudget;
+    }
+    assert.deepEqual(await publicSigningPage(otherLink.id,{}),{title:otherPublication.title});
+  } finally {
+    if(priorProxyTrust===undefined)delete process.env.TRUST_PROXY_IP;
+    else process.env.TRUST_PROXY_IP=priorProxyTrust;
+    await getPool().query("DELETE FROM request_limits WHERE key=ANY($1::text[])",[[titleBudgetKey,freshKey,anotherKey]]);
+  }
   const first={name:"Intake Avery",email:"first@client.test"};
   const queued=await requestSigningVerification(link.id,first,{});
   assert.equal(queued.status,"verification_only");

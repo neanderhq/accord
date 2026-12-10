@@ -14,9 +14,9 @@ export type Access = { token: string; code?: string; ip?: string; ua?: string };
 type Envelope = { id:string;company_id:string;owner_id:string;title:string;state:string;version:number;routing:string;fields:Field[];expires_at:Date|null;folder:string;tags:string[];reason:string|null };
 type Recipient = { id:string;envelope_id:string;name:string;email:string;routing_order:number;status:string;access_verifier:string|null;attempts:number;consent_at:Date|null;values:Record<string,string|boolean>;submission_key:string|null;submission_hash:string|null };
 const id = (v: string) => z.uuid().parse(v);
-export async function member(c: PoolClient, p: Principal, write=false) {
+export async function member(c: PoolClient, p: Principal, write=false, lock=true) {
   id(p.companyId);
-  const m=(await c.query("SELECT * FROM memberships WHERE company_id=$1 AND user_id=$2 AND active=true FOR SHARE",[p.companyId,p.userId])).rows[0];
+  const m=(await c.query(`SELECT * FROM memberships WHERE company_id=$1 AND user_id=$2 AND active=true${lock?" FOR SHARE":""}`,[p.companyId,p.userId])).rows[0];
   if(!m) fail(403,"MEMBERSHIP_REQUIRED","An active company membership is required.");
   if(write && !["admin","sender"].includes(m.role)) fail(403,"READ_ONLY","Your role can view envelopes but cannot change them.");
   return m;

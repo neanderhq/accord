@@ -1,8 +1,9 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { mailConfigured, publicOrigin, queueMail } from "./automation";
 import { hash, newToken } from "./crypto";
-import { transaction } from "./db";
+import { getPool, transaction } from "./db";
 import { AppError, fail } from "./errors";
 import { consumeLimit, copyDraft } from "./features";
 import { deliveryStatus, externalRecipient, singleSignerTemplate } from "./template-send";
@@ -38,22 +39,53 @@ function companyStorageLimit(companyId: string) {
 }
 const idInput=z.uuid();
 const tokenInput=z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+const maxPendingTitleLookups = 2;
+const maxWaitingTitleLookups = 4;
+const maxWaitingAnonymousTitles = 2;
+const maxAnonymousTitleReaders = 4;
+const maxPendingPublicationProbes = 3;
+const maxWaitingPublicationProbes = 4;
+const maxActivePublicLookups = 4;
+const knownPublicationLimit = 256;
+const knownPublicationAge = 5 * 60_000;
+const knownPublicationIds = new Map<string, number>();
+let activePublicationProbes = 0;
+let pendingTitleLookups = 0;
+let anonymousTitleLookup = false;
+const outstandingTitleClients = new Set<string>();
+const anonymousTitles = new Map<string, { readers: number; result: Promise<{ title: string }> }>();
+const waitingTitleLookups = new Map<string, { anonymous: boolean; admit: () => void }>();
+const waitingPublicationProbes = new Set<() => void>();
 const publishInput=z.discriminatedUnion("action",[
   z.object({action:z.literal("publish"),templateId:idInput,title:z.string().trim().min(1).max(120)}),
   z.object({action:z.literal("disable"),linkId:idInput}),
 ]);
 
-async function requireAdmin(c:PoolClient,p:Principal) {
-  if((await member(c,p)).role!=="admin")fail(403,"ADMIN_REQUIRED","Only administrators can manage signing links.");
+async function requireAdmin(c:PoolClient,p:Principal,lock=true) {
+  if((await member(c,p,false,lock)).role!=="admin")fail(403,"ADMIN_REQUIRED","Only administrators can manage signing links.");
 }
+
+function signingTitleHint(id: string) {
+  const secret=process.env.BETTER_AUTH_SECRET;
+  if(!secret||secret.length<32)return;
+  return createHmac('sha256',secret).update('accord:public-signing-title:'+id).digest('base64url');
+}
+
+function validTitleHint(id: string, supplied: string | null) {
+  if(!supplied||!tokenInput.safeParse(supplied).success)return false;
+  const expected=signingTitleHint(id);
+  return Boolean(expected&&timingSafeEqual(Buffer.from(expected),Buffer.from(supplied)));
+}
+
 async function list(c:PoolClient,companyId:string) {
-  return (await c.query(
+  const {rows}=await c.query<Publication & {template_name:string;publisher_active:boolean}>(
     `SELECT l.id,l.template_id,l.title,l.active,t.name AS template_name,
       coalesce(m.active AND m.role='admin',false) AS publisher_active
       FROM published_signing_links l JOIN templates t ON t.id=l.template_id
       LEFT JOIN memberships m ON m.company_id=l.company_id AND m.user_id=l.owner_id
       WHERE l.company_id=$1 ORDER BY l.created_at DESC,l.id`,[companyId],
-  )).rows;
+  );
+  return rows.map(link=>({...link,titleHint:link.active&&link.publisher_active?signingTitleHint(link.id):undefined}));
 }
 export async function listPublications(p:Principal) {
   return transaction(async c=>{await requireAdmin(c,p);return list(c,p.companyId);});
@@ -63,7 +95,7 @@ async function cancelPending(c:PoolClient,linkId:string) {
 }
 export async function managePublication(p:Principal,input:unknown) {
   const v=publishInput.parse(input);
-  return transaction(async c=>{
+  const publications=await transaction(async c=>{
     // Match team administration's company-first order when changing publisher authority.
     await c.query("SELECT id FROM companies WHERE id=$1 FOR UPDATE",[p.companyId]);
     await requireAdmin(c,p);
@@ -89,6 +121,12 @@ export async function managePublication(p:Principal,input:unknown) {
     }
     return list(c,p.companyId);
   });
+  if(v.action==='disable')knownPublicationIds.delete(v.linkId.toLowerCase());
+  else {
+    const published=publications.find(link=>link.template_id===v.templateId&&link.active);
+    if(published)rememberPublication(published.id);
+  }
+  return publications;
 }
 
 function closed():never {
@@ -98,13 +136,13 @@ function invalid():never {
   return fail(410,"VERIFICATION_INVALID","This verification link expired, was used, or was withdrawn. Request a new email from the signing page.");
 }
 
-async function currentPublication(c:PoolClient,id:string,visitor:Visitor) {
-  const link=(await c.query<Publication>("SELECT * FROM published_signing_links WHERE id=$1 FOR UPDATE",[id])).rows[0];
+async function currentPublication(c:PoolClient,id:string,visitor:Visitor,lock=true) {
+  const link=(await c.query<Publication>(`SELECT * FROM published_signing_links WHERE id=$1${lock?" FOR UPDATE":""}`,[id])).rows[0];
   if(!link?.active)closed();
   const p={userId:link.owner_id,companyId:link.company_id,...visitor};
   try {
-    await requireAdmin(c,p);
-    const template=await singleSignerTemplate(c,p,link.template_id);
+    await requireAdmin(c,p,lock);
+    const template=await singleSignerTemplate(c,p,link.template_id,lock);
     if(link.template_fingerprint!==template.fingerprint)closed();
     return {link,p,template};
   }catch(err){
@@ -113,10 +151,143 @@ async function currentPublication(c:PoolClient,id:string,visitor:Visitor) {
   }
 }
 
-export async function publicSigningPage(input:string,visitor:Visitor) {
-  const id=idInput.parse(input);
-  if(visitor.ip)await consumeLimit(`public-signing-page:${visitor.ip}`,60);
-  return transaction(async c=>({title:(await currentPublication(c,id,visitor)).link.title}));
+function rememberPublication(id: string) {
+  knownPublicationIds.delete(id);
+  knownPublicationIds.set(id,Date.now()+knownPublicationAge);
+  if(knownPublicationIds.size>knownPublicationLimit) {
+    const oldest=knownPublicationIds.keys().next().value;
+    if(oldest!==undefined)knownPublicationIds.delete(oldest);
+  }
+}
+
+function hasRecentPublication(id: string) {
+  const expires=knownPublicationIds.get(id);
+  if(expires===undefined)return false;
+  if(expires>Date.now())return true;
+  knownPublicationIds.delete(id);
+  return false;
+}
+
+function databaseLookupAvailable() {
+  return activePublicationProbes + pendingTitleLookups < maxActivePublicLookups;
+}
+
+function titleLookupAvailable(anonymous: boolean) {
+  return databaseLookupAvailable() && pendingTitleLookups < maxPendingTitleLookups && (!anonymous || !anonymousTitleLookup);
+}
+
+function publicationProbeAvailable() {
+  return activePublicationProbes<maxPendingPublicationProbes && databaseLookupAvailable();
+}
+
+function admitWaitingLookups() {
+  const nextTitle=[...waitingTitleLookups].find(([key,waiter])=>!outstandingTitleClients.has(key)&&titleLookupAvailable(waiter.anonymous));
+  nextTitle?.[1].admit();
+  if(publicationProbeAvailable())waitingPublicationProbes.values().next().value?.();
+}
+
+async function acquirePublicationProbe():Promise<(() => void)|undefined> {
+  const admit=()=>{
+    activePublicationProbes++;
+    return ()=>{activePublicationProbes--;admitWaitingLookups();};
+  };
+  if(!waitingPublicationProbes.size&&publicationProbeAvailable())return admit();
+  if(waitingPublicationProbes.size>=maxWaitingPublicationProbes)return;
+  return new Promise(resolve=>{
+    const next=()=>{
+      clearTimeout(timeout);
+      waitingPublicationProbes.delete(next);
+      resolve(admit());
+    };
+    const timeout=setTimeout(()=>{
+      waitingPublicationProbes.delete(next);
+      resolve(undefined);
+    },300);
+    waitingPublicationProbes.add(next);
+  });
+}
+
+async function acquireTitleLookup(key: string, anonymous: boolean): Promise<(() => void) | undefined> {
+  const alreadyActive=outstandingTitleClients.has(key);
+  if (waitingTitleLookups.has(key) || (alreadyActive && !anonymous)) return;
+  const admit = () => {
+    outstandingTitleClients.add(key);
+    pendingTitleLookups++;
+    if (anonymous) anonymousTitleLookup = true;
+    return () => {
+      outstandingTitleClients.delete(key);
+      pendingTitleLookups--;
+      if (anonymous) anonymousTitleLookup = false;
+      admitWaitingLookups();
+    };
+  };
+
+  if (!alreadyActive && titleLookupAvailable(anonymous)) return admit();
+  if (waitingTitleLookups.size >= maxWaitingTitleLookups) return;
+  if (anonymous && [...waitingTitleLookups.values()].filter(waiter => waiter.anonymous).length >= maxWaitingAnonymousTitles) return;
+
+  return new Promise(resolve => {
+    const timeout = setTimeout(() => {
+      waitingTitleLookups.delete(key);
+      resolve(undefined);
+    }, 300);
+    waitingTitleLookups.set(key, { anonymous, admit: () => {
+      clearTimeout(timeout);
+      waitingTitleLookups.delete(key);
+      resolve(admit());
+    } });
+  });
+}
+
+async function readSigningTitle(id: string, visitor: Visitor, hasHint: boolean, closeBatch?: () => void) {
+  // Admission hints skip the public probe, while every title still checks current authorization.
+  if (!visitor.ip && !hasRecentPublication(id) && !hasHint) {
+    const releaseProbe=await acquirePublicationProbe();
+    if(!releaseProbe)fail(503,"SIGNING_BUSY","Signing links are busy. Try again shortly.");
+    try {
+      const candidate = await getPool().query("SELECT id FROM published_signing_links WHERE id=$1 AND active", [id]);
+      if (!candidate.rowCount) closed();
+    } finally {
+      releaseProbe();
+    }
+  }
+  const release = await acquireTitleLookup(visitor.ip ? `ip:${visitor.ip}` : `link:${id}`, !visitor.ip);
+  if (!release) fail(503,"SIGNING_BUSY","Signing links are busy. Try again shortly.");
+  try {
+    // New anonymous readers need a fresh preflight once this snapshot can start.
+    closeBatch?.();
+    if(visitor.ip) await consumeLimit(`public-signing-page:${visitor.ip}`,60);
+    const result=await transaction(async c=>{
+      await c.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+      return {title:(await currentPublication(c,id,visitor,false)).link.title};
+    });
+    rememberPublication(id);
+    return result;
+  } catch(error) {
+    if(error instanceof AppError && error.code==='SIGNING_LINK_CLOSED')knownPublicationIds.delete(id);
+    throw error;
+  } finally {
+    release();
+  }
+}
+
+export async function publicSigningPage(input:string,visitor:Visitor,titleHint:string|null=null) {
+  const id=idInput.parse(input).toLowerCase();
+  if(visitor.ip)return readSigningTitle(id,visitor,false);
+  const hasHint=validTitleHint(id,titleHint);
+  const batch=hasHint?`published:${id}`:id;
+  const active=anonymousTitles.get(batch);
+  if(active){
+    if(active.readers>=maxAnonymousTitleReaders)fail(503,"SIGNING_BUSY","Signing links are busy. Try again shortly.");
+    active.readers++;
+    try {return await active.result;}
+    finally {active.readers--;}
+  }
+  const closeBatch=()=>{if(anonymousTitles.get(batch)===entry)anonymousTitles.delete(batch);};
+  const entry={readers:1,result:readSigningTitle(id,visitor,hasHint,closeBatch)};
+  anonymousTitles.set(batch,entry);
+  try {return await entry.result;}
+  finally {closeBatch();}
 }
 export async function requestSigningVerification(input:string,body:unknown,visitor:Visitor) {
   const id=idInput.parse(input);
