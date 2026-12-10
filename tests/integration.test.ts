@@ -643,8 +643,10 @@ test("public start verifies one private envelope per mailbox proof and respects 
   const [otherLink]=await managePublication(otherAdmin,otherPublication);
   const limitedIp="192.0.2.7";
   const freshIp="192.0.2.8";
+  const anotherIp="192.0.2.9";
   const titleBudgetKey=hash(`public-signing-page:${limitedIp}`);
   const freshKey=hash(`public-signing-page:${freshIp}`);
+  const anotherKey=hash(`public-signing-page:${anotherIp}`);
   const priorProxyTrust=process.env.TRUST_PROXY_IP;
   const titleRequest=(id:string, ip?:string)=>publicSigningRoute(new Request(origin+"/api/public-signing/start/"+id,{
     headers:ip?{"x-forwarded-for":ip}:{},
@@ -656,11 +658,13 @@ test("public start verifies one private envelope per mailbox proof and respects 
     assert.equal(unknown.status,410);
     assert.equal((await getPool().query("SELECT count(*)::int AS count FROM request_limits")).rows[0].count,before);
     assert.deepEqual(await (await titleRequest(link.id.toUpperCase())).json(),{title:publication.title});
+    process.env.TRUST_PROXY_IP="1";
     const pendingTitles: Promise<Response>[]=[];
     try {
       await transaction(async gate=>{
         await gate.query("LOCK TABLE published_signing_links IN ACCESS EXCLUSIVE MODE");
-        pendingTitles.push(titleRequest(link.id),titleRequest(link.id));
+        pendingTitles.push(titleRequest(link.id),titleRequest(link.id,freshIp));
+        assert.equal((await titleRequest(link.id)).status,503);
         const deadline=Date.now()+3000;
         let blocked=0;
         while(Date.now()<deadline) {
@@ -672,10 +676,10 @@ test("public start verifies one private envelope per mailbox proof and respects 
           await new Promise(resolve=>setTimeout(resolve,10));
         }
         assert.equal(blocked,2,"Both title lookups must be waiting on the database");
-        const busy=await titleRequest(otherLink.id);
+        const busy=await titleRequest(otherLink.id,anotherIp);
         assert.equal(busy.status,503);
         assert.equal((await busy.json()).code,"SIGNING_BUSY");
-        pendingTitles.push(titleRequest(otherLink.id));
+        pendingTitles.push(titleRequest(otherLink.id,anotherIp));
         await new Promise<void>(resolve=>setImmediate(resolve));
       });
       const resolved=await Promise.all(pendingTitles);
@@ -686,17 +690,39 @@ test("public start verifies one private envelope per mailbox proof and respects 
     }
     process.env.TRUST_PROXY_IP="1";
     await getPool().query("INSERT INTO request_limits(key,count) VALUES($1,60) ON CONFLICT(key) DO UPDATE SET count=60,window_start=clock_timestamp()",[titleBudgetKey]);
-    const blocked=await titleRequest(link.id,limitedIp);
-    assert.equal(blocked.status,429);
-    assert.equal((await blocked.json()).code,"RATE_LIMIT");
-    const accessible=await titleRequest(link.id,freshIp);
-    assert.equal(accessible.status,200);
-    assert.deepEqual(await accessible.json(),{title:publication.title});
+    let overBudget: Promise<Response> | undefined;
+    try {
+      await transaction(async gate=>{
+        await gate.query("SELECT key FROM request_limits WHERE key=$1 FOR UPDATE",[titleBudgetKey]);
+        overBudget=titleRequest(link.id,limitedIp);
+        const deadline=Date.now()+3000;
+        let blocked=false;
+        while (Date.now()<deadline && !blocked) {
+          const {rows:[row]}=await gate.query<{waiting:boolean}>(
+            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))) AS waiting",
+          );
+          blocked=row.waiting;
+          if (!blocked) await new Promise(resolve=>setTimeout(resolve,10));
+        }
+        assert.ok(blocked,"The first client's rate check is in flight");
+        const duplicate=await titleRequest(link.id,limitedIp);
+        assert.equal(duplicate.status,503);
+        const accessible=await titleRequest(otherLink.id,freshIp);
+        assert.equal(accessible.status,200);
+        assert.deepEqual(await accessible.json(),{title:otherPublication.title});
+      });
+      const blocked=await overBudget;
+      assert.ok(blocked);
+      assert.equal(blocked.status,429);
+      assert.equal((await blocked.json()).code,"RATE_LIMIT");
+    } finally {
+      await overBudget;
+    }
     assert.deepEqual(await publicSigningPage(otherLink.id,{}),{title:otherPublication.title});
   } finally {
     if(priorProxyTrust===undefined)delete process.env.TRUST_PROXY_IP;
     else process.env.TRUST_PROXY_IP=priorProxyTrust;
-    await getPool().query("DELETE FROM request_limits WHERE key=ANY($1::text[])",[[titleBudgetKey,freshKey]]);
+    await getPool().query("DELETE FROM request_limits WHERE key=ANY($1::text[])",[[titleBudgetKey,freshKey,anotherKey]]);
   }
   const first={name:"Intake Avery",email:"first@client.test"};
   const queued=await requestSigningVerification(link.id,first,{});

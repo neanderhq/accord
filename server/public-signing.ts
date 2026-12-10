@@ -40,8 +40,11 @@ const idInput=z.uuid();
 const tokenInput=z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const maxPendingTitleLookups = 2;
 const maxWaitingTitleLookups = 4;
+const maxWaitingAnonymousTitles = 2;
 let pendingTitleLookups = 0;
-const waitingTitleLookups = new Set<() => void>();
+let anonymousTitleLookup = false;
+const outstandingTitleClients = new Set<string>();
+const waitingTitleLookups = new Map<string, { anonymous: boolean; admit: () => void }>();
 const publishInput=z.discriminatedUnion("action",[
   z.object({action:z.literal("publish"),templateId:idInput,title:z.string().trim().min(1).max(120)}),
   z.object({action:z.literal("disable"),linkId:idInput}),
@@ -117,30 +120,51 @@ async function currentPublication(c:PoolClient,id:string,visitor:Visitor,lock=tr
   }
 }
 
-async function acquireTitleLookup() {
-  if (pendingTitleLookups < maxPendingTitleLookups) {
+function titleLookupAvailable(anonymous: boolean) {
+  return pendingTitleLookups < maxPendingTitleLookups && (!anonymous || !anonymousTitleLookup);
+}
+
+async function acquireTitleLookup(key: string, anonymous: boolean): Promise<(() => void) | undefined> {
+  if (outstandingTitleClients.has(key)) return;
+  const admit = () => {
     pendingTitleLookups++;
-    return true;
-  }
-  if (waitingTitleLookups.size >= maxWaitingTitleLookups) return false;
-  return new Promise<boolean>((resolve) => {
-    const admit = () => {
-      clearTimeout(timeout);
-      waitingTitleLookups.delete(admit);
-      pendingTitleLookups++;
-      resolve(true);
+    if (anonymous) anonymousTitleLookup = true;
+    return () => {
+      outstandingTitleClients.delete(key);
+      pendingTitleLookups--;
+      if (anonymous) anonymousTitleLookup = false;
+      const next = [...waitingTitleLookups.values()].find(waiter => titleLookupAvailable(waiter.anonymous));
+      next?.admit();
     };
+  };
+
+  if (titleLookupAvailable(anonymous)) {
+    outstandingTitleClients.add(key);
+    return admit();
+  }
+  if (waitingTitleLookups.size >= maxWaitingTitleLookups) return;
+  if (anonymous && [...waitingTitleLookups.values()].filter(waiter => waiter.anonymous).length >= maxWaitingAnonymousTitles) return;
+
+  outstandingTitleClients.add(key);
+  return new Promise(resolve => {
     const timeout = setTimeout(() => {
-      waitingTitleLookups.delete(admit);
-      resolve(false);
+      waitingTitleLookups.delete(key);
+      outstandingTitleClients.delete(key);
+      resolve(undefined);
     }, 300);
-    waitingTitleLookups.add(admit);
+    waitingTitleLookups.set(key, { anonymous, admit: () => {
+      clearTimeout(timeout);
+      waitingTitleLookups.delete(key);
+      resolve(admit());
+    } });
   });
 }
 
 export async function publicSigningPage(input:string,visitor:Visitor) {
   const id=idInput.parse(input).toLowerCase();
-  if (!await acquireTitleLookup()) fail(503,"SIGNING_BUSY","Signing links are busy. Try again shortly.");
+  // Without trusted identity, group requests by link and reserve a slot for identified clients.
+  const release = await acquireTitleLookup(visitor.ip ? `ip:${visitor.ip}` : `link:${id}`, !visitor.ip);
+  if (!release) fail(503,"SIGNING_BUSY","Signing links are busy. Try again shortly.");
   try {
     if(visitor.ip) await consumeLimit(`public-signing-page:${visitor.ip}`,60);
     return await transaction(async c=>{
@@ -148,8 +172,7 @@ export async function publicSigningPage(input:string,visitor:Visitor) {
       return {title:(await currentPublication(c,id,visitor,false)).link.title};
     });
   } finally {
-    pendingTitleLookups--;
-    waitingTitleLookups.values().next().value?.();
+    release();
   }
 }
 export async function requestSigningVerification(input:string,body:unknown,visitor:Visitor) {
