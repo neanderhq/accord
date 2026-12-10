@@ -661,7 +661,8 @@ test("public start verifies one private envelope per mailbox proof and respects 
     assert.deepEqual(await (await titleRequest(link.id.toUpperCase())).json(),{title:publication.title});
     const workspaceCookie=await signIn(admin());
     const unknownIds:string[]=[randomUUID(),randomUUID(),randomUUID()];
-    const waiting=Promise.withResolvers<void>(),saturated=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
+    const waiting=Promise.withResolvers<void>(),saturated=Promise.withResolvers<void>();
+    const probeReleases=new Map(unknownIds.map(id=>[id,Promise.withResolvers<void>()]));
     const pool=getPool(),query=pool.query.bind(pool);
     let lookups=0;
     const held=context.mock.method(pool,"query",(statement:unknown,values?:unknown[])=>{
@@ -671,7 +672,7 @@ test("public start verifies one private envelope per mailbox proof and respects 
           try {
             if(++lookups===2)waiting.resolve();
             if(lookups===3)saturated.resolve();
-            await release.promise;
+            await probeReleases.get(String(values?.[0]))!.promise;
             return await client.query(statement,values);
           } finally {
             client.release();
@@ -722,8 +723,19 @@ test("public start verifies one private envelope per mailbox proof and respects 
         await gate.end();
         if(admittedTitle)assert.equal((await admittedTitle).status,200);
       }
+      delete process.env.TRUST_PROXY_IP;
+      const now=Date.now.bind(Date);
+      const ageOut=context.mock.method(Date,'now',()=>now()+6*60_000);
+      try {
+        const uncached=titleRequest(link.id);
+        await new Promise<void>(resolve=>setImmediate(resolve));
+        probeReleases.get(unknownIds[0])!.resolve();
+        const completed=await uncached;
+        assert.equal(completed.status,200);
+        assert.deepEqual(await completed.json(),{title:publication.title});
+      } finally {ageOut.mock.restore();}
     } finally {
-      release.resolve();
+      for(const probe of probeReleases.values())probe.resolve();
       held.mock.restore();
       await Promise.allSettled(unresolved);
     }

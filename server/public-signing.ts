@@ -43,6 +43,7 @@ const maxWaitingTitleLookups = 4;
 const maxWaitingAnonymousTitles = 2;
 const maxAnonymousTitleReaders = 4;
 const maxPendingPublicationProbes = 3;
+const maxWaitingPublicationProbes = 4;
 const maxActivePublicLookups = 4;
 const knownPublicationLimit = 256;
 const knownPublicationAge = 5 * 60_000;
@@ -53,6 +54,7 @@ let anonymousTitleLookup = false;
 const outstandingTitleClients = new Set<string>();
 const anonymousTitles = new Map<string, { readers: number; result: Promise<{ title: string }> }>();
 const waitingTitleLookups = new Map<string, { anonymous: boolean; admit: () => void }>();
+const waitingPublicationProbes = new Set<() => void>();
 const publishInput=z.discriminatedUnion("action",[
   z.object({action:z.literal("publish"),templateId:idInput,title:z.string().trim().min(1).max(120)}),
   z.object({action:z.literal("disable"),linkId:idInput}),
@@ -159,9 +161,35 @@ function titleLookupAvailable(anonymous: boolean) {
   return databaseLookupAvailable() && pendingTitleLookups < maxPendingTitleLookups && (!anonymous || !anonymousTitleLookup);
 }
 
-function admitWaitingTitle() {
-  const next = [...waitingTitleLookups.values()].find(waiter => titleLookupAvailable(waiter.anonymous));
-  next?.admit();
+function publicationProbeAvailable() {
+  return activePublicationProbes<maxPendingPublicationProbes && databaseLookupAvailable();
+}
+
+function admitWaitingLookups() {
+  const nextTitle=[...waitingTitleLookups.values()].find(waiter=>titleLookupAvailable(waiter.anonymous));
+  nextTitle?.admit();
+  if(publicationProbeAvailable())waitingPublicationProbes.values().next().value?.();
+}
+
+async function acquirePublicationProbe():Promise<(() => void)|undefined> {
+  const admit=()=>{
+    activePublicationProbes++;
+    return ()=>{activePublicationProbes--;admitWaitingLookups();};
+  };
+  if(!waitingPublicationProbes.size&&publicationProbeAvailable())return admit();
+  if(waitingPublicationProbes.size>=maxWaitingPublicationProbes)return;
+  return new Promise(resolve=>{
+    const next=()=>{
+      clearTimeout(timeout);
+      waitingPublicationProbes.delete(next);
+      resolve(admit());
+    };
+    const timeout=setTimeout(()=>{
+      waitingPublicationProbes.delete(next);
+      resolve(undefined);
+    },300);
+    waitingPublicationProbes.add(next);
+  });
 }
 
 async function acquireTitleLookup(key: string, anonymous: boolean): Promise<(() => void) | undefined> {
@@ -173,7 +201,7 @@ async function acquireTitleLookup(key: string, anonymous: boolean): Promise<(() 
       outstandingTitleClients.delete(key);
       pendingTitleLookups--;
       if (anonymous) anonymousTitleLookup = false;
-      admitWaitingTitle();
+      admitWaitingLookups();
     };
   };
 
@@ -202,16 +230,13 @@ async function acquireTitleLookup(key: string, anonymous: boolean): Promise<(() 
 async function readSigningTitle(id: string, visitor: Visitor, closeBatch?: () => void) {
   // Admission hints skip the public probe, while every title still checks current authorization.
   if (!visitor.ip && !hasRecentPublication(id)) {
-    if (activePublicationProbes >= maxPendingPublicationProbes || !databaseLookupAvailable()) {
-      fail(503,"SIGNING_BUSY","Signing links are busy. Try again shortly.");
-    }
-    activePublicationProbes++;
+    const releaseProbe=await acquirePublicationProbe();
+    if(!releaseProbe)fail(503,"SIGNING_BUSY","Signing links are busy. Try again shortly.");
     try {
       const candidate = await getPool().query("SELECT id FROM published_signing_links WHERE id=$1 AND active", [id]);
       if (!candidate.rowCount) closed();
     } finally {
-      activePublicationProbes--;
-      admitWaitingTitle();
+      releaseProbe();
     }
   }
   const release = await acquireTitleLookup(visitor.ip ? `ip:${visitor.ip}` : `link:${id}`, !visitor.ip);
