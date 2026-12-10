@@ -79,6 +79,11 @@ x-neander:
     required: false
     source: user
     provider: null
+  - service: web
+    name: ACCORD_PUBLIC_SIGNING_QUOTA_BYTES
+    required: false
+    source: user
+    provider: null
   probes:
   - path: /api/health
     success_status_range: 2xx
