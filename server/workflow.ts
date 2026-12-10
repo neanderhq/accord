@@ -165,30 +165,27 @@ async function throttle(a:Access) {
   });
   if(blocked) fail(429,"RATE_LIMIT","Too many requests. Wait one minute before trying again.");
 }
-async function codeGate(a:Access) {
-  const denied=await transaction(async c=>{
-    const found=(await c.query("SELECT envelope_id FROM recipients WHERE token_hash=$1",[hash(a.token)])).rows[0];
-    if(!found) return new AppError(404,"LINK_INVALID","This link is invalid or unavailable.");
-    const e=(await c.query("SELECT * FROM envelopes WHERE id=$1 FOR UPDATE",[found.envelope_id])).rows[0] as Envelope;
-    const r=(await c.query("SELECT * FROM recipients WHERE token_hash=$1 AND envelope_id=$2 FOR UPDATE",[hash(a.token),e.id])).rows[0] as Recipient|undefined;
-    if(!r) return new AppError(404,"LINK_INVALID","This link was revoked.");
-    await expire(c,e,a);
-    if(["declined","expired","voided","draft"].includes(e.state)) return new AppError(410,"SIGNING_CLOSED","Signing is closed for this envelope.");
-    if(!r.access_verifier) return null;
-    if(r.attempts>=5) return new AppError(429,"CODE_LOCKED","Access code locked after five failed attempts. Ask the sender to void and recreate the envelope.");
-    if(!a.code) return new AppError(401,"CODE_REQUIRED","Enter the recipient access code.");
-    if(!verifyCode(a.code,r.access_verifier)) {
-      if(r.status==="signed") return new AppError(410,"SIGNING_CLOSED","Signing is closed for this recipient.");
-      await c.query("UPDATE recipients SET attempts=attempts+1 WHERE id=$1",[r.id]);
-      await audit(c,e,{...a,userId:`recipient:${r.id}`},"code_failed",{attempt:r.attempts+1});
-      return new AppError(r.attempts+1>=5?429:401,r.attempts+1>=5?"CODE_LOCKED":"CODE_INVALID","Access code incorrect. Five failed attempts lock this link.");
-    }
-    return null;
-  });
-  if(denied) throw denied;
+// Call with the recipient row locked and commit any failed attempt before returning the denial.
+async function checkRecipientCode(c:PoolClient,e:Envelope,r:Pick<Recipient,"id"|"access_verifier"|"attempts">,a:Access,completion=false) {
+  if(!r.access_verifier) return null;
+  // Completion uses its own durable failures so it cannot lock the signing credential.
+  const actor=`recipient:${r.id}`;
+  const attempts=completion?(await c.query(`SELECT count(*)::int AS attempts FROM audit_events
+    WHERE envelope_id=$1 AND actor=$2 AND event='code_failed' AND data->>'scope'='completion'`,[e.id,actor])).rows[0].attempts:r.attempts;
+  if(attempts>=5) return new AppError(429,"CODE_LOCKED",completion
+    ?"Access code locked after five failed attempts. Contact the sender for your completed files."
+    :"Access code locked after five failed attempts. Ask the sender to void and recreate the envelope.");
+  if(!a.code) return new AppError(401,"CODE_REQUIRED","Enter the recipient access code.");
+  if(verifyCode(a.code,r.access_verifier)) return null;
+  if(!completion) await c.query("UPDATE recipients SET attempts=attempts+1 WHERE id=$1",[r.id]);
+  const attempt=attempts+1;
+  await audit(c,e,{...a,userId:actor},"code_failed",completion?{attempt,scope:"completion"}:{attempt});
+  return attempt>=5
+    ?new AppError(429,"CODE_LOCKED","Access code incorrect. Five failed attempts lock this link.")
+    :new AppError(401,"CODE_INVALID","Access code incorrect. Five failed attempts lock this link.");
 }
 async function signing<T>(a:Access,fn:(c:PoolClient,e:Envelope,r:Recipient)=>Promise<T>,duplicate?:{key:string;digest:string}) {
-  await throttle(a);await codeGate(a);
+  await throttle(a);
   const result=await transaction(async c=>{
     // Always lock envelope before recipient: all recipient mutations share this order.
     const found=(await c.query("SELECT envelope_id FROM recipients WHERE token_hash=$1",[hash(a.token)])).rows[0];
@@ -197,9 +194,16 @@ async function signing<T>(a:Access,fn:(c:PoolClient,e:Envelope,r:Recipient)=>Pro
     const r=(await c.query("SELECT * FROM recipients WHERE token_hash=$1 AND envelope_id=$2 FOR UPDATE",[hash(a.token),e.id])).rows[0] as Recipient|undefined;
     if(!r) return {error:new AppError(404,"LINK_INVALID","This signing link was revoked.")};
     await expire(c,e,a);
-    if(duplicate && r.status==="signed" && r.submission_key===duplicate.key && r.submission_hash===duplicate.digest && ["completed","part-signed"].includes(e.state)) return {value:{state:e.state,idempotent:true} as T};
-    if(terminal.includes(e.state)||e.state==="draft"||r.status==="signed"||r.status==="declined") return {error:new AppError(410,"SIGNING_CLOSED","Signing is closed for this recipient or envelope.")};
-    if(r.attempts>=5) return {error:new AppError(429,"CODE_LOCKED","This recipient access code is locked.")};
+    if(terminal.includes(e.state)||e.state==="draft"||r.status==="signed"||r.status==="declined") {
+      const exactRetry=duplicate && r.status==="signed" && r.submission_key===duplicate.key &&
+        r.submission_hash===duplicate.digest && ["completed","part-signed"].includes(e.state);
+      if(exactRetry && (!r.access_verifier || (a.code && verifyCode(a.code,r.access_verifier)))) {
+        return {value:{state:e.state,idempotent:true} as T};
+      }
+      return {error:new AppError(410,"SIGNING_CLOSED","Signing is closed for this recipient or envelope.")};
+    }
+    const denied=await checkRecipientCode(c,e,r,a);
+    if(denied) return {error:denied};
     if(e.routing==="sequential" && (await c.query("SELECT 1 FROM recipients WHERE envelope_id=$1 AND routing_order<$2 AND status<>'signed'",[e.id,r.routing_order])).rowCount) return {error:new AppError(409,"WAITING_FOR_RECIPIENT","An earlier recipient must sign first.")};
     return {value:await fn(c,e,r)};
   });
@@ -325,7 +329,7 @@ export async function senderDocument(p:Principal,envelopeId:string,documentId:st
 });}
 export async function completionView(a:Access,outputId?:string) {
   await throttle(a);
-  return transaction(async c=>{
+  const result=await transaction(async c=>{
     const digest=hash(a.token);
     const signer=(await c.query(`SELECT r.id,r.envelope_id FROM completion_links l JOIN recipients r ON r.id=l.recipient_id
       WHERE l.token_hash=$1 AND l.expires_at>clock_timestamp()`,[digest])).rows[0];
@@ -339,6 +343,14 @@ export async function completionView(a:Access,outputId?:string) {
     }
     if(e.state!=="completed"||(await c.query("SELECT 1 FROM envelope_lifecycle WHERE envelope_id=$1 AND deleted_at IS NOT NULL",[e.id])).rowCount){
       fail(410,"COMPLETION_UNAVAILABLE","Completed files are unavailable.");
+    }
+    if(signer){
+      const r=(await c.query(`SELECT r.id,r.access_verifier,r.attempts,r.status FROM completion_links l
+        JOIN recipients r ON r.id=l.recipient_id WHERE l.token_hash=$1 AND r.envelope_id=$2
+        AND l.expires_at>clock_timestamp() FOR NO KEY UPDATE OF r`,[digest,e.id])).rows[0];
+      if(!r)fail(410,"COMPLETION_LINK_INVALID","This completion link is invalid or expired.");
+      const denied=await checkRecipientCode(c,e,r,a,true);
+      if(denied)return denied;
     }
     if(!outputId){
       const {rows}=await c.query(`SELECT id,name,kind,sha256,size,CASE WHEN kind='receipt' THEN bytes END AS bytes FROM outputs
@@ -357,6 +369,8 @@ export async function completionView(a:Access,outputId?:string) {
     await audit(c,e,{...a,userId:copy?"completion-copy":`completion:${signer.id}`},"completion_downloaded",{outputId,sha256:d.sha256});
     return d;
   });
+  if(result instanceof AppError)throw result;
+  return result;
 }
 export async function team(p:Principal) {return transaction(async c=>{const m=await member(c,p);if(m.role!=="admin") fail(403,"ADMIN_REQUIRED","Only a company administrator can manage the team.");return (await c.query('SELECT m.id,m.user_id,m.role,m.active,u.name,u.email,(SELECT count(*)::int FROM envelopes e WHERE e.owner_id=m.user_id AND e.company_id=m.company_id) AS envelopes FROM memberships m JOIN "user" u ON u.id=m.user_id WHERE m.company_id=$1 ORDER BY u.name',[p.companyId])).rows;});}
 export async function changeMember(p:Principal,input:unknown) {const v=z.object({memberId:z.uuid(),active:z.boolean(),role:z.enum(["admin","sender","read-only"]),reassignTo:z.string().optional()}).parse(input);return transaction(async c=>{
