@@ -21,7 +21,12 @@ class DeploymentExamplesTests(unittest.TestCase):
         self.assertEqual(metadata['managed_services'], {'web': ['auth', 'email', 'scheduling']})
         self.assertEqual(set(requirements), {'DATABASE_URL', 'BETTER_AUTH_URL', 'BETTER_AUTH_SECRET',
                                              'COMPANY_SETUP_KEY', 'ACCORD_JOB_SECRET', 'ACCORD_JOB_FUNCTION_ARN',
-                                             'WEBHOOK_DISPATCH_ENABLED', 'TRUST_PROXY_IP'})
+                                             'WEBHOOK_DISPATCH_ENABLED', 'TRUST_PROXY_IP',
+                                             'ACCORD_PUBLIC_SIGNING_QUOTA_BYTES'})
+        self.assertEqual(requirements['ACCORD_PUBLIC_SIGNING_QUOTA_BYTES'], {
+            'service': 'web', 'name': 'ACCORD_PUBLIC_SIGNING_QUOTA_BYTES',
+            'required': False, 'source': 'user', 'provider': None,
+        })
         self.assertEqual(requirements['DATABASE_URL']['provider'], 'Neon')
         self.assertEqual(requirements['BETTER_AUTH_URL']['binding'], 'public_origin')
         self.assertEqual(requirements['ACCORD_JOB_FUNCTION_ARN']['resource'], 'accord-jobs')

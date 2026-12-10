@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { mkdtemp, writeFile, rm, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomUUID, createHash } from 'node:crypto';
+import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
 import pg from 'pg';
@@ -22,7 +22,9 @@ async function main() {
   const name = `accord-check-${randomUUID().slice(0, 12)}`, directory = await mkdtemp(join(tmpdir(), 'accord-check-'));
   const bundle = join(directory, 'neander_environment'), runtimeDatabase = new URL(databaseUrl);
   if (process.platform === 'darwin' && ['127.0.0.1', 'localhost'].includes(runtimeDatabase.hostname)) runtimeDatabase.hostname = 'host.docker.internal';
-  const environment = { DATABASE_URL: runtimeDatabase.href, BETTER_AUTH_URL: origin.origin, BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET, COMPANY_SETUP_KEY: process.env.COMPANY_SETUP_KEY };
+  const environment = { DATABASE_URL: runtimeDatabase.href, BETTER_AUTH_URL: origin.origin, BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET, COMPANY_SETUP_KEY: process.env.COMPANY_SETUP_KEY,
+    ACCORD_PUBLIC_SIGNING_QUOTA_BYTES: JSON.stringify({ [COMPANY]: 1 }) };
+  const writeEnvironment = () => writeFile(bundle,Object.entries(environment).map(([key,value])=>`${key}=${value}`).join('\n')+'\n',{mode:0o644});
   const db = new pg.Client({ connectionString: databaseUrl });
   let browser, authFixture, connected = false;
   async function ready() {
@@ -39,7 +41,7 @@ async function main() {
     for(const email of ['admin@accord.test','sender@accord.test','viewer@accord.test']){
       await authFixture.auth.createUser({email,password,emailVerified:true});
     }
-    await writeFile(bundle,Object.entries(environment).map(([key,value])=>`${key}=${value}`).join('\n')+'\n',{mode:0o644});
+    await writeEnvironment();
     const networking = process.platform === 'linux' ? ['--network', 'host', '--env', `PORT=${origin.port || 80}`] : ['--publish', `127.0.0.1:${origin.port || 80}:8080`];
     await exec('docker', ['run', '--detach', '--name', name, '--mount', `type=bind,src=${bundle},dst=/run/secrets/neander_environment,readonly`, ...networking, image], { timeout: 60000 });
     await ready(); await db.connect(); connected = true;
@@ -111,7 +113,37 @@ async function main() {
     const contact = contacts[0], editedName = `Template edit ${randomUUID().slice(0, 8)}`;
     await json(await context.request.post(`${origin.origin}/api/manage/contacts`, { headers: { origin: origin.origin }, data: { id: contact.id, name: editedName, email: contact.email } }));
     await exec('pnpm', ['db:seed'], { timeout: 60000 });
+
+    const proposal = workspace.envelopes.find(item => item.title === 'Design proposal');
+    assert.ok(proposal);
+    const fixture = await json(await context.request.get(`${origin.origin}/api/envelopes/${proposal.id}`));
+    const [recipient] = fixture.recipients;
+    const headers = { origin: origin.origin };
+    await json(await context.request.patch(`${origin.origin}/api/envelopes/${proposal.id}`, { headers, data: {
+      version: fixture.version, title: fixture.title, routing: 'parallel', folder: fixture.folder, tags: fixture.tags,
+      recipients: [{ id: recipient.id, name: recipient.name, email: recipient.email, order: recipient.routing_order }],
+      fields: fixture.fields.filter(field => field.recipientId === recipient.id),
+    } }));
+    const snapshot = await json(await context.request.post(`${origin.origin}/api/manage/template-save`, { headers, data: {
+      envelopeId: proposal.id, name: 'Quota fixture', roles: [{ recipientId: recipient.id, name: 'Signer' }],
+    } }));
+    const links = await json(await context.request.post(`${origin.origin}/api/manage/signing-links`, { headers, data: {
+      action: 'publish', templateId: snapshot.id, title: 'Quota fixture',
+    } }));
+    const publication = links.find(link => link.template_id === snapshot.id);
+    assert.ok(publication);
+    const proof = randomBytes(32).toString('base64url');
+    // Seed a verified fictional mailbox proof without sending provider mail.
+    await db.query(`INSERT INTO signing_link_claims(link_id,name,email,token_hash,expires_at)
+      VALUES ($1,'Fictional signer','quota-check@accord.test',$2,now()+interval '5 minutes')`,
+      [publication.id, createHash('sha256').update(proof).digest('hex')]);
+    const redeem = () => context.request.post(`${origin.origin}/api/public-signing/verify/${proof}`, { headers });
+    assert.equal((await json(await redeem(),409)).code,'SIGNING_STORAGE_LIMIT');
+
+    environment.ACCORD_PUBLIC_SIGNING_QUOTA_BYTES = JSON.stringify({ [COMPANY]: 1024 * 1024 * 1024 });
+    await writeEnvironment();
     await exec('docker', ['restart', name], { timeout: 60000 }); await ready();
+    assert.match((await json(await redeem())).path,/^\/sign\//);
     const after = await json(await context.request.get(`${origin.origin}/api/manage/contacts`)); assert.equal(after.find(item => item.id === contact.id).name, editedName);
     assert.equal((await fetch(`${origin.origin}/api/envelopes?visibility=archived`)).status, 401);
     for (const [email, role] of [['sender@accord.test', 'sender'], ['viewer@accord.test', 'read-only']]) {
