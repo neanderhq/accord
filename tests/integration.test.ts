@@ -22,6 +22,7 @@ import { GET as workspaceRoute } from "../app/api/workspace/route";
 import { GET as manageResourceRoute } from "../app/api/manage/[resource]/route";
 import { GET as envelopeRoute, PATCH as saveRoute } from "../app/api/envelopes/[id]/route";
 import { GET as signerRoute } from "../app/api/sign/[token]/route";
+import { GET as publicSigningRoute } from "../app/api/public-signing/[action]/[token]/route";
 import { POST as recipientAction } from "../app/api/sign/[token]/[action]/route";
 import { GET as completionRoute } from "../app/api/complete/[token]/route";
 
@@ -639,14 +640,34 @@ test("public start verifies one private envelope per mailbox proof and respects 
   const otherSource=await oneSignerTemplate(otherAdmin);
   const otherPublication={action:"publish",templateId:otherSource.template.id,title:"Synthetic second onboarding packet"};
   const [otherLink]=await managePublication(otherAdmin,otherPublication);
-  const titleBudgetKey=hash(`public-signing-page-link:${link.id}`);
-  await getPool().query("INSERT INTO request_limits(key,count) VALUES($1,60) ON CONFLICT(key) DO UPDATE SET count=60,window_start=clock_timestamp()",[titleBudgetKey]);
+  const limitedIp="192.0.2.7";
+  const freshIp="192.0.2.8";
+  const titleBudgetKey=hash(`public-signing-page:${limitedIp}`);
+  const freshKey=hash(`public-signing-page:${freshIp}`);
+  const priorProxyTrust=process.env.TRUST_PROXY_IP;
+  const titleRequest=(id:string, ip?:string)=>publicSigningRoute(new Request(origin+"/api/public-signing/start/"+id,{
+    headers:ip?{"x-forwarded-for":ip}:{},
+  }),{params:Promise.resolve({action:"start",token:id})});
   try {
-    await denied(publicSigningPage(link.id,{}),"RATE_LIMIT");
-    await denied(publicSigningPage(link.id.toUpperCase(),{}),"RATE_LIMIT");
+    delete process.env.TRUST_PROXY_IP;
+    const before=(await getPool().query("SELECT count(*)::int AS count FROM request_limits")).rows[0].count;
+    const unknown=await titleRequest(randomUUID());
+    assert.equal(unknown.status,410);
+    assert.equal((await getPool().query("SELECT count(*)::int AS count FROM request_limits")).rows[0].count,before);
+    assert.deepEqual(await (await titleRequest(link.id.toUpperCase())).json(),{title:publication.title});
+    process.env.TRUST_PROXY_IP="1";
+    await getPool().query("INSERT INTO request_limits(key,count) VALUES($1,60) ON CONFLICT(key) DO UPDATE SET count=60,window_start=clock_timestamp()",[titleBudgetKey]);
+    const blocked=await titleRequest(link.id,limitedIp);
+    assert.equal(blocked.status,429);
+    assert.equal((await blocked.json()).code,"RATE_LIMIT");
+    const accessible=await titleRequest(link.id,freshIp);
+    assert.equal(accessible.status,200);
+    assert.deepEqual(await accessible.json(),{title:publication.title});
     assert.deepEqual(await publicSigningPage(otherLink.id,{}),{title:otherPublication.title});
   } finally {
-    await getPool().query("DELETE FROM request_limits WHERE key=$1",[titleBudgetKey]);
+    if(priorProxyTrust===undefined)delete process.env.TRUST_PROXY_IP;
+    else process.env.TRUST_PROXY_IP=priorProxyTrust;
+    await getPool().query("DELETE FROM request_limits WHERE key=ANY($1::text[])",[[titleBudgetKey,freshKey]]);
   }
   const first={name:"Intake Avery",email:"first@client.test"};
   const queued=await requestSigningVerification(link.id,first,{});

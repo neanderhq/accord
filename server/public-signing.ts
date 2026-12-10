@@ -15,6 +15,8 @@ type Publication = {
 type Visitor = Pick<Principal,"ip"|"ua">;
 const idInput=z.uuid();
 const tokenInput=z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+const maxPendingTitleLookups = 2;
+let pendingTitleLookups = 0;
 const publishInput=z.discriminatedUnion("action",[
   z.object({action:z.literal("publish"),templateId:idInput,title:z.string().trim().min(1).max(120)}),
   z.object({action:z.literal("disable"),linkId:idInput}),
@@ -92,11 +94,17 @@ async function currentPublication(c:PoolClient,id:string,visitor:Visitor,lock=tr
 
 export async function publicSigningPage(input:string,visitor:Visitor) {
   const id=idInput.parse(input).toLowerCase();
-  await consumeLimit(visitor.ip?`public-signing-page:${visitor.ip}`:`public-signing-page-link:${id}`,60);
-  return transaction(async c=>{
-    await c.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
-    return {title:(await currentPublication(c,id,visitor,false)).link.title};
-  });
+  if(pendingTitleLookups>=maxPendingTitleLookups) fail(503,"SIGNING_BUSY","Signing links are busy. Try again shortly.");
+  pendingTitleLookups++;
+  try {
+    if(visitor.ip) await consumeLimit(`public-signing-page:${visitor.ip}`,60);
+    return await transaction(async c=>{
+      await c.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+      return {title:(await currentPublication(c,id,visitor,false)).link.title};
+    });
+  } finally {
+    pendingTitleLookups--;
+  }
 }
 export async function requestSigningVerification(input:string,body:unknown,visitor:Visitor) {
   const id=idInput.parse(input);
