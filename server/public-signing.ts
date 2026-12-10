@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { mailConfigured, publicOrigin, queueMail } from "./automation";
@@ -63,14 +64,28 @@ const publishInput=z.discriminatedUnion("action",[
 async function requireAdmin(c:PoolClient,p:Principal,lock=true) {
   if((await member(c,p,false,lock)).role!=="admin")fail(403,"ADMIN_REQUIRED","Only administrators can manage signing links.");
 }
+
+function signingTitleHint(id: string) {
+  const secret=process.env.BETTER_AUTH_SECRET;
+  if(!secret||secret.length<32)return;
+  return createHmac('sha256',secret).update('accord:public-signing-title:'+id).digest('base64url');
+}
+
+function validTitleHint(id: string, supplied: string | null) {
+  if(!supplied||!tokenInput.safeParse(supplied).success)return false;
+  const expected=signingTitleHint(id);
+  return Boolean(expected&&timingSafeEqual(Buffer.from(expected),Buffer.from(supplied)));
+}
+
 async function list(c:PoolClient,companyId:string) {
-  return (await c.query(
+  const {rows}=await c.query<Publication & {template_name:string;publisher_active:boolean}>(
     `SELECT l.id,l.template_id,l.title,l.active,t.name AS template_name,
       coalesce(m.active AND m.role='admin',false) AS publisher_active
       FROM published_signing_links l JOIN templates t ON t.id=l.template_id
       LEFT JOIN memberships m ON m.company_id=l.company_id AND m.user_id=l.owner_id
       WHERE l.company_id=$1 ORDER BY l.created_at DESC,l.id`,[companyId],
-  )).rows;
+  );
+  return rows.map(link=>({...link,titleHint:link.active&&link.publisher_active?signingTitleHint(link.id):undefined}));
 }
 export async function listPublications(p:Principal) {
   return transaction(async c=>{await requireAdmin(c,p);return list(c,p.companyId);});
@@ -166,8 +181,8 @@ function publicationProbeAvailable() {
 }
 
 function admitWaitingLookups() {
-  const nextTitle=[...waitingTitleLookups.values()].find(waiter=>titleLookupAvailable(waiter.anonymous));
-  nextTitle?.admit();
+  const nextTitle=[...waitingTitleLookups].find(([key,waiter])=>!outstandingTitleClients.has(key)&&titleLookupAvailable(waiter.anonymous));
+  nextTitle?.[1].admit();
   if(publicationProbeAvailable())waitingPublicationProbes.values().next().value?.();
 }
 
@@ -193,8 +208,10 @@ async function acquirePublicationProbe():Promise<(() => void)|undefined> {
 }
 
 async function acquireTitleLookup(key: string, anonymous: boolean): Promise<(() => void) | undefined> {
-  if (outstandingTitleClients.has(key)) return;
+  const alreadyActive=outstandingTitleClients.has(key);
+  if (waitingTitleLookups.has(key) || (alreadyActive && !anonymous)) return;
   const admit = () => {
+    outstandingTitleClients.add(key);
     pendingTitleLookups++;
     if (anonymous) anonymousTitleLookup = true;
     return () => {
@@ -205,18 +222,13 @@ async function acquireTitleLookup(key: string, anonymous: boolean): Promise<(() 
     };
   };
 
-  if (titleLookupAvailable(anonymous)) {
-    outstandingTitleClients.add(key);
-    return admit();
-  }
+  if (!alreadyActive && titleLookupAvailable(anonymous)) return admit();
   if (waitingTitleLookups.size >= maxWaitingTitleLookups) return;
   if (anonymous && [...waitingTitleLookups.values()].filter(waiter => waiter.anonymous).length >= maxWaitingAnonymousTitles) return;
 
-  outstandingTitleClients.add(key);
   return new Promise(resolve => {
     const timeout = setTimeout(() => {
       waitingTitleLookups.delete(key);
-      outstandingTitleClients.delete(key);
       resolve(undefined);
     }, 300);
     waitingTitleLookups.set(key, { anonymous, admit: () => {
@@ -227,9 +239,9 @@ async function acquireTitleLookup(key: string, anonymous: boolean): Promise<(() 
   });
 }
 
-async function readSigningTitle(id: string, visitor: Visitor, closeBatch?: () => void) {
+async function readSigningTitle(id: string, visitor: Visitor, titleHint: string | null, closeBatch?: () => void) {
   // Admission hints skip the public probe, while every title still checks current authorization.
-  if (!visitor.ip && !hasRecentPublication(id)) {
+  if (!visitor.ip && !hasRecentPublication(id) && !validTitleHint(id,titleHint)) {
     const releaseProbe=await acquirePublicationProbe();
     if(!releaseProbe)fail(503,"SIGNING_BUSY","Signing links are busy. Try again shortly.");
     try {
@@ -259,9 +271,9 @@ async function readSigningTitle(id: string, visitor: Visitor, closeBatch?: () =>
   }
 }
 
-export async function publicSigningPage(input:string,visitor:Visitor) {
+export async function publicSigningPage(input:string,visitor:Visitor,titleHint:string|null=null) {
   const id=idInput.parse(input).toLowerCase();
-  if(visitor.ip)return readSigningTitle(id,visitor);
+  if(visitor.ip)return readSigningTitle(id,visitor,titleHint);
   const active=anonymousTitles.get(id);
   if(active){
     if(active.readers>=maxAnonymousTitleReaders)fail(503,"SIGNING_BUSY","Signing links are busy. Try again shortly.");
@@ -270,7 +282,7 @@ export async function publicSigningPage(input:string,visitor:Visitor) {
     finally {active.readers--;}
   }
   const closeBatch=()=>{if(anonymousTitles.get(id)===entry)anonymousTitles.delete(id);};
-  const entry={readers:1,result:readSigningTitle(id,visitor,closeBatch)};
+  const entry={readers:1,result:readSigningTitle(id,visitor,titleHint,closeBatch)};
   anonymousTitles.set(id,entry);
   try {return await entry.result;}
   finally {closeBatch();}

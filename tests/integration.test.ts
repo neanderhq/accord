@@ -649,7 +649,7 @@ test("public start verifies one private envelope per mailbox proof and respects 
   const freshKey=hash(`public-signing-page:${freshIp}`);
   const anotherKey=hash(`public-signing-page:${anotherIp}`);
   const priorProxyTrust=process.env.TRUST_PROXY_IP;
-  const titleRequest=(id:string, ip?:string)=>publicSigningRoute(new Request(origin+"/api/public-signing/start/"+id,{
+  const titleRequest=(id:string, ip?:string, hint?:string)=>publicSigningRoute(new Request(origin+"/api/public-signing/start/"+id+(hint?`?hint=${hint}`:''),{
     headers:ip?{"x-forwarded-for":ip}:{},
   }),{params:Promise.resolve({action:"start",token:id})});
   try {
@@ -727,12 +727,20 @@ test("public start verifies one private envelope per mailbox proof and respects 
       const now=Date.now.bind(Date);
       const ageOut=context.mock.method(Date,'now',()=>now()+6*60_000);
       try {
-        const uncached=titleRequest(link.id);
+        assert.ok(link.titleHint);
+        const waitingProbes=Array.from({length:4},()=>titleRequest(randomUUID()));
+        await new Promise<void>(resolve=>setImmediate(resolve));
+        const coldPublished=await titleRequest(link.id,undefined,link.titleHint);
+        assert.equal(coldPublished.status,200);
+        assert.deepEqual(await coldPublished.json(),{title:publication.title});
+        assert.deepEqual((await Promise.all(waitingProbes)).map(response=>response.status),[503,503,503,503]);
+
+        const uncached=titleRequest(otherLink.id);
         await new Promise<void>(resolve=>setImmediate(resolve));
         probeReleases.get(unknownIds[0])!.resolve();
         const completed=await uncached;
         assert.equal(completed.status,200);
-        assert.deepEqual(await completed.json(),{title:publication.title});
+        assert.deepEqual(await completed.json(),{title:otherPublication.title});
       } finally {ageOut.mock.restore();}
     } finally {
       for(const probe of probeReleases.values())probe.resolve();
@@ -767,14 +775,16 @@ test("public start verifies one private envelope per mailbox proof and respects 
         assert.equal(busy.status,503);
         assert.equal((await busy.json()).code,"SIGNING_BUSY");
         pendingTitles.push(titleRequest(otherLink.id,anotherIp));
+        pendingTitles.push(titleRequest(link.id));
         await new Promise<void>(resolve=>setImmediate(resolve));
       });
       const resolved=await Promise.all(pendingTitles);
-      assert.deepEqual(resolved.map(response=>response.status),[200,200,200,200]);
+      assert.deepEqual(resolved.map(response=>response.status),[200,200,200,200,200]);
       assert.deepEqual(await Promise.all(resolved.slice(0,2).map(response=>response.json())),[
         {title:publication.title},{title:publication.title},
       ]);
       assert.deepEqual(await resolved[3].json(),{title:otherPublication.title});
+      assert.deepEqual(await resolved[4].json(),{title:publication.title});
     } finally {
       await Promise.allSettled(pendingTitles);
     }

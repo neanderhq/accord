@@ -31,7 +31,7 @@ const progress:Record<string,string>={
   used:"Email verified. Continue in the browser where you opened the verification link.",
 };
 
-export function PublicSigning({id}:{id:string}) {
+export function PublicSigning({id,titleHint}:{id:string;titleHint?:string}) {
   const [title,setTitle]=useState("");
   const [name,setName]=useState("");
   const [email,setEmail]=useState("");
@@ -41,11 +41,12 @@ export function PublicSigning({id}:{id:string}) {
   const [error,setError]=useState<Error|null>(null);
   const [titleAttempt,setTitleAttempt]=useState(0);
   const url=`/api/public-signing/start/${id}`;
+  const titleUrl=titleHint?`${url}?hint=${titleHint}`:url;
   useEffect(()=>{
     let active=true;
-    api<{title:string}>(url).then(result=>{if(active)setTitle(result.title);}).catch(err=>{if(active)setError(err);});
+    api<{title:string}>(titleUrl).then(result=>{if(active)setTitle(result.title);}).catch(err=>{if(active)setError(err);});
     return()=>{active=false;};
-  },[url,titleAttempt]);
+  },[titleUrl,titleAttempt]);
   async function request() {
     setBusy(true);setError(null);
     try{
