@@ -165,21 +165,8 @@ async function throttle(a:Access) {
   });
   if(blocked) fail(429,"RATE_LIMIT","Too many requests. Wait one minute before trying again.");
 }
-async function codeGate(a:Access) {
-  const denied=await transaction(async c=>{
-    const found=(await c.query("SELECT envelope_id FROM recipients WHERE token_hash=$1",[hash(a.token)])).rows[0];
-    if(!found) return new AppError(404,"LINK_INVALID","This link is invalid or unavailable.");
-    const e=(await c.query("SELECT * FROM envelopes WHERE id=$1 FOR UPDATE",[found.envelope_id])).rows[0] as Envelope;
-    const r=(await c.query("SELECT * FROM recipients WHERE token_hash=$1 AND envelope_id=$2 FOR UPDATE",[hash(a.token),e.id])).rows[0] as Recipient|undefined;
-    if(!r) return new AppError(404,"LINK_INVALID","This link was revoked.");
-    await expire(c,e,a);
-    if(["declined","expired","voided","draft"].includes(e.state)) return new AppError(410,"SIGNING_CLOSED","Signing is closed for this envelope.");
-    return checkRecipientCode(c,e,r,a);
-  });
-  if(denied) throw denied;
-}
 // Call with the recipient row locked and commit any failed attempt before returning the denial.
-async function checkRecipientCode(c:PoolClient,e:Envelope,r:Pick<Recipient,"id"|"access_verifier"|"attempts"|"status">,a:Access,completion=false) {
+async function checkRecipientCode(c:PoolClient,e:Envelope,r:Pick<Recipient,"id"|"access_verifier"|"attempts">,a:Access,completion=false) {
   if(!r.access_verifier) return null;
   // Completion uses its own durable failures so it cannot lock the signing credential.
   const actor=`recipient:${r.id}`;
@@ -190,7 +177,6 @@ async function checkRecipientCode(c:PoolClient,e:Envelope,r:Pick<Recipient,"id"|
     :"Access code locked after five failed attempts. Ask the sender to void and recreate the envelope.");
   if(!a.code) return new AppError(401,"CODE_REQUIRED","Enter the recipient access code.");
   if(verifyCode(a.code,r.access_verifier)) return null;
-  if(!completion&&r.status==="signed") return new AppError(410,"SIGNING_CLOSED","Signing is closed for this recipient.");
   if(!completion) await c.query("UPDATE recipients SET attempts=attempts+1 WHERE id=$1",[r.id]);
   const attempt=attempts+1;
   await audit(c,e,{...a,userId:actor},"code_failed",completion?{attempt,scope:"completion"}:{attempt});
@@ -199,7 +185,7 @@ async function checkRecipientCode(c:PoolClient,e:Envelope,r:Pick<Recipient,"id"|
     :new AppError(401,"CODE_INVALID","Access code incorrect. Five failed attempts lock this link.");
 }
 async function signing<T>(a:Access,fn:(c:PoolClient,e:Envelope,r:Recipient)=>Promise<T>,duplicate?:{key:string;digest:string}) {
-  await throttle(a);await codeGate(a);
+  await throttle(a);
   const result=await transaction(async c=>{
     // Always lock envelope before recipient: all recipient mutations share this order.
     const found=(await c.query("SELECT envelope_id FROM recipients WHERE token_hash=$1",[hash(a.token)])).rows[0];
@@ -208,9 +194,16 @@ async function signing<T>(a:Access,fn:(c:PoolClient,e:Envelope,r:Recipient)=>Pro
     const r=(await c.query("SELECT * FROM recipients WHERE token_hash=$1 AND envelope_id=$2 FOR UPDATE",[hash(a.token),e.id])).rows[0] as Recipient|undefined;
     if(!r) return {error:new AppError(404,"LINK_INVALID","This signing link was revoked.")};
     await expire(c,e,a);
-    if(duplicate && r.status==="signed" && r.submission_key===duplicate.key && r.submission_hash===duplicate.digest && ["completed","part-signed"].includes(e.state)) return {value:{state:e.state,idempotent:true} as T};
-    if(terminal.includes(e.state)||e.state==="draft"||r.status==="signed"||r.status==="declined") return {error:new AppError(410,"SIGNING_CLOSED","Signing is closed for this recipient or envelope.")};
-    if(r.attempts>=5) return {error:new AppError(429,"CODE_LOCKED","This recipient access code is locked.")};
+    if(terminal.includes(e.state)||e.state==="draft"||r.status==="signed"||r.status==="declined") {
+      const exactRetry=duplicate && r.status==="signed" && r.submission_key===duplicate.key &&
+        r.submission_hash===duplicate.digest && ["completed","part-signed"].includes(e.state);
+      if(exactRetry && (!r.access_verifier || (a.code && verifyCode(a.code,r.access_verifier)))) {
+        return {value:{state:e.state,idempotent:true} as T};
+      }
+      return {error:new AppError(410,"SIGNING_CLOSED","Signing is closed for this recipient or envelope.")};
+    }
+    const denied=await checkRecipientCode(c,e,r,a);
+    if(denied) return {error:denied};
     if(e.routing==="sequential" && (await c.query("SELECT 1 FROM recipients WHERE envelope_id=$1 AND routing_order<$2 AND status<>'signed'",[e.id,r.routing_order])).rowCount) return {error:new AppError(409,"WAITING_FOR_RECIPIENT","An earlier recipient must sign first.")};
     return {value:await fn(c,e,r)};
   });

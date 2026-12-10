@@ -21,6 +21,7 @@ import type { Field } from "../lib/model";
 import { GET as workspaceRoute } from "../app/api/workspace/route";
 import { GET as manageResourceRoute } from "../app/api/manage/[resource]/route";
 import { GET as envelopeRoute, PATCH as saveRoute } from "../app/api/envelopes/[id]/route";
+import { GET as signerRoute } from "../app/api/sign/[token]/route";
 import { POST as recipientAction } from "../app/api/sign/[token]/[action]/route";
 import { GET as completionRoute } from "../app/api/complete/[token]/route";
 
@@ -164,6 +165,25 @@ test("two PDFs / two recipients: sequential turn, codes, explicit consent, requi
  const first=payload(f,f.rs[0].id);assert.equal((await workflow.submit(f.access[0],first)).state,"part-signed");assert.equal((await workflow.submit(f.access[0],first)).idempotent,true);await denied(workflow.submit(f.access[0],payload(f,f.rs[0].id)),"SIGNING_CLOSED");
  await workflow.signingView(f.access[1]);await workflow.consent(f.access[1]);const last=payload(f,f.rs[1].id);assert.equal((await workflow.submit(f.access[1],last)).state,"completed");assert.equal((await workflow.submit(f.access[1],last)).idempotent,true);
  const e=await assertComplete(f);await denied(workflow.senderDocument(users["b:admin"],e.id,e.outputs[0].id,true),"NOT_FOUND");await denied(workflow.signingDocument(f.access[0],e.documents[0].id),"SIGNING_CLOSED");await denied(workflow.consent(f.access[1]),"SIGNING_CLOSED");await denied(workflow.decline(f.access[1],"Synthetic decline"),"SIGNING_CLOSED");
+ const signer=f.access[0], path=origin+`/api/sign/${signer.token}`;
+ const readClosed=async(code?:string)=>{
+  const response=await signerRoute(new Request(path,{headers:code?{"x-access-code":code}:{}}),
+   {params:Promise.resolve({token:signer.token})});
+  assert.equal(response.status,410);
+  return response.json();
+ };
+ const closed=await readClosed();
+ assert.deepEqual(await readClosed(signer.code),closed);
+ assert.deepEqual(await readClosed("wrong-code"),closed);
+ const repeat=(code:string)=>recipientAction(new Request(path+"/submit",{method:"POST",
+  headers:{origin,"content-type":"application/json","x-access-code":code},body:JSON.stringify(first)}),
+ {params:Promise.resolve({token:signer.token,action:"submit"})});
+ const rejected=await repeat("wrong-code");
+ assert.equal(rejected.status,410);
+ assert.deepEqual(await rejected.json(),closed);
+ const accepted=await repeat(signer.code!);
+ assert.equal(accepted.status,200);
+ assert.deepEqual(await accepted.json(),{state:"completed",idempotent:true});
  const events=(await getPool().query("SELECT count(*)::int n FROM audit_events WHERE envelope_id=$1 AND event='consent'",[e.id])).rows[0];assert.equal(events.n,2);
  const links=await workflow.verificationLinks(f.owner,e.id,"complete"),token=links.links.find(l=>l.email===f.rs[0].email)!.path.split("/").at(-1)!;const completeAccess={...f.access[0],token,ip:"127.0.0.1"};
  const result=await workflow.completionView(completeAccess) as {outputs:{id:string;kind:string;sha256:string;size:number}[]};
@@ -520,7 +540,7 @@ test("one PDF-only completion copy is issued, checked, revoked and renewed witho
   await denied(workflow.completionView(wrongCode),"CODE_LOCKED");
   await denied(workflow.completionView(signer),"CODE_LOCKED");
   await denied(workflow.completionView(signer,receipt.id),"CODE_LOCKED");
-  await denied(workflow.submit({...signingAccess[0],code:undefined},submissions[0]),"CODE_REQUIRED");
+  await denied(workflow.submit({...signingAccess[0],code:undefined},submissions[0]),"SIGNING_CLOSED");
   assert.deepEqual(await workflow.submit(signingAccess[0],submissions[0]),{state:"completed",idempotent:true});
 
   const reissued=await workflow.verificationLinks(owner,e.id,"complete");
