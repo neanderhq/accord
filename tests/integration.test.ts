@@ -617,7 +617,7 @@ async function claimToken(receipt:string|undefined) {
   return {token,job};
 }
 
-test("public start verifies one private envelope per mailbox proof and respects expiry, publisher and publication state",async()=>{
+test("public start verifies one private envelope per mailbox proof and respects expiry, publisher and publication state",async context=>{
   const source=await oneSignerTemplate();
   const publication={action:"publish",templateId:source.template.id,title:"Synthetic onboarding packet"};
   await denied(managePublication(sender(),publication),"ADMIN_REQUIRED");
@@ -658,11 +658,35 @@ test("public start verifies one private envelope per mailbox proof and respects 
     assert.equal(unknown.status,410);
     assert.equal((await getPool().query("SELECT count(*)::int AS count FROM request_limits")).rows[0].count,before);
     assert.deepEqual(await (await titleRequest(link.id.toUpperCase())).json(),{title:publication.title});
+    const unknownIds:string[]=[randomUUID(),randomUUID(),randomUUID()];
+    const waiting=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
+    const pool=getPool(),query=pool.query.bind(pool);
+    let lookups=0;
+    const held=context.mock.method(pool,"query",(statement:unknown,values?:unknown[])=>{
+      if(typeof statement==="string"&&statement.startsWith("SELECT id FROM published_signing_links")
+        && unknownIds.includes(values?.[0] as string)){
+        if(++lookups===unknownIds.length)waiting.resolve();
+        return release.promise.then(()=>Reflect.apply(query,pool,[statement,values]));
+      }
+      return Reflect.apply(query,pool,[statement,values]);
+    });
+    const unresolved=unknownIds.map(id=>titleRequest(id));
+    try {
+      await Promise.race([waiting.promise,Promise.all(unresolved).then(()=>assert.fail("Expected the fixture lookups to wait"))]);
+      const opened=await titleRequest(otherLink.id);
+      assert.equal(opened.status,200);
+      assert.deepEqual(await opened.json(),{title:otherPublication.title});
+    } finally {
+      release.resolve();
+      held.mock.restore();
+      await Promise.allSettled(unresolved);
+    }
+    assert.deepEqual((await Promise.all(unresolved)).map(result=>result.status),[410,410,410]);
     process.env.TRUST_PROXY_IP="1";
     const pendingTitles: Promise<Response>[]=[];
     try {
       await transaction(async gate=>{
-        await gate.query("LOCK TABLE published_signing_links IN ACCESS EXCLUSIVE MODE");
+        await gate.query("LOCK TABLE templates IN ACCESS EXCLUSIVE MODE");
         const waiters=async(expected:number)=>{
           const deadline=Date.now()+3000;
           let blocked=0;

@@ -2,7 +2,7 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import { mailConfigured, publicOrigin, queueMail } from "./automation";
 import { hash, newToken } from "./crypto";
-import { transaction } from "./db";
+import { getPool, transaction } from "./db";
 import { AppError, fail } from "./errors";
 import { consumeLimit, copyDraft } from "./features";
 import { deliveryStatus, externalRecipient, singleSignerTemplate } from "./template-send";
@@ -163,7 +163,11 @@ async function acquireTitleLookup(key: string, anonymous: boolean): Promise<(() 
 }
 
 async function readSigningTitle(id: string, visitor: Visitor) {
-  // Reserve shared lookup capacity for identified clients.
+  // A primary-key lookup can reject an unknown publication without taking a title slot.
+  if (!visitor.ip) {
+    const candidate = await getPool().query("SELECT id FROM published_signing_links WHERE id=$1 AND active", [id]);
+    if (!candidate.rowCount) closed();
+  }
   const release = await acquireTitleLookup(visitor.ip ? `ip:${visitor.ip}` : `link:${id}`, !visitor.ip);
   if (!release) fail(503,"SIGNING_BUSY","Signing links are busy. Try again shortly.");
   try {
