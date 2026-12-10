@@ -22,6 +22,7 @@ import { GET as workspaceRoute } from "../app/api/workspace/route";
 import { GET as manageResourceRoute } from "../app/api/manage/[resource]/route";
 import { GET as envelopeRoute, PATCH as saveRoute } from "../app/api/envelopes/[id]/route";
 import { POST as recipientAction } from "../app/api/sign/[token]/[action]/route";
+import { POST as publicSigningAction } from "../app/api/public-signing/[action]/[token]/route";
 
 // No schema reset, truncation, fake database or network server. Fixtures remain synthetic
 // and auditable in the explicitly approved development database after the test run.
@@ -721,6 +722,26 @@ test("public signing redemptions share company storage and respect verified mail
   assert.equal(final.sources-initial.sources,2);
   assert.equal(Number(final.bytes)-Number(initial.bytes),2*firstBytes);
   assert.ok(Number(final.bytes)-Number(initial.bytes)<=limits.companyBytes);
+
+  const retainedBytes=Number(final.bytes)-Number(initial.bytes);
+  const waiting = await issue(first.id,"after-storage-increase@client.test");
+  const redeem = () => publicSigningAction(new Request(origin+"/api/public-signing/verify/"+waiting.token,{
+    method:"POST", headers:{origin},
+  }),{params:Promise.resolve({action:"verify",token:waiting.token})});
+  const oldQuota = process.env.ACCORD_PUBLIC_SIGNING_QUOTA_BYTES;
+  try {
+    process.env.ACCORD_PUBLIC_SIGNING_QUOTA_BYTES=JSON.stringify({[publisher.companyId]:retainedBytes});
+    const deniedByQuota=await redeem();
+    assert.equal(deniedByQuota.status,409);
+    assert.equal((await deniedByQuota.json()).code,"SIGNING_STORAGE_LIMIT");
+    process.env.ACCORD_PUBLIC_SIGNING_QUOTA_BYTES=JSON.stringify({[publisher.companyId]:retainedBytes+firstBytes});
+    const acceptedAfterIncrease=await redeem();
+    assert.equal(acceptedAfterIncrease.status,200,await acceptedAfterIncrease.clone().text());
+    assert.match((await acceptedAfterIncrease.json()).path,/^\/sign\//);
+  }finally{
+    if(oldQuota===undefined)delete process.env.ACCORD_PUBLIC_SIGNING_QUOTA_BYTES;
+    else process.env.ACCORD_PUBLIC_SIGNING_QUOTA_BYTES=oldQuota;
+  }
 });
 
 test("configured delivery attempts record acceptance, definite failure, and retry for the three milestone jobs",async()=>{

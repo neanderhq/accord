@@ -18,6 +18,21 @@ const redemptionLimits = {
   companyBytes: 256 * 1024 * 1024,
   mailboxClaims: 3,
 };
+const storageOverrides = z.record(z.uuid(), z.number().int().min(1).max(4 * 1024 * 1024 * 1024));
+
+function companyStorageLimit(companyId: string) {
+  const overrides = process.env.ACCORD_PUBLIC_SIGNING_QUOTA_BYTES;
+  if (overrides) {
+    try {
+      const parsed = storageOverrides.safeParse(JSON.parse(overrides));
+      const configured = parsed.success ? parsed.data[companyId] : undefined;
+      if (configured !== undefined) return configured;
+    } catch {
+      // An invalid optional override leaves the default limit in force.
+    }
+  }
+  return redemptionLimits.companyBytes;
+}
 const idInput=z.uuid();
 const tokenInput=z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const publishInput=z.discriminatedUnion("action",[
@@ -163,7 +178,7 @@ async function eligibleRedemption(c:PoolClient,digest:string) {
   return entry;
 }
 
-export async function redeemSigningVerification(input:string,visitor:Visitor,limits=redemptionLimits) {
+export async function redeemSigningVerification(input:string,visitor:Visitor,limits?:typeof redemptionLimits) {
   const digest=hash(tokenInput.parse(input));
   if(visitor.ip)await consumeLimit(`public-signing-verify-ip:${visitor.ip}`,30);
   await consumeLimit(`public-signing-verify:${digest}`,8);
@@ -174,24 +189,27 @@ export async function redeemSigningVerification(input:string,visitor:Visitor,lim
     // Eligibility can change while waiting for the company lock.
     await eligibleRedemption(c,digest);
     const {link,p,template}=await currentPublication(c,entry.link_id,visitor);
+    const { copiedBytes, companyBytes, mailboxClaims } = limits ?? {
+      ...redemptionLimits, companyBytes: companyStorageLimit(link.company_id),
+    };
     const claim=(await c.query(
       `SELECT id,name,email FROM signing_link_claims WHERE token_hash=$1 AND used_at IS NULL
         AND cancelled_at IS NULL AND expires_at>clock_timestamp() FOR UPDATE`,[digest],
     )).rows[0];
     if(!claim)invalid();
-    if(template.bytes>limits.copiedBytes)fail(413,"SIGNING_COPY_LIMIT","This signing link exceeds the document size limit. Contact the sender.");
+    if(template.bytes>copiedBytes)fail(413,"SIGNING_COPY_LIMIT","This signing link exceeds the document size limit. Contact the sender.");
     const prior=(await c.query(
       `SELECT count(*) AS claims FROM signing_link_claims WHERE link_id=$1 AND email=$2 AND used_at IS NOT NULL`,
       [link.id,claim.email],
     )).rows[0];
-    if(Number(prior.claims)>=limits.mailboxClaims)fail(409,"SIGNING_CLAIM_LIMIT","This email has reached the claim limit for this signing link. Contact the sender.");
+    if(Number(prior.claims)>=mailboxClaims)fail(409,"SIGNING_CLAIM_LIMIT","This email has reached the claim limit for this signing link. Contact the sender.");
     const storage=(await c.query(
       `SELECT coalesce(sum(octet_length(d.original)+octet_length(d.signing)+coalesce(octet_length(s.bytes),0)),0) AS bytes
        FROM published_signing_links l JOIN signing_link_claims a ON a.link_id=l.id
        JOIN documents d ON d.envelope_id=a.envelope_id LEFT JOIN source_files s ON s.document_id=d.id
        WHERE l.company_id=$1 AND a.used_at IS NOT NULL`,[link.company_id],
     )).rows[0];
-    if(Number(storage.bytes)+template.bytes>limits.companyBytes)fail(409,"SIGNING_STORAGE_LIMIT","This signing link has reached its workspace storage limit. Contact the sender.");
+    if(Number(storage.bytes)+template.bytes>companyBytes)fail(409,"SIGNING_STORAGE_LIMIT","This signing link has reached its workspace storage limit. Contact the sender.");
     // The copied rows and used claim account for this reservation when the transaction commits.
     const e=await copyDraft(c,p,link.title,template.snapshot,[{
       roleId:template.role.recipientId,order:template.role.order,name:claim.name,email:claim.email,
