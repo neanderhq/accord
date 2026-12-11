@@ -79,7 +79,6 @@ jobs:
       NEANDER_TEMPLATE_TEST_ORIGIN: "http://127.0.0.1:8080"
       BETTER_AUTH_URL: "http://127.0.0.1:8080"
       BETTER_AUTH_SECRET: "template-ci-only-accord-BETTER_AUTH_SECRET-32-characters"
-      COMPANY_SETUP_KEY: "template-ci-only-accord-COMPANY_SETUP_KEY-32-characters"
       DEMO_PASSWORD: "template-ci-only-accord-DEMO_PASSWORD-32-characters"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

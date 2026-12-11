@@ -60,40 +60,25 @@ const ready = await app('/ready');
 assert.equal(await ready.text(), '');
 assert.equal(ready.headers.has('set-cookie'), false);
 
-const key = process.env.NEANDER_CERTIFICATION_COMPANY_SETUP_KEY;
-assert.ok(key, 'Require the disposable company setup credential');
 const config = await (await app('/api/auth/managed')).json();
 assert.ok(config.apiKey && config.tenantId && config.projectId && config.authDomain);
 assert.equal(Boolean(config.emulatorUrl), false);
-const provider = 'https://identitytoolkit.googleapis.com/v1/accounts';
-async function identity(action, body) {
-  const target = new URL(`${provider}:${action}`);
-  target.searchParams.set('key', config.apiKey);
-  const response = await fetch(target, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', Referer: origin.href },
-    body: JSON.stringify({ ...body, tenantId: config.tenantId }),
-    redirect: 'error', signal: AbortSignal.timeout(20_000),
-  });
-  assert.equal(response.status, 200, `Managed identity ${action}`);
-  return response.json();
-}
-
-const credentials = { email: inbox, password: `Accord-${randomUUID()}`, returnSecureToken: true };
-const registered = await identity('signUp', credentials);
 const seen = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
-await identity('sendOobCode', { idToken: registered.idToken, requestType: 'VERIFY_EMAIL' });
+await app('/api/company-setup', { method: 'POST', body: { action: 'request-link', email: inbox } });
 const mailDeadline = Date.now() + 150_000;
 let verificationCode;
 while (!verificationCode && Date.now() < mailDeadline) {
   for (const listed of (await mailbox('/messages'))['hydra:member']) {
-    if (seen.has(listed.id) || !/verify/i.test(listed.subject)) continue;
+    if (seen.has(listed.id)) continue;
     const message = await mailbox(`/messages/${encodeURIComponent(listed.id)}`);
     seen.add(listed.id);
     if (!message.to.some(item => item.address === inbox)) continue;
     for (const raw of message.text?.match(/https:\/\/[^\s<>]+/g) || []) {
-      const link = new URL(raw);
-      if (link.host !== config.authDomain && link.host !== `${config.projectId}.firebaseapp.com`) continue;
-      if (link.searchParams.get('mode') !== 'verifyEmail' || link.searchParams.get('tenantId') !== config.tenantId) continue;
+      const url = URL.parse(raw);
+      const link = url && URL.parse(url.searchParams.get('link') ?? raw);
+      const next = link && URL.parse(link.searchParams.get('continueUrl') ?? '');
+      if (next?.origin !== origin.origin || next.pathname !== '/login' || next.searchParams.get('entry') !== 'setup') continue;
+      if (link.searchParams.get('tenantId') !== config.tenantId) continue;
       verificationCode = link.searchParams.get('oobCode');
       if (verificationCode) break;
     }
@@ -101,13 +86,12 @@ while (!verificationCode && Date.now() < mailDeadline) {
   }
   if (!verificationCode) await pause(3_000);
 }
-assert.ok(verificationCode, 'Managed auth delivers its staging verification email');
-await identity('update', { oobCode: verificationCode });
-const signed = await identity('signInWithPassword', credentials);
+assert.ok(verificationCode, 'The verified publisher receives the staging sign-in link');
 const company = 'Fictional Accord signing team';
 await app('/api/me', { status: 401 });
 cookie = session(await app('/api/company-setup', {
-  status: 201, method: 'POST', body: { company, name: 'Fictional Accord owner', idToken: signed.idToken, key },
+  status: 201, method: 'POST',
+  body: { action: 'claim', company, name: 'Fictional Accord owner', email: inbox, code: verificationCode, password: `Accord-${randomUUID()}` },
 }));
 
 let contactId;

@@ -635,13 +635,14 @@ test("drawn signatures require complete strokes and drawing-compatible fields",(
  assert.throws(()=>validateValues(fields,{text:DRAW_PREFIX+JSON.stringify([[[0.1,0.5],[0.3,0.4]]])}),/Drawings are only valid for signatures and initials/);
 });
 
-test("first workspace setup requires a configured matching key",async()=>{
- const {setupKeyMatches}=await import("../server/company-setup");
- const key="a".repeat(32);
- assert.ok(setupKeyMatches(key,key));assert.ok(!setupKeyMatches(undefined,key));assert.ok(!setupKeyMatches("short","short"));assert.ok(!setupKeyMatches(key,"b".repeat(32)));
- const oldKey=process.env.COMPANY_SETUP_KEY;delete process.env.COMPANY_SETUP_KEY;
- try{const {GET}=await import("../app/api/health/route");assert.equal(GET().status,200);}
- finally{if(oldKey!==undefined)process.env.COMPANY_SETUP_KEY=oldKey;}
+test("health stays available while the first publisher is pending",async()=>{
+ const {publisherEmail}=await import("../server/publisher");
+ const previous=process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL;
+ delete process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL;
+ try{
+  await assert.rejects(publisherEmail,{status:503,code:"PUBLISHER_UNAVAILABLE"});
+  const {GET}=await import("../app/api/health/route");assert.equal(GET().status,200);
+ }finally{if(previous!==undefined)process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL=previous;}
 });
 
 test("SES uses the bound sender and configuration set and classifies definite and uncertain outcomes",async()=>{

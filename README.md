@@ -12,7 +12,7 @@ Accord is not affiliated with DocuSign. [Source provenance](docs/source-provenan
 
 ## Start a company in Neander
 
-From Accord sign-in, choose **Set up a new company**. Use the project’s generated workspace setup key, create or sign in to your managed staff identity, and confirm the verification email before claiming the workspace. The first verified administrator can send envelopes and invite staff. An intended signer opens the separate signing link and needs only the access assigned to that envelope.
+From Accord sign-in, choose **Set up a new company**. Enter the email you used to publish in Neander. Open the sign-in link, name your company and create your admin password. The first verified administrator can send envelopes and invite staff. An intended signer opens the separate signing link and needs only the access assigned to that envelope.
 
 Existing Accord staff can choose **Set up staff sign-in** with their current workspace email, verify it and sign in. Accord links their staff record and preserves company roles, documents and activity. Previous local passwords do not become managed credentials. Use **Forgot password?** thereafter.
 

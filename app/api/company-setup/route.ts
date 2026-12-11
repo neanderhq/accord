@@ -5,7 +5,9 @@ import { body, handled, json, metadata, sameOrigin } from "@/server/http";
 
 export function POST(request:Request){return handled(async()=>{
   sameOrigin(request);
-  const {identity,user}=await setupCompany(await body(request),metadata(request));
+  const setup = await setupCompany(await body(request),metadata(request));
+  if ("requested" in setup) return json(setup);
+  const { identity, user } = setup;
   const cookie=await issueStaffSession(identity,user);
   await ensureManagedSchedule();
   const result=json({created:true},201);
