@@ -129,21 +129,21 @@
 .skeleton-shimmer::after{content:"";position:absolute;inset:0;transform:translateX(-100%);background:linear-gradient(90deg,transparent,rgba(255,255,255,.5),transparent);animation:content-shimmer 1.8s ease-in-out infinite}
 @keyframes content-shimmer{to{transform:translateX(100%)}}
 @media(prefers-reduced-motion:reduce){.skeleton-shimmer::after{animation:none;transform:none;background:none}}
-.workspace-card{display:flex;align-items:center;justify-content:start;gap:10px;width:100%;height:auto;min-height:64px;margin:8px 0 24px;padding:12px 10px;border:0;border-radius:10px;background:color-mix(in srgb,var(--secondary) 75%,var(--card));box-shadow:none;white-space:normal;text-align:left;color:var(--foreground)}
+.workspace-card{display:flex;align-items:center;justify-content:start;gap:10px;width:100%;height:auto;min-height:52px;margin:4px 0 20px;padding:8px 10px;border:0;border-radius:10px;background:color-mix(in srgb,var(--secondary) 75%,var(--card));box-shadow:none;white-space:normal;text-align:left;color:var(--foreground)}
 .workspace-icon{display:grid;place-items:center;width:36px;height:36px;flex-shrink:0;border-radius:8px;background:var(--muted);color:var(--muted-foreground)}
 .workspace-identity{min-width:0;flex:1}
 .workspace-card strong{display:block;overflow-wrap:anywhere;font-size:14px;font-weight:600;line-height:1.5}
 .avatar{border:0;border-radius:50%;box-shadow:none;display:grid;place-items:center;width:36px;height:36px;font-size:12px;font-weight:600;line-height:1;flex-shrink:0;overflow:hidden}
 .avatar-small{width:30px;height:30px;font-size:11px}
 .avatar-tiny{width:20px;height:20px;font-size:9px;font-weight:600;letter-spacing:.02em}
-.nav-caption,.eyebrow{font-size:12px;font-weight:500;color:var(--muted-foreground);margin-bottom:10px}
+.nav-caption,.eyebrow{font-size:12px;font-weight:500;color:var(--muted-foreground);margin-bottom:6px}
 .nav-caption{padding-inline:12px}
 .app-sidebar nav{display:grid;gap:4px}
-.app-sidebar nav a,.settings-link{display:flex;align-items:center;gap:10px;min-height:42px;padding:10px 12px;color:var(--muted-foreground);font-weight:500;font-size:14px;border-radius:8px;text-decoration:none;transition:background .15s,color .15s}
+.app-sidebar nav a,.settings-link{display:flex;align-items:center;gap:10px;min-height:36px;padding:8px 12px;color:var(--muted-foreground);font-weight:500;font-size:14px;border-radius:8px;text-decoration:none;transition:background .15s,color .15s}
 .app-sidebar nav a:hover,.settings-link:hover{background:var(--secondary);color:var(--foreground)}
 .app-sidebar nav a.active,.settings-link.active{background:var(--sidebar-accent);color:var(--sidebar-accent-foreground)}
 .nav-count{margin-left:auto;font-size:12px;font-variant-numeric:tabular-nums}
-.sidebar-bottom{margin-top:auto;padding-top:32px}
+.sidebar-bottom{margin-top:auto;padding-top:24px}
 .email-setup-note{display:flex;align-items:start;gap:9px;margin:16px 0 8px;padding:12px;border-radius:10px;background:color-mix(in srgb,var(--secondary) 55%,var(--card));color:var(--muted-foreground)}
 .email-setup-note>svg{flex-shrink:0;margin-top:2px}
 .email-setup-note strong{display:block;color:var(--foreground);font-size:12px;font-weight:500}
@@ -201,11 +201,11 @@
 .content-area [data-slot=button][data-variant=outline]{background:var(--card);box-shadow:none}
 .content-area [data-slot=button][data-variant=outline]:hover{background:var(--secondary);color:var(--foreground)}
 .stats-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:16px;margin-bottom:24px}
-.stat-card{padding:24px 0}
-.stat-card [data-slot=card-content]{padding-inline:24px}
+.stat-card{padding:20px 0}
+.stat-card [data-slot=card-content]{padding-inline:20px}
 .stat-label{display:flex;justify-content:space-between;align-items:start;font-size:12px;font-weight:500;color:var(--muted-foreground);gap:8px;min-height:36px;line-height:1.5}
 .stat-label svg{flex-shrink:0;color:var(--muted-foreground);opacity:.8}
-.stat-value{font-size:30px;line-height:36px;font-weight:600;letter-spacing:-.025em;margin:10px 0 8px;font-variant-numeric:tabular-nums}
+.stat-value{font-size:24px;line-height:32px;font-weight:600;letter-spacing:-.025em;margin:8px 0 4px;font-variant-numeric:tabular-nums}
 .stat-card p{font-size:12px;line-height:1.5;color:var(--muted-foreground)}
 .envelopes-card{padding-bottom:0;overflow:hidden}
 .section-header{display:flex;align-items:center;justify-content:space-between;gap:16px}
@@ -228,8 +228,8 @@
 .envelopes-card [data-slot=table-container]{max-width:100%;border-top:1px solid var(--shell-border)}
 .envelopes-card [data-slot=table-row]{border-color:var(--shell-border)}
 .envelopes-card table{min-width:760px}
-.envelopes-card th{background:var(--sidebar);color:var(--muted-foreground);font-size:12px;font-weight:500;height:44px;padding:12px 16px}
-.envelopes-card td{padding:20px 16px;font-size:14px}
+.envelopes-card th{background:var(--sidebar);color:var(--muted-foreground);font-size:12px;font-weight:500;height:40px;padding:0 16px}
+.envelopes-card td{padding:12px 16px;font-size:14px}
 .envelopes-card th:first-child,.envelopes-card td:first-child{padding-left:24px}
 .envelopes-card th:last-child,.envelopes-card td:last-child{padding-right:24px;text-align:right}
 .envelope-mobile-label{display:none}
@@ -282,7 +282,7 @@
 .content-area input[type=file]{width:100%;min-width:0;font-size:14px}
 .settings-layout{display:grid;grid-template-columns:180px minmax(0,1fr);gap:40px;max-width:1200px}
 .settings-nav{display:flex;flex-direction:column;gap:4px;align-self:start;min-width:0}
-.settings-nav a{display:flex;align-items:center;min-height:40px;padding:10px 12px;border-radius:8px;color:var(--muted-foreground);font-size:14px;font-weight:500;text-decoration:none;line-height:1.5}
+.settings-nav a{display:flex;align-items:center;min-height:36px;padding:8px 12px;border-radius:8px;color:var(--muted-foreground);font-size:14px;font-weight:500;text-decoration:none;line-height:1.5}
 .settings-nav a:hover{background:var(--secondary);color:var(--foreground)}
 .settings-nav a[aria-current=page]{background:var(--muted);color:var(--foreground)}
 .settings-nav a:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
