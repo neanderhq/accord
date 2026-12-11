@@ -190,11 +190,12 @@ test("avatar pastel palettes have darker initials with at least 4.5 to 1 contras
   assert.ok((light+0.05)/(dark+0.05)>=4.5,`${foreground} on ${background}`);
  }
 });
-test("avatar component renders neutral initials with the circular 36px footprint",()=>{
+test("avatar component renders decorative identity colors with the circular 36px footprint",()=>{
  const props={id:"user-17",name:"Sam Taylor"},markup=renderToStaticMarkup(createElement(InitialsAvatar,props));
+ const {background,foreground}=avatarColor(props.id,props.name);
  assert.equal(renderToStaticMarkup(createElement(InitialsAvatar,props)),markup);
  assert.match(markup,/class="avatar"/);assert.match(markup,/aria-hidden="true"/);assert.match(markup,/>ST<\/span>$/);
- assert.ok(!markup.includes("background-color"));
+ assert.ok(markup.includes(`background-color:${background}`));assert.ok(markup.includes(`color:${foreground}`));
  assert.ok(!markup.includes(props.id));
  for(const fallback of ["ME","SY"])assert.ok(renderToStaticMarkup(createElement(InitialsAvatar,{id:props.id,fallback})).endsWith(`>${fallback}</span>`));
  const declarations=new Map<string,string>();
@@ -216,13 +217,15 @@ test("document covers remain stable across renders and ordering, with varied dec
  }
 });
 
-test("recipient avatars show neutral initials and never the email address",()=>{
+test("recipient avatars use email identity across envelopes and names when no email is available",()=>{
  const recipient:RecipientView={id:"recipient-first-envelope",name:"Avery Morgan",email:"avery@client.test",routing_order:1,status:"pending"};
  const render=(value:RecipientView)=>renderToStaticMarkup(createElement(RecipientPill,{recipient:value}));
+ const colors=(markup:string)=>markup.match(/class="avatar avatar-tiny"[^>]*style="([^"]+)"/)?.[1];
  const original=render(recipient);
- assert.match(original,/class="avatar avatar-tiny" aria-hidden="true">AM<\/span>/);
- assert.ok(!original.includes("background-color"));
+ assert.ok(colors(original));assert.match(original,/>AM<\/span>/);
  assert.ok(original.includes(recipient.name));assert.ok(!original.includes(recipient.email));
+ assert.equal(colors(render({...recipient,id:"recipient-other-envelope",name:"Avery Renamed",email:" AVERY@client.test "})),colors(original));
+ assert.equal(colors(render({...recipient,email:"",name:" Avery  Morgan "})),colors(render({...recipient,id:"different-id",email:" ",name:"avery morgan"})));
  assert.match(render({...recipient,email:"",name:""}),/>\?<\/span>/);
 });
 

@@ -133,9 +133,9 @@
 .workspace-icon{display:grid;place-items:center;width:36px;height:36px;flex-shrink:0;border-radius:8px;background:var(--muted);color:var(--muted-foreground)}
 .workspace-identity{min-width:0;flex:1}
 .workspace-card strong{display:block;overflow-wrap:anywhere;font-size:14px;font-weight:600;line-height:1.5}
-.avatar{background:var(--muted);color:var(--foreground);border:0;border-radius:50%;box-shadow:none;display:grid;place-items:center;width:36px;height:36px;font-size:12px;font-weight:600;line-height:1;flex-shrink:0;overflow:hidden}
-.avatar-small{width:30px;height:30px;font-size:12px}
-.avatar-tiny{width:20px;height:20px;font-size:12px;background:var(--background);color:var(--foreground)}
+.avatar{border:0;border-radius:50%;box-shadow:none;display:grid;place-items:center;width:36px;height:36px;font-size:12px;font-weight:600;line-height:1;flex-shrink:0;overflow:hidden}
+.avatar-small{width:30px;height:30px;font-size:11px}
+.avatar-tiny{width:20px;height:20px;font-size:9px;font-weight:600;letter-spacing:.02em}
 .nav-caption,.eyebrow{font-size:12px;font-weight:500;color:var(--muted-foreground);margin-bottom:10px}
 .nav-caption{padding-inline:12px}
 .app-sidebar nav{display:grid;gap:4px}
