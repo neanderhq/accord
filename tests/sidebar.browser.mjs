@@ -78,7 +78,7 @@ try{
   await hint(page,link,name);await hint(page,link,name,true);
  }
  const company=sidebar(page).locator('.workspace-card');await hint(page,company,'Northstar Studio · Administrator');await hint(page,company,'Northstar Studio · Administrator',true);
- const status=sidebar(page).locator('.email-setup-note');await hint(page,status,'Email delivery is off.');await hint(page,status,'Email delivery is off.',true);
+ assert.equal(await sidebar(page).locator('.email-setup-note').count(),0);assert.match(await page.locator('.app-main>.email-setup-note').innerText(),/Email delivery is off/);
  await hint(page,sidebar(page).getByRole('button',{name:'Sign out',exact:true}),'Sign out',true);
  pass('every icon link has an accessible name and hover/focus tooltip; company, role and email status stay discoverable');
 
@@ -86,15 +86,14 @@ try{
  for(let i=0;i<8;i++){
   await page.keyboard.press('Tab');tabNames.push(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')));
  }
- assert.deepEqual(tabNames,['Northstar Studio · Administrator','Overview','Envelopes','Team','Settings & integrations',await status.getAttribute('aria-label'),'Sign out','Workspace setup']);
+ assert.deepEqual(tabNames,['Northstar Studio · Administrator','Overview','Envelopes','Team','Settings & integrations','Sign out','Email setup guide','Workspace setup']);
  assert.equal(await sidebar(page).locator('.brand-link').getAttribute('tabindex'),'-1');
- assert.equal(await sidebar(page).locator('.sidebar-note-copy').evaluate(node=>node.inert),true);
  await toggle(page).focus();await page.keyboard.press('Enter');await layout(page,false);assert.equal(await toggle(page).evaluate(node=>node===document.activeElement),true);
  await page.keyboard.press('Space');await layout(page,true);assert.equal(await toggle(page).evaluate(node=>node===document.activeElement),true);
  pass('Tab skips hidden brand/setup links and reaches settings/sign out; Enter and Space toggle without losing focus');
 
  await sidebar(page).getByRole('link',{name:'Team',exact:true}).click();await page.getByRole('heading',{name:'Team',exact:true}).waitFor();await layout(page,true);await f.stable();
- await sidebar(page).getByRole('link',{name:'Settings & integrations',exact:true}).click();await page.getByLabel('Contact name',{exact:true}).waitFor();await layout(page,true);await f.stable();
+ await sidebar(page).getByRole('link',{name:'Settings & integrations',exact:true}).click();await page.locator('.contacts-panel').waitFor();await layout(page,true);await f.stable();
  assert.equal(await sidebar(page).locator('.settings-link').getAttribute('aria-current'),'page');
  await page.goBack();await page.getByRole('heading',{name:'Team',exact:true}).waitFor();await layout(page,true);
  assert.equal((await f.identity()).sentinel,identity.sentinel);assert.equal(state.documents,documents);assert.equal((await f.identity()).logos,identity.logos);
@@ -130,7 +129,7 @@ try{
  }
  for(const height of [600,480]){
   await page.setViewportSize({width:1024,height});await noClippedControls(page);
-  const guide=sidebar(page).getByRole('link',{name:'Setup Guide',exact:true});await guide.scrollIntoViewIfNeeded();assert.equal(await guide.isVisible(),true);
+  const guide=page.getByRole('link',{name:'Email setup guide',exact:true});await guide.scrollIntoViewIfNeeded();assert.equal(await guide.isVisible(),true);
   await toggle(page).scrollIntoViewIfNeeded();await toggle(page).click();await layout(page,true);await noClippedControls(page);await toggle(page).scrollIntoViewIfNeeded();await toggle(page).click();await layout(page,false);
  }
  pass('desktop/tablet widths 901–1920px and short viewports keep settings, setup and sign out reachable without horizontal overflow');
@@ -160,10 +159,10 @@ try{
  for(const selector of ['#desktop-workspace-navigation','.app-main','.sidebar-label','.sidebar-toggle-mark','.sidebar-expand-icon']){
   assert.equal(await reduced.page.locator(selector).first().evaluate(node=>getComputedStyle(node).transitionDuration),'0s');
  }
- await toggle(reduced.page).focus();assert.equal(await reduced.page.locator('.sidebar-expand-icon').evaluate(node=>getComputedStyle(node).opacity),'1');
+ await reduced.page.keyboard.press('Shift');await toggle(reduced.page).focus();assert.equal(await reduced.page.locator('.sidebar-expand-icon').evaluate(node=>getComputedStyle(node).opacity),'1');
  await hint(reduced.page,sidebar(reduced.page).locator('.workspace-card'),'Northstar Studio · Viewer',true);
- await hint(reduced.page,sidebar(reduced.page).locator('.email-setup-note'),'Ask your administrator to configure delivery.',true);
- assert.equal(await sidebar(reduced.page).getByRole('link',{name:'Setup Guide',exact:true}).count(),0);
+ assert.match(await reduced.page.locator('.app-main>.email-setup-note').innerText(),/Ask your administrator to configure delivery\./);
+ assert.equal(await reduced.page.getByRole('link',{name:'Email setup guide',exact:true}).count(),0);
  await reduced.page.screenshot({path:`${evidence}/reduced-motion.png`});await reduced.finish();
  pass('reduced motion removes resize/crossfade animation while preserving focus, status discovery and viewer restrictions');
 

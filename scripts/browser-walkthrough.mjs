@@ -235,10 +235,11 @@ await scenario("D2", "Dashboard filters and filtered CSV export", async () => {
   await page.goto(`${BASE_URL}/`);
   await page.getByPlaceholder("Search title, sender or recipient…").fill("QA browser parallel draft");
   await page.getByRole("button", { name: "Additional filters" }).click();
-  await page.getByLabel("Created from").fill(new Date().toISOString().slice(0, 10));
+  await page.getByLabel("Created from", { exact: true }).fill(new Date().toISOString().slice(0, 10));
   await page.getByLabel("Recipient",{exact:true}).fill("Avery");
   const from = new Date().toISOString().slice(0, 10);
-  await page.getByLabel("Created to").fill(from);
+  await page.getByLabel("Created to", { exact: true }).fill(from);
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
   const matching = page.getByRole("link", { name: "Open QA browser parallel draft", exact: true });
   await matching.waitFor();
   await shot(page, "D2");
@@ -254,16 +255,18 @@ await scenario("D3", "Contacts create, edit, delete, template, duplicate import"
   const page = await pageOf(sender);
   await page.goto(`${BASE_URL}/settings`);
   await expectText(page, "Contacts");
+  await page.locator(".contacts-panel").getByRole("button", { name: "Add contact" }).click();
   await page.waitForSelector("#contact-name", { timeout: TIMEOUT });
   await page.fill("#contact-name", "QA Walkthrough Contact");
   await page.fill("#contact-email", "walkthrough@client.test");
-  await page.getByRole("button", { name: "Add contact" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Add contact" }).click();
   await expectText(page, "walkthrough@client.test");
-  const edit = page.locator("li", { hasText: "walkthrough@client.test" }).getByRole("button", { name: "Edit" });
+  const edit = page.locator("tr", { hasText: "walkthrough@client.test" }).getByRole("button", { name: "Edit" });
   await edit.click();
   await page.fill("#contact-name", "QA Walkthrough Edited");
   await page.getByRole("button", { name: "Save contact changes" }).click();
   await expectText(page, "QA Walkthrough Edited");
+  await page.getByRole("button", { name: "Import contacts" }).click();
   const [templateDownload] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "Download CSV template" }).click()]);
   const templateCsv = await downloadText(templateDownload);
   if (!templateCsv.includes("name,email")) throw new Error("Contact CSV template is empty");
@@ -271,9 +274,10 @@ await scenario("D3", "Contacts create, edit, delete, template, duplicate import"
   await page.locator("textarea").fill(csv);
   await page.getByRole("button", { name: "Import CSV" }).click();
   await expectText(page, "row errors");
-  const remove = page.locator("li", { hasText: "newimport@client.test" }).getByRole("button", { name: "Remove" });
+  await page.keyboard.press("Escape");
+  const remove = page.locator("tr", { hasText: "newimport@client.test" }).getByRole("button", { name: "Remove" });
   await remove.click();
-  const removeEdited = page.locator("li", { hasText: "QA Walkthrough Edited" }).getByRole("button", { name: "Remove" });
+  const removeEdited = page.locator("tr", { hasText: "QA Walkthrough Edited" }).getByRole("button", { name: "Remove" });
   await removeEdited.click();
 });
 
@@ -518,8 +522,9 @@ await scenario("D22", "Invite and removed-member access", async () => {
   const adminPage = await pageOf(admin);
   await adminPage.goto(`${BASE_URL}/team`);
   const email = `walkthrough-${crypto.randomUUID()}@flowco.test`;
+  await adminPage.getByRole("button", { name: "Invite teammate" }).click();
   await adminPage.fill("#invite-email", email);
-  const [response] = await Promise.all([adminPage.waitForResponse(value => value.url().includes("/api/manage/invite")), adminPage.getByRole("button", { name: "Queue staff invitation" }).click()]);
+  const [response] = await Promise.all([adminPage.waitForResponse(value => value.url().includes("/api/manage/invite")), adminPage.getByRole("button", { name: "Send invitation" }).click()]);
   const invite = await response.json().catch(() => null);
   if (!invite?.path) throw new Error("Invite link was not surfaced by the development UI/API response");
   const inviteContext = await newContext();
@@ -632,7 +637,7 @@ await scenario("M3", "Mobile settings and dashboard filters usable", async () =>
   await expectText(page, "Contacts");
   await page.goto(`${BASE_URL}/`);
   await page.getByRole("button", { name: "Additional filters" }).click();
-  await page.getByLabel("Created from").fill(new Date().toISOString().slice(0, 10));
+  await page.getByLabel("Created from", { exact: true }).fill(new Date().toISOString().slice(0, 10));
   await shot(page, "M3");
 });
 
@@ -648,7 +653,7 @@ await scenario("M4", "At 375 CSS pixels dashboard, composer and settings fit", a
   for (const [id, url, ready] of [
     ["mobile-dashboard", "/", page => page.getByRole("heading", {name:"Overview",exact:true}).waitFor()],
     ["mobile-composer", "/envelopes/"+draft.id, page => page.waitForFunction(() => document.querySelector(".pdf-frame canvas")?.width > 500 && !document.querySelector(".pdf-loading"))],
-    ["mobile-settings", "/settings", page => page.locator("#contact-name").waitFor()],
+    ["mobile-settings", "/settings", page => page.locator(".contacts-panel").waitFor()],
   ]) {
     await page.goto(BASE_URL+url);
     await ready(page);
