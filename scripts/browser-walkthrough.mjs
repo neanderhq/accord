@@ -519,6 +519,7 @@ await scenario("D22", "Invite and removed-member access", async () => {
   const adminPage = await pageOf(admin);
   await adminPage.goto(`${BASE_URL}/team`);
   const email = `walkthrough-${crypto.randomUUID()}@flowco.test`;
+  await adminPage.getByRole("button", { name: "Invite teammate" }).click();
   await adminPage.fill("#invite-email", email);
   const [response] = await Promise.all([adminPage.waitForResponse(value => value.url().includes("/api/manage/invite")), adminPage.getByRole("button", { name: "Send invitation" }).click()]);
   const invite = await response.json().catch(() => null);
