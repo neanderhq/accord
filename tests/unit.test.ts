@@ -348,8 +348,8 @@ test("workspace identity is a static muted card with only its name and a rounded
   const declarations=new Map<string,string>();rule.walkDecls(declaration=>{declarations.set(declaration.prop,declaration.value);});rules.set(rule.selector,declarations);
  });
  assert.equal(rules.get(".workspace-card")?.get("background"),"color-mix(in srgb,var(--secondary) 75%,var(--card))");
- assert.equal(rules.get(".workspace-card")?.get("border-radius"),"10px");
- for(const [property,value] of [["display","grid"],["place-items","center"],["width","36px"],["height","36px"],["border-radius","8px"],["background","var(--muted)"]])assert.equal(rules.get(".workspace-icon")?.get(property),value);
+ assert.equal(rules.get(".workspace-card")?.get("border-radius"),"8px");
+ for(const [property,value] of [["display","grid"],["place-items","center"],["width","28px"],["height","28px"],["border-radius","6px"],["background","var(--muted)"]])assert.equal(rules.get(".workspace-icon")?.get(property),value);
 });
 
 test("signed-in shell keeps readable footer roles, navigation and one conditional email setup notice",()=>{

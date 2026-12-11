@@ -129,10 +129,10 @@
 .skeleton-shimmer::after{content:"";position:absolute;inset:0;transform:translateX(-100%);background:linear-gradient(90deg,transparent,rgba(255,255,255,.5),transparent);animation:content-shimmer 1.8s ease-in-out infinite}
 @keyframes content-shimmer{to{transform:translateX(100%)}}
 @media(prefers-reduced-motion:reduce){.skeleton-shimmer::after{animation:none;transform:none;background:none}}
-.workspace-card{display:flex;align-items:center;justify-content:start;gap:10px;width:100%;height:auto;min-height:52px;margin:4px 0 20px;padding:8px 10px;border:0;border-radius:10px;background:color-mix(in srgb,var(--secondary) 75%,var(--card));box-shadow:none;white-space:normal;text-align:left;color:var(--foreground)}
-.workspace-icon{display:grid;place-items:center;width:36px;height:36px;flex-shrink:0;border-radius:8px;background:var(--muted);color:var(--muted-foreground)}
+.workspace-card{display:flex;align-items:center;justify-content:start;gap:8px;width:100%;height:auto;min-height:40px;margin:0 0 16px;padding:6px 8px;border:0;border-radius:8px;background:color-mix(in srgb,var(--secondary) 75%,var(--card));box-shadow:none;white-space:normal;text-align:left;color:var(--foreground)}
+.workspace-icon{display:grid;place-items:center;width:28px;height:28px;flex-shrink:0;border-radius:6px;background:var(--muted);color:var(--muted-foreground)}
 .workspace-identity{min-width:0;flex:1}
-.workspace-card strong{display:block;overflow-wrap:anywhere;font-size:14px;font-weight:600;line-height:1.5}
+.workspace-card strong{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:14px;font-weight:600;line-height:20px}
 .avatar{border:0;border-radius:50%;box-shadow:none;display:grid;place-items:center;width:36px;height:36px;font-size:12px;font-weight:600;line-height:1;flex-shrink:0;overflow:hidden}
 .avatar-small{width:30px;height:30px;font-size:11px}
 .avatar-tiny{width:20px;height:20px;font-size:9px;font-weight:600;letter-spacing:.02em}
@@ -171,7 +171,7 @@
 .sidebar-user-copy{max-height:40px;overflow:hidden;white-space:nowrap}
 .app-sidebar[data-collapsed=true] :is(.sidebar-label,.nav-count,.workspace-identity){max-width:0;opacity:0;transform:translateX(-6px)}
 .app-sidebar[data-collapsed=true] :is(nav a,.settings-link){gap:0}
-.app-sidebar[data-collapsed=true] .workspace-card{padding-inline:3px;gap:0}
+.app-sidebar[data-collapsed=true] .workspace-card{padding-inline:2px;gap:0}
 .app-sidebar[data-collapsed=true] .nav-caption{max-height:0;margin-bottom:0;opacity:0}
 .app-sidebar[data-collapsed=true] .email-setup-note{max-height:42px;padding:12px 13px;gap:0}
 .app-sidebar[data-collapsed=true] :is(.sidebar-note-copy,.sidebar-user-copy){opacity:0;transform:translateX(-6px)}
