@@ -332,6 +332,7 @@
 .auth-content [data-slot=card-description]{line-height:1.6}
 .auth-content :is(p,[data-slot=card-description]),.auth-link,.auth-footer{text-shadow:none}
 .auth-content .form-stack{gap:20px}
+.auth-layout :is(a,button,[data-slot=input],[data-slot=card-title]){scroll-margin-block:8px}
 .auth-field{display:grid;gap:8px}
 .auth-label-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .auth-content [data-slot=input]{height:44px;background:var(--card)}
