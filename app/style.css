@@ -133,9 +133,9 @@
 .workspace-icon{display:grid;place-items:center;width:36px;height:36px;flex-shrink:0;border-radius:8px;background:var(--muted);color:var(--muted-foreground)}
 .workspace-identity{min-width:0;flex:1}
 .workspace-card strong{display:block;overflow-wrap:anywhere;font-size:14px;font-weight:600;line-height:1.5}
-.avatar{border:0;border-radius:50%;box-shadow:none;display:grid;place-items:center;width:36px;height:36px;font-size:12px;font-weight:600;line-height:1;flex-shrink:0;overflow:hidden}
+.avatar{background:var(--muted);color:var(--foreground);border:0;border-radius:50%;box-shadow:none;display:grid;place-items:center;width:36px;height:36px;font-size:12px;font-weight:600;line-height:1;flex-shrink:0;overflow:hidden}
 .avatar-small{width:30px;height:30px;font-size:12px}
-.avatar-tiny{width:20px;height:20px;font-size:12px}
+.avatar-tiny{width:20px;height:20px;font-size:12px;background:var(--background);color:var(--foreground)}
 .nav-caption,.eyebrow{font-size:12px;font-weight:500;color:var(--muted-foreground);margin-bottom:10px}
 .nav-caption{padding-inline:12px}
 .app-sidebar nav{display:grid;gap:4px}
@@ -585,3 +585,20 @@
 
 /* Phone touch areas: give small text links and buttons a 44px hit area without changing their look. */
 @media(max-width:700px){:is(.auth-link,.back-link,.breadcrumb a,.document-list button,.envelopes-card td a[aria-label^="Open "]){position:relative}:is(.auth-link,.back-link,.breadcrumb a,.document-list button,.envelopes-card td a[aria-label^="Open "])::before{content:"";position:absolute;inset:min(0px,calc((100% - 44px) / 2))}.content-area input[type=file]{min-height:44px}}
+
+/* Status badges: no outline, tinted by meaning */
+.status{border-color:transparent;background:var(--muted);color:var(--muted-foreground)}
+.status-sent,.status-viewed,.status-part-signed{background:#fffbeb;color:#b45309;border-color:transparent}
+.status-completed{background:#f0fdf4;color:#15803d}
+.status-voided,.status-declined{background:#fef2f2;color:#b91c1c}
+.status-draft,.status-expired{background:var(--muted);color:var(--muted-foreground)}
+
+
+/* Read-only fields stay legible instead of fading out */
+.composer-form input:disabled,.composer-form textarea:disabled{opacity:1;color:var(--foreground);background:var(--muted);cursor:default}
+.composer-form input:disabled::placeholder{color:var(--muted-foreground)}
+
+/* File pickers look like outline buttons */
+input[type=file]{font-size:14px;color:var(--muted-foreground);max-width:100%}
+input[type=file]::file-selector-button{height:36px;margin-right:12px;padding:0 14px;border:1px solid var(--border);border-radius:8px;background:var(--background);color:var(--foreground);font:inherit;font-weight:500;cursor:pointer;box-shadow:0 1px 2px rgb(0 0 0 / .04);transition:background-color .15s}
+input[type=file]::file-selector-button:hover{background:var(--muted)}

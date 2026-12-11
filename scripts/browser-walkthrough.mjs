@@ -519,7 +519,7 @@ await scenario("D22", "Invite and removed-member access", async () => {
   await adminPage.goto(`${BASE_URL}/team`);
   const email = `walkthrough-${crypto.randomUUID()}@flowco.test`;
   await adminPage.fill("#invite-email", email);
-  const [response] = await Promise.all([adminPage.waitForResponse(value => value.url().includes("/api/manage/invite")), adminPage.getByRole("button", { name: "Queue staff invitation" }).click()]);
+  const [response] = await Promise.all([adminPage.waitForResponse(value => value.url().includes("/api/manage/invite")), adminPage.getByRole("button", { name: "Send invitation" }).click()]);
   const invite = await response.json().catch(() => null);
   if (!invite?.path) throw new Error("Invite link was not surfaced by the development UI/API response");
   const inviteContext = await newContext();
