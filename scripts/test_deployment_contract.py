@@ -20,7 +20,7 @@ class DeploymentExamplesTests(unittest.TestCase):
         self.assertEqual(metadata['contract_version'], 2)
         self.assertEqual(metadata['managed_services'], {'web': ['auth', 'email', 'scheduling']})
         self.assertEqual(set(requirements), {'DATABASE_URL', 'BETTER_AUTH_URL', 'BETTER_AUTH_SECRET',
-                                             'COMPANY_SETUP_KEY', 'ACCORD_JOB_SECRET', 'ACCORD_JOB_FUNCTION_ARN',
+                                             'NEANDER_AUTH_FIRST_PUBLISHER_URL', 'ACCORD_JOB_SECRET', 'ACCORD_JOB_FUNCTION_ARN',
                                              'WEBHOOK_DISPATCH_ENABLED', 'TRUST_PROXY_IP',
                                              'ACCORD_PUBLIC_SIGNING_QUOTA_BYTES'})
         self.assertEqual(requirements['ACCORD_PUBLIC_SIGNING_QUOTA_BYTES'], {
@@ -31,7 +31,9 @@ class DeploymentExamplesTests(unittest.TestCase):
         self.assertEqual(requirements['BETTER_AUTH_URL']['binding'], 'public_origin')
         self.assertEqual(requirements['ACCORD_JOB_FUNCTION_ARN']['resource'], 'accord-jobs')
         self.assertEqual(requirements['ACCORD_JOB_FUNCTION_ARN']['binding'], 'function_arn')
-        for name in ('BETTER_AUTH_SECRET', 'COMPANY_SETUP_KEY', 'ACCORD_JOB_SECRET'):
+        self.assertEqual(requirements['NEANDER_AUTH_FIRST_PUBLISHER_URL']['provider'], 'IdentityPlatform')
+        self.assertEqual(requirements['NEANDER_AUTH_FIRST_PUBLISHER_URL']['source'], 'provisioned')
+        for name in ('BETTER_AUTH_SECRET', 'ACCORD_JOB_SECRET'):
             self.assertIsNone(requirements[name]['provider'])
             self.assertEqual(requirements[name]['generator'], 'opaque-random')
         job = metadata['functions']['accord-jobs']

@@ -49,7 +49,7 @@ export async function startAuthEmulator() {
     const prior = process.env.FIREBASE_AUTH_EMULATOR_HOST;
     process.env.FIREBASE_AUTH_EMULATOR_HOST = '127.0.0.1:' + ports[0];
     const app = adminApp({ projectId }, projectId);
-    const tenant = await adminAuth(app).tenantManager().createTenant({ displayName: 'Accord isolated verification', emailSignInConfig: { enabled: true, passwordRequired: true } });
+    const tenant = await adminAuth(app).tenantManager().createTenant({ displayName: 'Accord isolated verification', emailSignInConfig: { enabled: true, passwordRequired: false } });
     const environment = { NEANDER_AUTH_PROJECT_ID: projectId, NEANDER_AUTH_TENANT_ID: tenant.tenantId,
       NEANDER_AUTH_API_KEY: 'accord-emulator-api-key', NEANDER_AUTH_DOMAIN: projectId + '.firebaseapp.com',
       FIREBASE_AUTH_EMULATOR_HOST: '127.0.0.1:' + ports[0], ACCORD_TEST_AUTH_EMULATOR_URL: origin,
