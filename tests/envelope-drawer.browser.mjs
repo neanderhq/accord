@@ -133,7 +133,7 @@ try {
   const drawer=page.locator(".envelope-drawer");
   const details=page.locator(".envelope-drawer");
   await page.getByRole("textbox",{name:"Search envelopes"}).fill("Fixture");
-  await page.getByRole("button",{name:"Additional filters"}).click();await page.getByLabel("Recipient",{exact:true}).fill("Avery");
+  await page.getByRole("button",{name:"Additional filters"}).click();await page.getByLabel("Recipient",{exact:true}).fill("Avery");await page.getByRole("button",{name:"Apply",exact:true}).click();
   await page.evaluate(()=>{window.drawerSentinel="preserve-dashboard";});
   await page.locator(".document-link").click();await details.getByLabel("Title",{exact:true}).waitFor();
   await details.evaluate(async el=>{await Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{})));});

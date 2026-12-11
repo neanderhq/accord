@@ -1,4 +1,5 @@
 "use client";
+import { Eye,RefreshCw } from "lucide-react";
 
 import { useEffect, useState } from "react";
 import Link from "./workspace-link";
@@ -102,7 +103,7 @@ export function BulkSend({templates}: {templates: Template[]}) {
         <Textarea id="bulk-roster" required maxLength={64*1024} rows={4} value={csv} disabled={working}
           placeholder={"name,email\nAvery Morgan,avery@client.test"} onChange={e=>edit(e.target.value)}/>
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={working}>Preview roster</Button>
+          <Button type="submit" disabled={working}><Eye/>Preview roster</Button>
           <Button type="button" variant="outline" disabled={working} onClick={reset}>Start another batch</Button>
         </div>
       </form> : <p>Save a template with one signer and a required signature field to get started.</p>}
@@ -121,7 +122,7 @@ export function BulkSend({templates}: {templates: Template[]}) {
       <section className="form-stack" aria-label="Bulk send history">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg font-semibold tracking-normal">Batch history</h2>
-          <Button type="button" variant="outline" size="sm" disabled={working} onClick={()=>void run(refresh)}>Refresh batches</Button>
+          <Button type="button" variant="outline" size="sm" disabled={working} onClick={()=>void run(refresh)}><RefreshCw/>Refresh batches</Button>
         </div>
         {batches.length===0&&<p className="text-sm text-muted-foreground">No batches yet.</p>}
         {batches.map(batch=><details key={batch.id} className="min-w-0 rounded-md border p-3" open={batch.id===batches[0].id}>

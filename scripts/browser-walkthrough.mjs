@@ -235,10 +235,11 @@ await scenario("D2", "Dashboard filters and filtered CSV export", async () => {
   await page.goto(`${BASE_URL}/`);
   await page.getByPlaceholder("Search title, sender or recipient…").fill("QA browser parallel draft");
   await page.getByRole("button", { name: "Additional filters" }).click();
-  await page.getByLabel("Created from").fill(new Date().toISOString().slice(0, 10));
+  await page.getByLabel("Created from", { exact: true }).fill(new Date().toISOString().slice(0, 10));
   await page.getByLabel("Recipient",{exact:true}).fill("Avery");
   const from = new Date().toISOString().slice(0, 10);
-  await page.getByLabel("Created to").fill(from);
+  await page.getByLabel("Created to", { exact: true }).fill(from);
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
   const matching = page.getByRole("link", { name: "Open QA browser parallel draft", exact: true });
   await matching.waitFor();
   await shot(page, "D2");
@@ -632,7 +633,7 @@ await scenario("M3", "Mobile settings and dashboard filters usable", async () =>
   await expectText(page, "Contacts");
   await page.goto(`${BASE_URL}/`);
   await page.getByRole("button", { name: "Additional filters" }).click();
-  await page.getByLabel("Created from").fill(new Date().toISOString().slice(0, 10));
+  await page.getByLabel("Created from", { exact: true }).fill(new Date().toISOString().slice(0, 10));
   await shot(page, "M3");
 });
 

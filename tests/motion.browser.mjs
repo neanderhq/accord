@@ -72,28 +72,22 @@ async function sample(locator,{duration=200,panel=false,height=false,out=false}=
 }
 
 async function filters(page,reduced){
- const toggle=page.getByRole("button",{name:"Additional filters"}),region=page.locator("#envelope-advanced-filters");
- assert.equal(await region.evaluate(el=>el.getBoundingClientRect().height),0);
- assert.equal(await region.getAttribute("aria-hidden"),"true");
- await click(toggle);
- if(!reduced)await sample(region,{duration:300,height:true});
+ const toggle=page.getByRole("button",{name:"Additional filters"}),panel=page.locator("#envelope-advanced-filters");
+ assert.equal(await panel.count(),0);
+ await click(toggle);await panel.waitFor();
  await page.getByLabel("Recipient",{exact:true}).fill("Avery");
  await page.getByLabel("Created from",{exact:true}).fill("2026-01-01");
- // Capture the exit before browser round trips can consume its short duration.
- await toggle.evaluate(async el=>{el.click();await new Promise(requestAnimationFrame);document.getElementById("envelope-advanced-filters").getAnimations().forEach(animation=>animation.pause());});
- assert.equal(await region.getAttribute("inert"),"");
- assert.equal(await page.locator("#envelopes-recipient").evaluate(el=>{el.focus();return document.activeElement===el;}),false);
- assert.doesNotMatch(await page.locator("main").ariaSnapshot(),/textbox "Recipient"/);
- if(!reduced)await sample(region,{duration:300,height:true,out:true});
- await settle(region);assert.equal(await region.evaluate(el=>el.getBoundingClientRect().height),0);
- // Reverse an in-flight transition repeatedly, then reopen with retained values.
- for(let i=0;i<5;i++){await click(toggle);await page.evaluate(()=>new Promise(requestAnimationFrame));}
- await settle(region);
+ await page.getByRole("button",{name:"Apply",exact:true}).click();
+ await panel.waitFor({state:"detached"});
+ assert.match(await toggle.textContent(),/2/);
+ // Reopening shows the applied values; Clear filters resets them and closes the dropdown.
+ await click(toggle);await panel.waitFor();
  assert.equal(await page.getByLabel("Recipient",{exact:true}).inputValue(),"Avery");
  assert.equal(await page.getByLabel("Created from",{exact:true}).inputValue(),"2026-01-01");
- await page.getByLabel("Recipient",{exact:true}).fill("");await page.getByLabel("Created from",{exact:true}).fill("");
- if(reduced)assert.equal(await region.evaluate(el=>el.getAnimations().length),0);
- check(`filters: both height directions, inert exit, rapid reversal and retained values (${reduced?"reduced":"normal"})`);
+ await page.getByRole("button",{name:"Clear filters",exact:true}).click();
+ await panel.waitFor({state:"detached"});
+ assert.doesNotMatch(await toggle.textContent(),/\d/);
+ check(`filters: dropdown applies, retains and clears values (${reduced?"reduced":"normal"})`);
 }
 
 async function drawers(page,state,width,reduced){

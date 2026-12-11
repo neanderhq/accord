@@ -1,4 +1,5 @@
 "use client";
+import { Link2 } from "lucide-react";
 
 import { useEffect, useState } from "react";
 import { api, ErrorNotice } from "./app-kit";
@@ -39,7 +40,7 @@ export function PublishedSigningLinks({templates}:{templates:Template[]}) {
         </select>
         <Label htmlFor="public-title">Public title</Label>
         <Input id="public-title" required maxLength={120} value={title} onChange={event=>setTitle(event.target.value)}/>
-        <Button disabled={busy||!templateId||!title.trim()}>Publish signing link</Button>
+        <Button disabled={busy||!templateId||!title.trim()}><Link2/>Publish signing link</Button>
       </form>}
       {links.map(link=>{
         const startPath=`/start/${link.id}${link.titleHint?`?hint=${link.titleHint}`:""}`;
