@@ -59,12 +59,12 @@ test("markup text inspection follows nested nodes without treating attribute val
  assert.equal(markupText('<span>&lt;script&gt;fictional&lt;/script&gt;</span>'),"&lt;script&gt;fictional&lt;/script&gt;");
 });
 
-test("branded loading shows only the existing star and a screen-reader status",()=>{
+test("branded loading shows only the Accord mark and a screen-reader status",()=>{
  const markup=renderToStaticMarkup(createElement(WorkspaceLoader));
  assert.match(markup,/<div class="workspace-loading" role="status">/);
  assert.equal((markup.match(/<img\b/g)??[]).length,1);
  assert.ok(decodeURIComponent(markup).includes("/accord.png"));
- assert.match(markup,/<img[^>]*alt=""[^>]*aria-hidden="true"[^>]*width="846"[^>]*height="938"/);
+ assert.match(markup,/<img[^>]*alt=""[^>]*aria-hidden="true"[^>]*width="84"[^>]*height="84"/);
  assert.match(markup,/<span class="sr-only">Loading your workspace<\/span>/);
  assert.equal(markupText(markup),"Loading your workspace");
  assert.doesNotMatch(markup,/<a\b|<aside\b|<footer\b|<nav\b|data-slot="card|skeleton|accord-brand/);
