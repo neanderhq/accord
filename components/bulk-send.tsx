@@ -79,9 +79,8 @@ export function BulkSend({templates}: {templates: Template[]}) {
     setPreview(null);
   }
   return <Card className="min-w-0">
-    <CardHeader><CardTitle>Bulk send from a template</CardTitle></CardHeader>
+    <CardHeader><CardTitle>Bulk send</CardTitle><p className="card-subtitle">Send one template to up to 25 people, each in their own envelope.</p></CardHeader>
     <CardContent className="form-stack min-w-0">
-      <p className="text-sm text-muted-foreground">Preview up to 25 recipients. Each receives a separate signing envelope.</p>
       {allowed.length ? <form className="form-stack" onSubmit={event=>{event.preventDefault();void run(requestPreview);}}>
         <div className="form-stack">
           <Label htmlFor="bulk-template">Single-signer template</Label>
@@ -106,7 +105,7 @@ export function BulkSend({templates}: {templates: Template[]}) {
           <Button type="submit" disabled={working}><Eye/>Preview roster</Button>
           <Button type="button" variant="outline" disabled={working} onClick={reset}>Start another batch</Button>
         </div>
-      </form> : <p>Save a template with one signer and a required signature field to get started.</p>}
+      </form> : <p className="text-sm text-muted-foreground">Needs a template with one signer and a required signature field.</p>}
       <ErrorNotice error={error}/>
       {preview&&<section className="form-stack" aria-label="Roster preview">
         <p role="status">{preview.rows.length} rows reviewed. {preview.fingerprint?"Ready to confirm.":"Correct the highlighted rows and preview again."}</p>
@@ -121,7 +120,7 @@ export function BulkSend({templates}: {templates: Template[]}) {
       {notice&&<p role="status">{notice}</p>}
       <section className="form-stack" aria-label="Bulk send history">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-lg font-semibold tracking-normal">Batch history</h2>
+          <h3 className="text-sm font-semibold">Batch history</h3>
           <Button type="button" variant="outline" size="sm" disabled={working} onClick={()=>void run(refresh)}><RefreshCw/>Refresh batches</Button>
         </div>
         {batches.length===0&&<p className="text-sm text-muted-foreground">No batches yet.</p>}

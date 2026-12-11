@@ -26,10 +26,9 @@ export function PublishedSigningLinks({templates}:{templates:Template[]}) {
     try{setLinks(await api<Publication[]>(url,{method:"POST",body:JSON.stringify(body)}));setNotice(message);}
     catch(err){setError(err as Error);}finally{setBusy(false);}
   }
-  return <Card><CardHeader><CardTitle>Self-service signing links</CardTitle></CardHeader>
+  return <Card><CardHeader><CardTitle>Self-service signing links</CardTitle><p className="card-subtitle">A public link that creates a new envelope for each visitor after they verify their email.</p></CardHeader>
     <CardContent className="form-stack">
-      <p className="text-sm text-muted-foreground">Publish a one-signer template. Visitors verify their email before Accord creates their own envelope. Disabling a link stops new starts and pending verifications. Publish it again after changing the source envelope.</p>
-      {!choices.length&&<p>Save a single-signer template to publish a link.</p>}
+      {!choices.length&&<p className="text-sm text-muted-foreground">Needs a template with one signer.</p>}
       {!!choices.length&&<form className="form-stack" onSubmit={event=>{
         event.preventDefault();void change({action:"publish",templateId,title},"Signing link published.");
       }}>

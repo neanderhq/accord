@@ -93,7 +93,7 @@ try{
  pass('Tab skips hidden brand/setup links and reaches settings/sign out; Enter and Space toggle without losing focus');
 
  await sidebar(page).getByRole('link',{name:'Team',exact:true}).click();await page.getByRole('heading',{name:'Team',exact:true}).waitFor();await layout(page,true);await f.stable();
- await sidebar(page).getByRole('link',{name:'Settings & integrations',exact:true}).click();await page.getByLabel('Contact name',{exact:true}).waitFor();await layout(page,true);await f.stable();
+ await sidebar(page).getByRole('link',{name:'Settings & integrations',exact:true}).click();await page.locator('.contacts-panel').waitFor();await layout(page,true);await f.stable();
  assert.equal(await sidebar(page).locator('.settings-link').getAttribute('aria-current'),'page');
  await page.goBack();await page.getByRole('heading',{name:'Team',exact:true}).waitFor();await layout(page,true);
  assert.equal((await f.identity()).sentinel,identity.sentinel);assert.equal(state.documents,documents);assert.equal((await f.identity()).logos,identity.logos);
