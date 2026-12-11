@@ -18,6 +18,7 @@ export default function Page(){
   const [busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null),[status,setStatus]=useState("");
   const emailRef=useRef<HTMLInputElement>(null);
   const titleRef=useRef<HTMLHeadingElement>(null);
+  const errorRef=useRef<HTMLDivElement>(null);
   const restoreFocus=useRef(false);
   const setup=mode==="setup";
   useEffect(()=>{
@@ -37,6 +38,9 @@ export default function Page(){
     restoreFocus.current=false;
     titleRef.current?.focus();
   },[mode,code]);
+  useEffect(()=>{
+    if(error&&setup)errorRef.current?.focus();
+  },[error,setup]);
   function toggle(next:typeof mode){restoreFocus.current=true;setMode(current=>current===next?"login":next);setCode("");setError(null);setStatus("");}
 
   return <AuthFrame footerLeading={<Link className="auth-link" href="/settings">Setup Guide →</Link>}>
@@ -85,7 +89,7 @@ export default function Page(){
             </div>
             <Input id="password" type="password" autoComplete={mode==="login"?"current-password":"new-password"} minLength={mode==="login"?undefined:12} maxLength={128} required value={password} onChange={e=>setPassword(e.target.value)}/>
           </div>}
-          <ErrorNotice error={error}/>
+          {error&&<div className="auth-error" ref={errorRef} tabIndex={-1}><ErrorNotice error={error}/></div>}
           {status&&<p role="status" className="text-sm">{status}</p>}
           <Button size="lg" disabled={busy}>{busy?"Checking…":setup?(code?"Create company and admin":"Send sign-in link"):mode==="staff"?"Continue with work email":"Sign in"}</Button>
         </form>
