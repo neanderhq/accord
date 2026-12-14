@@ -66,6 +66,59 @@ before(async()=>{
 after(async()=>{await getPool().end();});
 const sender=()=>users["a:sender"],admin=()=>users["a:admin"];
 async function denied(action:Promise<unknown>,code:string){await assert.rejects(action,(e:unknown)=>(e as {code?:string})?.code===code);}
+
+test("backup route stops reading batches at the byte budget and preserves scoped exports",async context=>{
+  const companyId = admin().companyId, otherCompanyId = users["b:admin"].companyId;
+  const pool = getPool();
+  const contacts = await pool.query<{id:string}>(
+    `INSERT INTO contacts(company_id,name,email)
+     SELECT $1,$2,'backup-' || n || '@qa.test' FROM generate_series(1,128) AS n RETURNING id`,
+    [companyId,"É".repeat(80)],
+  );
+  await pool.query("INSERT INTO contacts(company_id,name,email) VALUES($1,'Other company','backup@qa.test')",[otherCompanyId]);
+  const cookie = await signIn(admin());
+  const request = () => manageResourceRoute(new Request(origin+"/api/manage/backup",{headers:{cookie}}),
+    {params:Promise.resolve({resource:"backup"})});
+
+  let currentTable: string | undefined;
+  let contactBatches = 0;
+  const query = Client.prototype.query;
+  context.mock.method(Client.prototype,"query",function(this:Client, statement:unknown, ...args:unknown[]) {
+    if (typeof statement === "string") {
+      if (statement.startsWith("DECLARE backup_rows")) currentTable = statement.match(/FROM "([^"]+)"/)?.[1];
+      if (currentTable === "contacts" && statement.startsWith("FETCH FORWARD")) contactBatches++;
+    }
+    return Reflect.apply(query,this,[statement,...args]);
+  });
+
+  const envKeys = ["NODE_ENV","ACCORD_BACKUP_TEST_BUDGET_BYTES"];
+  const saved = envKeys.map(key => process.env[key]);
+  try {
+    Object.assign(process.env,{NODE_ENV:"test",ACCORD_BACKUP_TEST_BUDGET_BYTES:String(10 * 1024)});
+    const rejected = await request();
+    assert.equal(rejected.status,413);
+    assert.equal((await rejected.json()).code,"BACKUP_LIMIT");
+    assert.equal(currentTable,"contacts");
+    const rejectedBatches = contactBatches;
+    assert.equal(rejectedBatches,2);
+
+    process.env.ACCORD_BACKUP_TEST_BUDGET_BYTES = String(64 * 1024);
+    contactBatches = 0;
+    const accepted = await request();
+    assert.equal(accepted.status,200);
+    assert.ok(contactBatches > rejectedBatches);
+    const backup = await accepted.json();
+    assert.equal(backup.companyId,companyId);
+    assert.deepEqual(backup.tables.contacts.map((row:{id:string})=>row.id).sort(),contacts.rows.map(row=>row.id).sort());
+    assert.equal(backup.sha256,hash(JSON.stringify(backup.tables)));
+  } finally {
+    envKeys.forEach((key,i)=>{
+      if (saved[i] === undefined) delete process.env[key];
+      else process.env[key] = saved[i];
+    });
+  }
+});
+
 async function makeDraft(mode:"parallel"|"sequential",codes=false,owner=sender(),firstDocument={name:"Agreement.pdf",bytes:portrait}) {
  let e=await workflow.createEnvelope(owner,`Synthetic ${mode} two PDFs / two recipients`);
  e=await workflow.uploadDocument(owner,e.id,e.version,firstDocument.name,firstDocument.bytes);

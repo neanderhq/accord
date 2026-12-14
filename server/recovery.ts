@@ -16,7 +16,41 @@ const scopes:Record<Table,string>={companies:'id=$1','user':'id IN (SELECT user_
   published_signing_links:'company_id=$1',
   signing_link_claims:'link_id IN (SELECT id FROM published_signing_links WHERE company_id=$1)',
 };
-export async function backupExport(p:Principal):Promise<CompanyBackup>{return transaction(async c=>{await c.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');const m=await member(c,p);if(m.role!=='admin')fail(403,'ADMIN_REQUIRED','Only administrators can export recovery data.');const data={} as Record<Table,any[]>;for(const t of tables)data[t]=(await c.query(`SELECT to_jsonb(t) AS row FROM "${t}" t WHERE ${scopes[t]} ORDER BY 1::text`,[p.companyId])).rows.map(r=>r.row).sort((a,b)=>String(a.id??a.envelope_id??a.company_id).localeCompare(String(b.id??b.envelope_id??b.company_id)));const bytes=JSON.stringify(data);if(Buffer.byteLength(bytes)>64*1024*1024)fail(413,'BACKUP_LIMIT','Content export exceeds 64 MB. Use the managed database backup facility.');await audit(c,{company_id:p.companyId},p,'recovery_exported',{tables:tables.length,sha256:hash(bytes)});return {format:'team-esign-content-v1',companyId:p.companyId,createdAt:new Date().toISOString(),tables:data,sha256:hash(bytes),notice:'Confidential content export; excludes passwords, sessions and platform configuration. Keep the stable encryption secret separately. Full disaster recovery requires managed database facilities.'};});}
+const backupByteBudget = 64 * 1024 * 1024;
+
+export async function backupExport(p:Principal):Promise<CompanyBackup> {
+  const testBudget = process.env.NODE_ENV === 'test' ? Number(process.env.ACCORD_BACKUP_TEST_BUDGET_BYTES) : NaN;
+  const budget = Number.isSafeInteger(testBudget) && testBudget > 0 ? Math.min(testBudget, backupByteBudget) : backupByteBudget;
+  return transaction(async c => {
+    await c.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+    const m = await member(c,p);
+    if(m.role!=='admin')fail(403,'ADMIN_REQUIRED','Only administrators can export recovery data.');
+
+    const data = Object.fromEntries(tables.map(t => [t, []])) as CompanyBackup['tables'];
+    // The empty tables object accounts for every key, bracket, and table separator.
+    let remaining = budget - Buffer.byteLength(JSON.stringify(data));
+    for (const t of tables) {
+      // Fetch binary-bearing rows individually to keep the transient batch small.
+      const batchSize = t === 'documents' || t === 'source_files' || t === 'outputs' ? 1 : 16;
+      await c.query(`DECLARE backup_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t) AS row FROM "${t}" t WHERE ${scopes[t]}`,[p.companyId]);
+      const rows = data[t];
+      for (;;) {
+        const batch = (await c.query(`FETCH FORWARD ${batchSize} FROM backup_rows`)).rows;
+        for (const {row} of batch) {
+          remaining -= Buffer.byteLength(JSON.stringify(row)) + (rows.length ? 1 : 0);
+          if (remaining < 0) fail(413,'BACKUP_LIMIT','Content export exceeds 64 MB. Use the managed database backup facility.');
+          rows.push(row);
+        }
+        if (batch.length < batchSize) break;
+      }
+      await c.query('CLOSE backup_rows');
+      rows.sort((a,b)=>String(a.id??a.envelope_id??a.company_id).localeCompare(String(b.id??b.envelope_id??b.company_id)));
+    }
+    const sha256 = hash(JSON.stringify(data));
+    await audit(c,{company_id:p.companyId},p,'recovery_exported',{tables:tables.length,sha256});
+    return {format:'team-esign-content-v1',companyId:p.companyId,createdAt:new Date().toISOString(),tables:data,sha256,notice:'Confidential content export; excludes passwords, sessions and platform configuration. Keep the stable encryption secret separately. Full disaster recovery requires managed database facilities.'};
+  });
+}
 function verifyBytes(data:CompanyBackup){for(const d of data.tables.documents){const b=Buffer.from(d.original.slice(2),'hex'),s=Buffer.from(d.signing.slice(2),'hex');if(hash(b)!==d.sha256||hash(s)!==d.sha256||b.length!==d.size)throw new Error('Document integrity mismatch');}for(const o of data.tables.outputs)if(hash(Buffer.from(o.bytes.slice(2),'hex'))!==o.sha256)throw new Error('Output integrity mismatch');for(const s of data.tables.source_files)if(hash(Buffer.from(s.bytes.slice(2),'hex'))!==s.sha256)throw new Error('Source integrity mismatch');}
 // Development-only verifier: restores into an isolated schema in a transaction,
 // validates real rows and constraints, then rolls back ONLY its own schema.
