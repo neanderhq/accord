@@ -1087,6 +1087,51 @@ test("public start verifies one private envelope per mailbox proof and respects 
   assert.equal(b.tables.completion_copies.length,0);
 });
 
+test("template reuse, bulk confirmation and public redemption reject a deleted source without copying files",async()=>{
+  const docx={name:"Synthetic template.docx",bytes:await realDocx("Synthetic template source")};
+  const {template,envelope,signer}=await oneSignerTemplate(sender(),docx);
+  const templateId=template.id;
+  const csv="name,email\nAvery Morgan,deleted-template-batch@client.test";
+  const {fingerprint}=await bulkPreview(sender(),{templateId,csv});
+  assert.ok(fingerprint);
+  const link=(await managePublication(admin(),{action:"publish",templateId,title:"Synthetic template signing link"}))
+    .find(publication=>publication.template_id===templateId);
+  assert.ok(link);
+  const {receipt}=await requestSigningVerification(link.id,{name:"Synthetic signer",email:"deleted-template-intake@client.test"},{});
+  const {token}=await claimToken(receipt);
+
+  const totals=async()=>(await getPool().query(
+    `SELECT count(DISTINCT e.id)::int AS envelopes,count(d.id)::int AS documents,count(s.document_id)::int AS sources
+     FROM envelopes e LEFT JOIN documents d ON d.envelope_id=e.id
+     LEFT JOIN source_files s ON s.document_id=d.id WHERE e.company_id=$1`,
+    [sender().companyId],
+  )).rows[0];
+  const before=await totals();
+  await f.lifecycle(admin(),{envelopeId:envelope.id,action:"delete",reason:"Synthetic source deletion"});
+
+  await denied(f.useTemplate(sender(),{
+    templateId,title:"Synthetic template reuse",
+    assignments:[{roleId:signer.id,name:"Synthetic signer",email:"deleted-template-reuse@client.test"}],
+  }),"TEMPLATE_UNAVAILABLE");
+  await denied(bulkConfirm(sender(),{templateId,csv,fingerprint,requestKey:randomUUID()}),"TEMPLATE_UNAVAILABLE");
+  await denied(redeemSigningVerification(token,{}),"SIGNING_LINK_CLOSED");
+  assert.deepEqual(await totals(),before);
+  const claim=(await getPool().query("SELECT used_at,envelope_id FROM signing_link_claims WHERE id=$1",[receipt])).rows[0];
+  assert.deepEqual(claim,{used_at:null,envelope_id:null});
+});
+
+test("draft copy accepts documents only from its source envelope",async()=>{
+  const source=await oneSignerTemplate();
+  const other=await makeDraft("parallel");
+  const title=`Synthetic scoped copy ${randomUUID()}`;
+  const assignments=[{roleId:source.signer.id,name:"Synthetic signer",email:"scoped-copy@client.test",order:1}];
+  // A document returned for the copy must be owned by the specified source.
+  await denied(transaction(c=>f.copyTemplateDraft(c,source.owner,source.envelope.id,title,{
+    routing:"parallel",documents:[other.e.documents[0].id],fields:[],
+  },assignments)),"SOURCE_INVALID");
+  assert.equal((await getPool().query("SELECT id FROM envelopes WHERE company_id=$1 AND title=$2",[source.owner.companyId,title])).rowCount,0);
+});
+
 test("public signing redemptions share company storage and respect verified mailbox limits",async()=>{
   const publisher=users["b:admin"];
   const docx={name:"Synthetic.docx",bytes:await realDocx("Synthetic intake fixture")};

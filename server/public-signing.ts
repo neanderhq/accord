@@ -5,7 +5,7 @@ import { mailConfigured, publicOrigin, queueMail } from "./automation";
 import { hash, newToken } from "./crypto";
 import { getPool, transaction } from "./db";
 import { AppError, fail } from "./errors";
-import { consumeLimit, copyDraft } from "./features";
+import { consumeLimit, copyTemplateDraft } from "./features";
 import { deliveryStatus, externalRecipient, singleSignerTemplate } from "./template-send";
 import { audit, freezeDraft, member, type Principal } from "./workflow";
 
@@ -386,7 +386,7 @@ export async function redeemSigningVerification(input:string,visitor:Visitor,lim
     )).rows[0];
     if(Number(storage.bytes)+template.bytes>companyBytes)fail(409,"SIGNING_STORAGE_LIMIT","This signing link has reached its workspace storage limit. Contact the sender.");
     // The copied rows and used claim account for this reservation when the transaction commits.
-    const e=await copyDraft(c,p,link.title,template.snapshot,[{
+    const e=await copyTemplateDraft(c,p,template.sourceEnvelopeId,link.title,template.snapshot,[{
       roleId:template.role.recipientId,order:template.role.order,name:claim.name,email:claim.email,
     }]);
     const token=newToken();
