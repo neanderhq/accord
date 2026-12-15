@@ -7,7 +7,7 @@ import { hash } from "./crypto";
 import { transaction } from "./db";
 import { fail } from "./errors";
 import { copyDraft, templateAccess } from "./features";
-import { audit, freezeDraft, member, type Principal } from "./workflow";
+import { audit, envelopeReadFilter, freezeDraft, member, type Principal } from "./workflow";
 
 const maxCopies = 25;
 const maxCsvBytes = 64 * 1024;
@@ -109,8 +109,10 @@ async function batchHistory(c: PoolClient, p: Principal, role: string, batchId?:
   const entries = (await c.query<{batch_id:string;row_number:number;envelope_id:string;state:string;name:string;email:string;delivery:string|null}>(
     `SELECT x.batch_id,x.row_number,e.id AS envelope_id,e.state,r.name,r.email,j.status AS delivery
       FROM bulk_send_entries x JOIN envelopes e ON e.id=x.envelope_id JOIN recipients r ON r.envelope_id=e.id
+      LEFT JOIN envelope_lifecycle l ON l.envelope_id=e.id
       LEFT JOIN delivery_jobs j ON j.event_key='signing_request:'||e.id||':'||r.id||':initial'
-      WHERE x.batch_id=ANY($1::uuid[]) ORDER BY x.row_number`, [batches.map(b=>b.id)],
+      WHERE ${envelopeReadFilter} AND x.batch_id=ANY($4::uuid[]) ORDER BY x.row_number`,
+    [p.companyId,p.userId,role,batches.map(b=>b.id)],
   )).rows;
   return batches.map(batch => ({
     ...batch, entries: entries.filter(row=>row.batch_id===batch.id).map(row=>({...row,delivery:deliveryStatus(row.delivery)})),

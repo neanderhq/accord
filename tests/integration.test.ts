@@ -632,6 +632,43 @@ test("bulk preflight is bounded and stale-safe, and a confirmed roster is atomic
   await denied(workflow.signingDocument({token},otherId),"NOT_FOUND");
 });
 
+test("bulk history and confirmation replay honor current envelope read access",async()=>{
+  const {template}=await oneSignerTemplate();
+  const csv="name,email\nAvery Morgan,avery-batch@client.test\nJordan Lee,jordan-batch@client.test\nTaylor Hart,taylor-batch@client.test";
+  const {fingerprint}=await bulkPreview(sender(),{templateId:template.id,csv});
+  const request={templateId:template.id,csv,fingerprint,requestKey:randomUUID()};
+  const batch=await bulkConfirm(sender(),request);
+  assert.equal(batch.entries.length,3);
+  const [reassigned,deleted,retained]=batch.entries;
+  const newOwner=users["a:other-sender"];
+
+  // Model a reassignment while keeping the original batch owner active.
+  await getPool().query("UPDATE envelopes SET owner_id=$1 WHERE id=$2",[newOwner.userId,reassigned.envelope_id]);
+  const envelope=await workflow.getEnvelope(sender(),deleted.envelope_id);
+  await workflow.voidEnvelope(sender(),envelope.id,{version:envelope.version,reason:"Synthetic bulk test"});
+  await f.lifecycle(admin(),{envelopeId:envelope.id,action:"delete",reason:"Synthetic bulk test"});
+
+  const entryIds=(record:typeof batch)=>record.entries.map(entry=>entry.envelope_id);
+  const historyBatch=async(p:Principal)=>{
+    const record=(await bulkHistory(p)).find(record=>record.id===batch.id);
+    assert.ok(record);
+    return record;
+  };
+  const assertSenderEntries=async(expected:string[])=>{
+    assert.deepEqual(entryIds(await historyBatch(sender())),expected);
+    const replay=await bulkConfirm(sender(),request);
+    assert.equal(replay.id,batch.id);
+    assert.deepEqual(entryIds(replay),expected);
+  };
+
+  await assertSenderEntries([retained.envelope_id]);
+  assert.deepEqual(entryIds(await historyBatch(admin())),entryIds(batch));
+  await workflow.shareEnvelope(newOwner,reassigned.envelope_id,sender().userId);
+  await assertSenderEntries([reassigned.envelope_id,retained.envelope_id]);
+  await f.revokeShare(newOwner,reassigned.envelope_id,sender().userId);
+  await assertSenderEntries([retained.envelope_id]);
+});
+
 test("one PDF-only completion copy is issued, checked, revoked and renewed without signing authority",async()=>{
   const fixture=await makeDraft("sequential",true);
   const {e,owner,rs}=fixture;

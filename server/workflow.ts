@@ -54,12 +54,19 @@ export async function details(c:PoolClient,e:Envelope) {
   const lifecycle=(await c.query("SELECT * FROM envelope_lifecycle WHERE envelope_id=$1",[e.id])).rows[0]??null;
   return {...e,lifecycle,documents:docs,recipients:rs,events,outputs:outs,deliveries};
 }
+export const envelopeReadFilter = `e.company_id=$1
+  AND (l.deleted_at IS NULL OR $3='admin')
+  AND ($3='admin' OR e.owner_id=$2 OR EXISTS(
+    SELECT 1 FROM envelope_shares s WHERE s.envelope_id=e.id AND s.user_id=$2
+  ))`;
+
 export async function workspace(p:Principal) {return transaction(async c=>{
   const m=await member(c,p);
   const company=(await c.query("SELECT id,name FROM companies WHERE id=$1",[p.companyId])).rows[0];
   const envelopes=(await c.query(`SELECT e.*,l.archived_at,l.deleted_at,u.name AS owner_name,(SELECT count(*)::int FROM documents d WHERE d.envelope_id=e.id) AS document_count,
     (SELECT jsonb_agg(jsonb_build_object('name',r.name,'email',r.email,'status',r.status) ORDER BY r.routing_order) FROM recipients r WHERE r.envelope_id=e.id) AS recipients
-    FROM envelopes e JOIN "user" u ON u.id=e.owner_id LEFT JOIN envelope_lifecycle l ON l.envelope_id=e.id WHERE e.company_id=$1 AND (l.deleted_at IS NULL OR $3='admin') AND ($3='admin' OR e.owner_id=$2 OR EXISTS(SELECT 1 FROM envelope_shares s WHERE s.envelope_id=e.id AND s.user_id=$2)) ORDER BY e.created_at DESC`,[p.companyId,p.userId,m.role])).rows;
+    FROM envelopes e JOIN "user" u ON u.id=e.owner_id LEFT JOIN envelope_lifecycle l ON l.envelope_id=e.id
+    WHERE ${envelopeReadFilter} ORDER BY e.created_at DESC`,[p.companyId,p.userId,m.role])).rows;
   return {company,role:m.role,userId:p.userId,envelopes,verificationOnly:!mailConfigured(),developmentLinks:process.env.NODE_ENV!=="production"&&process.env.DEV_VERIFICATION_LINKS==="1"};
 });}
 export async function createEnvelope(p:Principal,title:string) {return transaction(async c=>{await member(c,p,true);const e=(await c.query("INSERT INTO envelopes(company_id,owner_id,title) VALUES($1,$2,$3) RETURNING *",[p.companyId,p.userId,z.string().trim().min(1).max(160).parse(title)])).rows[0];await audit(c,e,p,"draft_created");return details(c,e);});}
