@@ -78,6 +78,13 @@
       "when": 1797370800000,
       "tag": "0010_request_limits_window_start",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797370800001,
+      "tag": "0011_public_verification_mail",
+      "breakpoints": true
     }
   ]
 }

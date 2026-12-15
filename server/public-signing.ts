@@ -6,6 +6,7 @@ import { hash, newToken } from "./crypto";
 import { getPool, transaction } from "./db";
 import { AppError, fail } from "./errors";
 import { consumeLimit, copyTemplateDraft } from "./features";
+import { checkPublicVerificationCapacity, publicVerificationKind } from "./public-verification-mail";
 import { deliveryStatus, externalRecipient, singleSignerTemplate } from "./template-send";
 import { audit, freezeDraft, member, type Principal } from "./workflow";
 
@@ -307,8 +308,9 @@ export async function requestSigningVerification(input:string,body:unknown,visit
        WHERE a.link_id=$1 AND a.email=$2 AND a.used_at IS NULL AND a.cancelled_at IS NULL
          AND a.expires_at>clock_timestamp()`,[id,v.email],
     )).rows[0];
+    if(pending&&(pending.id!==v.retryReceipt||pending.status!=="failed"))return {status:synthetic?"verification_only":"pending"};
+    await checkPublicVerificationCapacity(c,link.company_id);
     if(pending){
-      if(pending.id!==v.retryReceipt||pending.status!=="failed")return {status:synthetic?"verification_only":"pending"};
       await c.query("UPDATE signing_link_claims SET cancelled_at=clock_timestamp() WHERE id=$1",[pending.id]);
     }
     const token=newToken(),digest=hash(token);
@@ -317,7 +319,7 @@ export async function requestSigningVerification(input:string,body:unknown,visit
         VALUES($1,$2,$3,$4,clock_timestamp()+interval '15 minutes') RETURNING id`,[id,v.name,v.email,digest],
     )).rows[0];
     const actionUrl=`${publicOrigin()}/start/verify/${token}`;
-    await queueMail(c,{companyId:link.company_id,kind:"signing_start_verification",
+    await queueMail(c,{companyId:link.company_id,kind:publicVerificationKind,
       key:`signing-start:${claim.id}`,email:v.email,tokenHash:digest,signingClaimId:claim.id,
       subject:"Verify your email to start signing",
       text:`Confirm your email within 15 minutes: ${actionUrl}`,actionUrl});
