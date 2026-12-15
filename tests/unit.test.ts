@@ -787,6 +787,59 @@ test('DOCX conversion keeps spaces between runs, merged-cell widths, list marker
   await assert.rejects(convertDocx(greek), /DOCX_INVALID|cannot be safely converted/, 'other scripts are refused, never silently dropped');
 });
 
+test('DOCX rejects invalid numbering and table dimensions before creating a PDF', async t => {
+  const { zipSync, strToU8 } = await import('fflate');
+  const { convertDocx } = await import('../server/docx');
+  const { PDFDocument } = await import('pdf-lib');
+  const create = t.mock.method(PDFDocument, 'create');
+  const files = (body: string, numbering = '<w:numbering/>') => Buffer.from(zipSync({
+    '[Content_Types].xml': strToU8('<Types/>'),
+    'word/document.xml': strToU8('<w:document><w:body>' + body + '</w:body></w:document>'),
+    'word/numbering.xml': strToU8(numbering),
+  }));
+  const text = '<w:r><w:t>Fictional agreement</w:t></w:r>';
+  const listed = '<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr>' + text + '</w:p>';
+  const numbering = (start: string, override = '') => '<w:numbering><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="' +
+    start + '"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/>' + override + '</w:num></w:numbering>';
+  const cell = (span: string) => '<w:tc><w:tcPr><w:gridSpan w:val="' + span + '"/></w:tcPr><w:p>' + text + '</w:p></w:tc>';
+  const table = (row: string) => '<w:tbl><w:tr>' + row + '</w:tr></w:tbl>';
+  const invalid = [
+    files(listed, numbering('1.5')),
+    files(listed, numbering('1', '<w:lvlOverride w:ilvl="0"><w:startOverride w:val="-1"/></w:lvlOverride>')),
+    files(listed.repeat(2), numbering('100000')),
+    files(table(cell('1.5'))),
+    files(table(cell('32') + cell('32'))),
+    files('<w:p><w:r><w:t>' + 'a'.repeat(200_001) + '</w:t></w:r></w:p>'),
+  ];
+  for (const input of invalid) {
+    await assert.rejects(convertDocx(input), { status: 400, code: 'DOCX_INVALID' });
+  }
+  assert.equal(create.mock.callCount(), 0);
+});
+
+test('DOCX stops when the conversion deadline expires and accepts the next upload', async t => {
+  const { zipSync, strToU8 } = await import('fflate');
+  const { convertDocx } = await import('../server/docx');
+  const { PDFDocument } = await import('pdf-lib');
+  const bytes = Buffer.from(zipSync({
+    '[Content_Types].xml': strToU8('<Types/>'),
+    'word/document.xml': strToU8('<w:document><w:body><w:p><w:r><w:t>Fictional agreement</w:t></w:r></w:p></w:body></w:document>'),
+  }));
+  let time = 0;
+  const clock = t.mock.method(performance, 'now', () => time);
+  const createPdf = PDFDocument.create;
+  const create = t.mock.method(PDFDocument, 'create', async () => {
+    const pdf = await createPdf();
+    time += 10_000;
+    return pdf;
+  });
+  await assert.rejects(convertDocx(bytes), { status: 400, code: 'DOCX_INVALID' });
+  assert.equal(create.mock.callCount(), 1);
+  create.mock.restore();
+  clock.mock.restore();
+  assert.ok((await convertDocx(bytes)).bytes.length > 0);
+});
+
 test('typed signing values accept Western European characters and refuse other scripts', async () => {
   const { valuesInput } = await import('../lib/model');
   assert.ok(valuesInput.safeParse({ name: 'Jos\u00e9 Garc\u00eda', text: 'Niccol\u00f2 \u2013 \u20ac 1.000' }).success, 'accented names and euro sign are accepted');

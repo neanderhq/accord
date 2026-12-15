@@ -460,6 +460,18 @@ test("recipient document IDs and completion output IDs cannot cross envelopes; r
  const f=await sent("parallel"),other=await sent("parallel");await denied(workflow.signingDocument(f.access[0],other.e.documents[0].id),"NOT_FOUND");
  const a:Access={...f.access[0],ip:"synthetic-rate-limit"},key="token:"+hash(a.token);await getPool().query("INSERT INTO request_limits(key,count) VALUES($1,120) ON CONFLICT(key) DO UPDATE SET count=120,window_start=now()",[key]);await denied(workflow.signingView(a),"RATE_LIMIT");assert.ok((await getPool().query("SELECT count FROM request_limits WHERE key=$1",[key])).rows[0].count>120);
 });
+test("DOCX uploads check write access, draft state and version before conversion",async()=>{
+ const {e,owner}=await makeDraft("parallel");
+ // An empty input would fail immediately if the converter were called.
+ const upload=(p:Principal,version=e.version)=>workflow.uploadDocument(p,e.id,version,"Synthetic.docx",Buffer.alloc(0));
+ await denied(upload(users["a:read-only"]),"READ_ONLY");
+ await denied(upload(users["a:other-sender"]),"NOT_FOUND");
+ await denied(upload(users["b:admin"]),"NOT_FOUND");
+ await denied(upload(owner,e.version-1),"VERSION_CONFLICT");
+ await denied(upload(owner),"DOCX_INVALID");
+ await workflow.sendEnvelope(owner,e.id,{version:e.version,confirmed:true,expiresInDays:7});
+ await denied(upload(owner,e.version+1),"FROZEN");
+});
 test("STEP 2 features: contact import, reusable template, real DOCX conversion, drawing and all six field types",async()=>{
  const contactSuffix=randomUUID().slice(0,8),csvText=`name,email\r\nAvery Morgan,avery${contactSuffix}@contact.test\r\nAvery Morgan,avery${contactSuffix}@contact.test\r\nBad Name,bad-email\r\nJordan Lee,jordan${contactSuffix}@contact.test`;
  const imported=await f.importContacts(sender(),csvText);assert.equal(imported.imported,2);assert.deepEqual(imported.errors,[{row:3,error:"Duplicate in CSV"},{row:4,error:"Invalid name/email or column count"}]);

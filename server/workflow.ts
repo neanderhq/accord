@@ -65,10 +65,20 @@ export async function workspace(p:Principal) {return transaction(async c=>{
 export async function createEnvelope(p:Principal,title:string) {return transaction(async c=>{await member(c,p,true);const e=(await c.query("INSERT INTO envelopes(company_id,owner_id,title) VALUES($1,$2,$3) RETURNING *",[p.companyId,p.userId,z.string().trim().min(1).max(160).parse(title)])).rows[0];await audit(c,e,p,"draft_created");return details(c,e);});}
 export async function getEnvelope(p:Principal,envelopeId:string) {return transaction(async c=>details(c,await envelope(c,p,envelopeId)));}
 export async function uploadDocument(p:Principal,envelopeId:string,version:number,name:string,bytes:Buffer) {
-  const source=name.toLowerCase().endsWith(".docx")?Buffer.from(bytes):null;
-  let converter="";if(source){const converted=await convertDocx(source);bytes=converted.bytes;converter=converted.converter;}
-  else if(!name.toLowerCase().endsWith(".pdf")) fail(400,"PDF_ONLY","Upload PDF or DOCX.");
-  const sourceName=name; if(source)name=name.replace(/\.docx$/i,".pdf");
+  const extension=name.toLowerCase();
+  const isDocx=extension.endsWith(".docx");
+  if(!isDocx && !extension.endsWith(".pdf")) fail(400,"PDF_ONLY","Upload PDF or DOCX.");
+  // Release the locks before parsing the upload; the save transaction takes them again.
+  if(isDocx) await transaction(async c=>draft(await envelope(c,p,envelopeId,true),version));
+  const source=isDocx?Buffer.from(bytes):null;
+  const sourceName=name;
+  let converter="";
+  if(source){
+    const converted=await convertDocx(source);
+    bytes=converted.bytes;
+    converter=converted.converter;
+    name=name.replace(/\.docx$/i,".pdf");
+  }
   const meta=await inspectPdf(bytes);
   return transaction(async c=>{const e=await envelope(c,p,envelopeId,true);draft(e,version);
     const total=(await c.query("SELECT count(*)::int AS n,coalesce(sum(size),0)::int AS bytes FROM documents WHERE envelope_id=$1",[e.id])).rows[0];
