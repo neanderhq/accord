@@ -148,6 +148,67 @@ test("native login preserves legacy owner ID and denies tampered, revoked and cr
  const signedOut=await signOutRoute(new Request(origin+"/api/auth/managed",{method:"DELETE",headers:{cookie,origin}}));
  assert.equal(signedOut.status,200);assert.equal((await workspace(cookie)).status,401);
 });
+test("managed sign-in limits one client without spending another client's allowance",async(context)=>{
+ const previousProxyTrust=process.env.TRUST_PROXY_IP;
+ const pool=getPool();
+ const limited="192.0.2.31",fresh="192.0.2.32";
+ const limitedKey=hash(`managed-session:client:${limited}`);
+ const freshKey=hash(`managed-session:client:${fresh}`);
+ const capacityKey=hash("managed-session:capacity");
+ const tenant=process.env.NEANDER_AUTH_TENANT_ID!;
+ const limitedUser=users["a:second-admin"],freshUser=users["b:read-only"];
+ const [limitedUid,freshUid]=await Promise.all(
+  [limitedUser,freshUser].map(async user=>(await tenantAuth().getUserByEmail(user.email)).uid),
+ );
+ const [limitedIdentityKey,freshIdentityKey]=[limitedUid,freshUid].map(uid=>
+  hash(`managed-session:identity:${JSON.stringify([tenant,uid])}`));
+ const tenantKey=hash(`managed-session:tenant:${tenant}`);
+ const seedLimit=(key:string,count:number)=>pool.query(
+  "INSERT INTO request_limits(key,count) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET count=EXCLUDED.count,window_start=clock_timestamp()",
+  [key,count],
+ );
+ context.after(async()=>{
+  if(previousProxyTrust===undefined) delete process.env.TRUST_PROXY_IP;
+  else process.env.TRUST_PROXY_IP=previousProxyTrust;
+  await pool.query("DELETE FROM request_limits WHERE key=ANY($1::text[])",
+   [[limitedKey,freshKey,capacityKey,limitedIdentityKey,freshIdentityKey,tenantKey]]);
+ });
+ const post=(idToken:string,forwardedFor:string)=>staffSignInRoute(new Request(origin+"/api/auth/managed",{
+  method:"POST",headers:{origin,"content-type":"application/json","x-forwarded-for":forwardedFor},
+  body:JSON.stringify({idToken}),
+ }));
+ const limitedToken=await nativeToken(process.env,limitedUser.email,password);
+ const freshToken=await nativeToken(process.env,freshUser.email,password);
+ process.env.TRUST_PROXY_IP="1";
+ await seedLimit(limitedKey,60);
+ await seedLimit(capacityKey,599);
+ const deniedClient=await post(limitedToken,`${fresh}, ${limited}`);
+ assert.equal(deniedClient.status,429);
+ assert.equal((await deniedClient.json()).code,"RATE_LIMIT");
+ assert.equal(deniedClient.headers.has("Set-Cookie"),false);
+ const allowed=await post(freshToken,`${limited}, ${fresh}`);
+ assert.equal(allowed.status,200,await allowed.clone().text());
+ const sessionCookie=allowed.headers.getSetCookie()[0].split(";")[0];
+ const workspace=await workspaceRoute(new Request(origin+"/api/workspace",{headers:{cookie:sessionCookie}}));
+ assert.equal(workspace.status,200);
+ assert.equal((await workspace.json()).userId,freshUser.userId);
+ const deniedCapacity=await post(freshToken,fresh);
+ assert.equal(deniedCapacity.status,429);
+ assert.equal(deniedCapacity.headers.has("Set-Cookie"),false);
+
+ await seedLimit(capacityKey,0);
+ await seedLimit(freshIdentityKey,20);
+ await seedLimit(tenantKey,299);
+ const deniedIdentity=await post(freshToken,fresh);
+ assert.equal(deniedIdentity.status,429);
+ assert.equal(deniedIdentity.headers.has("Set-Cookie"),false);
+ delete process.env.TRUST_PROXY_IP;
+ const allowedWithoutTrust=await post(limitedToken,limited);
+ assert.equal(allowedWithoutTrust.status,200,await allowedWithoutTrust.clone().text());
+ const deniedTenant=await post(limitedToken,fresh);
+ assert.equal(deniedTenant.status,429);
+ assert.equal(deniedTenant.headers.has("Set-Cookie"),false);
+});
 test("two PDFs / two recipients: sequential turn, codes, explicit consent, required fields, immutable originals and real output hashes",async()=>{
  const f=await sent("sequential",true);
  const sharedWith=users["a:read-only"].userId;
