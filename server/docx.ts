@@ -1,5 +1,5 @@
 import { dirname, resolve } from "node:path";
-import { Worker } from "node:worker_threads";
+import type { Worker } from "node:worker_threads";
 import { DOCX_NOTICE } from "../lib/model";
 import { AppError, fail } from "./errors";
 
@@ -34,7 +34,9 @@ export function createDocxConverter(entry: () => string | URL = workerEntry, dea
     try {
       let worker: Worker;
       try {
-        worker = new Worker(entry(), {
+        // Resolve the constructor in Node so Turbopack leaves the separately built worker alone.
+        const threads = process.getBuiltinModule("node:worker_threads") as typeof import("node:worker_threads");
+        worker = new threads.Worker(entry(), {
           workerData: bytes,
           execArgv: [],
           resourceLimits: { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 16, stackSizeMb: 4 },
