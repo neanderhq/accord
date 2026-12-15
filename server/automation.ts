@@ -22,7 +22,7 @@ export function publicOrigin(){
  }
  return url.origin;
 }
-export async function queueMail(c:PoolClient,v:{companyId:string;envelopeId?:string;recipientId?:string;kind:string;key:string;email:string;subject:string;text:string;actionUrl?:string;tokenHash?:string;actionTokenId?:string;signingClaimId?:string}) {
+export async function queueMail(c:PoolClient,v:{companyId:string;envelopeId?:string;recipientId?:string;senderUserId?:string;kind:string;key:string;email:string;subject:string;text:string;actionUrl?:string;tokenHash?:string;actionTokenId?:string;signingClaimId?:string}) {
  // Returns true only when a new job was queued (the event key dedupes repeats).
  return ((await c.query("INSERT INTO delivery_jobs(company_id,envelope_id,recipient_id,kind,event_key,payload) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(event_key) DO NOTHING",[v.companyId,v.envelopeId??null,v.recipientId??null,v.kind,v.key,seal(v)])).rowCount??0)>0;
 }
@@ -54,10 +54,12 @@ export async function queueStatus(c:PoolClient,e:any,event:string,eventId:string
  const s=(await c.query('SELECT * FROM company_settings WHERE company_id=$1',[e.company_id])).rows[0];
  if(s?.webhook_url&&s.webhook_secret){const payload=JSON.stringify({id:eventId,type:event==='sent_verification_only'?'sent':event,envelopeId:e.id,companyId:e.company_id,occurredAt:new Date().toISOString()});await c.query('INSERT INTO webhook_events(id,company_id,envelope_id,event,payload,endpoint,secret) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING',[eventId,e.company_id,e.id,event,payload,s.webhook_url,s.webhook_secret]);}
  if(['signed','completed','declined','voided','expired'].includes(event)) {
-  const owner=(await c.query('SELECT u.email FROM envelopes e JOIN "user" u ON u.id=e.owner_id WHERE e.id=$1',[e.id])).rows[0];
+  const owner=(await c.query<{id:string;email:string}>(`SELECT u.id,u.email FROM envelopes e
+    JOIN memberships m ON m.company_id=e.company_id AND m.user_id=e.owner_id AND m.active
+    JOIN "user" u ON u.id=m.user_id WHERE e.id=$1 AND e.company_id=$2`,[e.id,e.company_id])).rows[0];
   if(owner){
    const actionUrl=`${publicOrigin()}/envelopes/${e.id}`;
-   await queueMail(c,{companyId:e.company_id,envelopeId:e.id,kind:'sender_notification',key:`notify:${eventId}`,email:owner.email,
+   await queueMail(c,{companyId:e.company_id,envelopeId:e.id,senderUserId:owner.id,kind:'sender_notification',key:`notify:${eventId}`,email:owner.email,
      subject:`Envelope ${event}: ${e.title}`,
      text:`"${e.title}" is now ${event}. The activity record keeps every step. View the envelope: ${actionUrl}`,actionUrl});
   }
@@ -73,7 +75,19 @@ export async function queueStatus(c:PoolClient,e:any,event:string,eventId:string
 // Check immediately before every transport call while holding the envelope lock.
 // The same check runs for automatic and manual retries.
 export async function deliveryEligibility(c:PoolClient,job:any,payload:any):Promise<'eligible'|'cancelled'|'waiting'> {
+ if(job.kind==='sender_notification'){
+  if(!job.envelope_id||typeof payload.senderUserId!=='string'||!payload.senderUserId)return 'cancelled';
+  // Use the same membership-before-envelope lock order as team reassignment.
+  const membership=await c.query('SELECT 1 FROM memberships WHERE company_id=$1 AND user_id=$2 AND active FOR SHARE',
+    [job.company_id,payload.senderUserId]);
+  if(!membership.rowCount)return 'cancelled';
+ }
  if(job.envelope_id){const e=(await c.query('SELECT e.*,l.deleted_at FROM envelopes e LEFT JOIN envelope_lifecycle l ON l.envelope_id=e.id WHERE e.id=$1 FOR UPDATE OF e',[job.envelope_id])).rows[0];if(!e||e.deleted_at)return 'cancelled';
+  if(job.kind==='sender_notification'){
+   if(e.company_id!==job.company_id||e.owner_id!==payload.senderUserId)return 'cancelled';
+   const owner=(await c.query<{email:string}>('SELECT email FROM "user" WHERE id=$1 FOR SHARE',[e.owner_id])).rows[0];
+   if(!owner||owner.email!==payload.email)return 'cancelled';
+  }
   if(['signing_request','reminder','link_reissue'].includes(job.kind)){
    const r=(await c.query('SELECT * FROM recipients WHERE id=$1 AND envelope_id=$2 FOR UPDATE',[job.recipient_id,e.id])).rows[0];
    const expired=e.expires_at&&new Date(e.expires_at).getTime()<=Date.now();

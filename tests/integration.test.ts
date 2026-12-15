@@ -1339,6 +1339,88 @@ test("configured delivery attempts record acceptance, definite failure, and retr
   }
 });
 
+test("sender notifications require an active owner and the current destination on delivery and retry",async()=>{
+  const pool=getPool();
+  const owner={companyId:admin().companyId,userId:randomUUID(),memberId:randomUUID(),email:`owner-${randomUUID()}@example.com`};
+  await transaction(async c=>{
+    await c.query('INSERT INTO "user"(id,name,email,email_verified) VALUES($1,$2,$3,true)',[owner.userId,"Synthetic notification owner",owner.email]);
+    await c.query("INSERT INTO memberships(id,company_id,user_id,role) VALUES($1,$2,$3,'sender')",[owner.memberId,owner.companyId,owner.userId]);
+  });
+  const send=async()=>{
+    const {e}=await makeDraft("parallel",false,owner);
+    return workflow.sendEnvelope(owner,e.id,{version:e.version,confirmed:true,expiresInDays:7});
+  };
+  const notify=async(e:Awaited<ReturnType<typeof send>>)=>{
+    await workflow.voidEnvelope(admin(),e.id,{version:e.version,reason:"Synthetic notification check"});
+    return (await pool.query("SELECT id,payload FROM delivery_jobs WHERE envelope_id=$1 AND kind='sender_notification'",[e.id])).rows[0];
+  };
+  const state=async(id:string)=>(await pool.query("SELECT status,attempts FROM delivery_jobs WHERE id=$1",[id])).rows[0];
+  const due=(id:string)=>pool.query("UPDATE delivery_jobs SET created_at='1900-01-01',next_at=now() WHERE id=$1",[id]);
+  const configuration={AWS_REGION:"ap-south-1",NEANDER_EMAIL_FROM:"signed@example.com",AWS_SES_CONFIGURATION_SET:"fixture",WEBHOOK_DISPATCH_ENABLED:"0"};
+  const saved=Object.fromEntries(Object.keys(configuration).map(name=>[name,process.env[name]]));
+  Object.assign(process.env,configuration);
+  const destinations:string[]=[];
+  let throttle=true;
+  const changedEmail=`changed-${owner.email}`;
+  const transport:NonNullable<Parameters<typeof automation.runJobs>[0]>=async command=>{
+    const [address]=command.input.Destination?.ToAddresses??[];
+    if(address===owner.email||address===changedEmail){
+      destinations.push(address);
+      if(throttle)throw Object.assign(new Error("SES fixture throttle"),{name:"TooManyRequestsException"});
+    }
+    return {MessageId:"controlled-message"};
+  };
+  try {
+    const retried=await notify(await send());
+    assert.equal(automation.unseal(retried.payload).senderUserId,owner.userId);
+    await due(retried.id);
+    await automation.runJobs(transport);
+    assert.deepEqual(destinations,[owner.email]);
+    assert.deepEqual(await state(retried.id),{status:"retry",attempts:1});
+
+    throttle=false;
+    await pool.query('UPDATE "user" SET email=$2 WHERE id=$1',[owner.userId,changedEmail]);
+    await due(retried.id);
+    await automation.runJobs(transport);
+    assert.deepEqual(await state(retried.id),{status:"cancelled",attempts:1});
+
+    const pending=await notify(await send());
+    const later=await send();
+    await workflow.changeMember(admin(),{memberId:owner.memberId,role:"sender",active:false});
+    assert.equal((await workflow.getEnvelope(admin(),later.id)).owner_id,owner.userId);
+    assert.equal(await notify(later),undefined);
+    await due(pending.id);
+    await automation.runJobs(transport);
+    assert.deepEqual(await state(pending.id),{status:"cancelled",attempts:0});
+
+    await workflow.changeMember(admin(),{memberId:owner.memberId,role:"sender",active:true});
+    const current=await notify(await send());
+    const legacy=await notify(await send());
+    const legacyPayload=automation.unseal(legacy.payload);
+    delete legacyPayload.senderUserId;
+    await pool.query("UPDATE delivery_jobs SET payload=$2 WHERE id=$1",[legacy.id,automation.seal(legacyPayload)]);
+    await due(current.id);
+    await due(legacy.id);
+    await automation.runJobs(transport);
+    assert.deepEqual(await state(current.id),{status:"provider_accepted",attempts:1});
+    assert.deepEqual(await state(legacy.id),{status:"cancelled",attempts:0});
+
+    const moving=await send();
+    const reassigned=await notify(moving);
+    await workflow.changeMember(admin(),{memberId:owner.memberId,role:"sender",active:true,reassignTo:sender().userId});
+    assert.equal((await workflow.getEnvelope(admin(),moving.id)).owner_id,sender().userId);
+    await due(reassigned.id);
+    await automation.runJobs(transport);
+    assert.deepEqual(await state(reassigned.id),{status:"cancelled",attempts:0});
+    assert.deepEqual(destinations,[owner.email,changedEmail]);
+  } finally {
+    for(const name of Object.keys(configuration)){
+      if(saved[name]===undefined)delete process.env[name];
+      else process.env[name]=saved[name];
+    }
+  }
+});
+
 test("an interrupted historical SES delivery cannot be resent or rewritten after restart", async()=>{
   const configuration={AWS_REGION:"ap-south-1",NEANDER_EMAIL_FROM:"signed@example.com",AWS_SES_CONFIGURATION_SET:"fixture"};
   const saved=Object.fromEntries(Object.keys(configuration).map(name=>[name,process.env[name]]));
