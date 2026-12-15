@@ -6,7 +6,7 @@ import { mailConfigured } from "./automation";
 import { hash } from "./crypto";
 import { transaction } from "./db";
 import { fail } from "./errors";
-import { copyDraft, templateAccess } from "./features";
+import { copyTemplateDraft, templateAccess } from "./features";
 import { audit, envelopeReadFilter, freezeDraft, member, type Principal } from "./workflow";
 
 const maxCopies = 25;
@@ -48,7 +48,8 @@ export async function singleSignerTemplate(c: PoolClient, p: Principal, template
   )).rows;
   if (documents.length !== snapshot.documents.length) fail(409, "TEMPLATE_UNAVAILABLE", "A template document is unavailable.");
   return {
-    id: template.id as string, name: template.name as string, snapshot, role,
+    id: template.id as string, name: template.name as string,
+    sourceEnvelopeId: template.source_envelope_id as string, snapshot, role,
     bytes: documents.reduce((sum, doc) => sum + Number(doc.bytes), 0),
     fingerprint: hash(JSON.stringify([template.id, template.name, snapshot, source.version, documents])),
   };
@@ -146,7 +147,7 @@ export async function bulkConfirm(p: Principal, input: unknown) {
     )).rows[0];
     for (const row of checked.rows) {
       if ("error" in row) fail(409,"BATCH_REVIEW_REQUIRED","Correct every row before confirming.");
-      const envelope = await copyDraft(c,p,template.name,template.snapshot,[{...row,roleId:template.role.recipientId,order:template.role.order}]);
+      const envelope = await copyTemplateDraft(c,p,template.sourceEnvelopeId,template.name,template.snapshot,[{...row,roleId:template.role.recipientId,order:template.role.order}]);
       await freezeDraft(c,p,envelope,7);
       await c.query("INSERT INTO bulk_send_entries(batch_id,row_number,envelope_id) VALUES($1,$2,$3)",[batch.id,row.row,envelope.id]);
     }
