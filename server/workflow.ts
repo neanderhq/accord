@@ -8,6 +8,7 @@ import { fail, AppError } from "./errors";
 import { hash, newToken, verifier, verifyCode } from "./crypto";
 import { inspectPdf, flatten } from "./pdf";
 import { draftInput, fieldInside, terminal, CONSENT_TEXT, validateValues, valuesInput, type Field, type Geometry } from "../lib/model";
+import type { ReissueCodeRequirement } from "../lib/ui-types";
 
 export type Principal = { userId: string; companyId: string; ip?: string; ua?: string };
 export type Access = { token: string; code?: string; ip?: string; ua?: string };
@@ -46,6 +47,19 @@ export async function envelope(c:PoolClient,p:Principal,envelopeId:string,write=
   await expire(c,e,p); return e;
 }
 function draft(e:Envelope,version:number) { if(e.state!=="draft") fail(409,"FROZEN","Sent envelopes are frozen. Void the envelope to stop signing."); if(e.version!==version) fail(409,"VERSION_CONFLICT","This envelope changed. Reload it before saving."); }
+async function reissueCodeRequirements(c:PoolClient,e:Envelope) {
+  // The predecessor's assignments and the creation audit are immutable.
+  const {rows}=await c.query<ReissueCodeRequirement>(`
+    SELECT r.id AS "originalRecipientId", r.name, r.routing_order AS "order",
+           creation.data->'reissueRecipientMap'->>(r.id::text) AS "recipientId"
+    FROM envelope_lifecycle l
+    JOIN recipients r ON r.envelope_id=l.predecessor_id
+    LEFT JOIN audit_events creation ON creation.envelope_id=l.envelope_id AND creation.event='draft_created'
+    WHERE l.envelope_id=$1 AND r.access_verifier IS NOT NULL
+    ORDER BY r.routing_order,r.id
+  `,[e.id]);
+  return rows;
+}
 export async function details(c:PoolClient,e:Envelope) {
   const docs=(await c.query("SELECT id,name,sha256,size,geometry,EXISTS(SELECT 1 FROM source_files s WHERE s.document_id=documents.id) AS converted,coalesce((SELECT converter FROM source_files s WHERE s.document_id=documents.id),'') AS converter FROM documents WHERE envelope_id=$1 ORDER BY created_at,id",[e.id])).rows;
   const rs=(await c.query("SELECT id,name,email,routing_order,status,consent_at,signed_at,access_verifier IS NOT NULL AS has_access_code FROM recipients WHERE envelope_id=$1 ORDER BY routing_order,id",[e.id])).rows;
@@ -53,7 +67,9 @@ export async function details(c:PoolClient,e:Envelope) {
   const outs=(await c.query("SELECT id,document_id,name,kind,sha256,size FROM outputs WHERE envelope_id=$1 ORDER BY created_at,id",[e.id])).rows;
   const deliveries=(await c.query("SELECT id,kind,status,attempts,last_error,created_at FROM outbox WHERE envelope_id=$1 ORDER BY created_at",[e.id])).rows;
   const lifecycle=(await c.query("SELECT * FROM envelope_lifecycle WHERE envelope_id=$1",[e.id])).rows[0]??null;
-  return {...e,lifecycle,documents:docs,recipients:rs,events,outputs:outs,deliveries};
+  const requirements=e.state==="draft"&&lifecycle?.predecessor_id?await reissueCodeRequirements(c,e):[];
+  return {...e,lifecycle,documents:docs,recipients:rs,events,outputs:outs,deliveries,
+    ...(requirements.length?{reissueCodeRequirements:requirements}:{})};
 }
 export const envelopeReadFilter = `e.company_id=$1
   AND (l.deleted_at IS NULL OR $3='admin')
@@ -111,18 +127,64 @@ export async function saveDraft(p:Principal,envelopeId:string,input:unknown) {co
   await c.query("UPDATE envelopes SET title=$2,routing=$3,folder=$4,tags=$5,fields=$6,version=version+1 WHERE id=$1",[e.id,v.title,v.routing,v.folder,JSON.stringify(v.tags),JSON.stringify(v.fields)]);
   Object.assign(e,{title:v.title,routing:v.routing,folder:v.folder,tags:v.tags,fields:v.fields,version:e.version+1});await audit(c,e,p,"draft_saved",{version:e.version});return details(c,e);
 });}
+const reissueCodeDecision=z.object({
+  originalRecipientId:z.uuid(),
+  recipientId:z.uuid().nullable(),
+});
+type ReissueCodeDecision=z.infer<typeof reissueCodeDecision>;
+
+async function enforceReissueCodes(c:PoolClient,p:Principal,e:Envelope,recipients:Recipient[],decisions:ReissueCodeDecision[],reason?:string) {
+  const requirements=await reissueCodeRequirements(c,e);
+  const byOriginal=new Map(decisions.map(decision=>[decision.originalRecipientId,decision]));
+  if(byOriginal.size!==decisions.length||decisions.some(d=>!requirements.some(r=>r.originalRecipientId===d.originalRecipientId))) {
+    fail(400,"REISSUE_CODE_DECISION_INVALID","Choose one decision per inherited access-code requirement.");
+  }
+  const assigned=new Set<string>();
+  const restored:ReissueCodeDecision[]=[];
+  const removed:ReissueCodeRequirement[]=[];
+  for(const requirement of requirements) {
+    const decision=byOriginal.get(requirement.originalRecipientId);
+    if(decision?.recipientId===null) {
+      if(!reason)fail(400,"REMOVAL_REASON_REQUIRED","Give a reason for removing the access-code requirement.");
+      removed.push(requirement);
+      continue;
+    }
+    const recipientId=requirement.recipientId??decision?.recipientId;
+    if(decision&&decision.recipientId!==recipientId) {
+      fail(400,"REISSUE_CODE_DECISION_INVALID","Use the assigned replacement recipient for this access-code requirement.");
+    }
+    if(!recipientId||assigned.has(recipientId)||!recipients.some(r=>r.id===recipientId&&r.access_verifier)) {
+      fail(409,"REPLACEMENT_CODE_REQUIRED","Set a replacement code for each protected assignment or explicitly remove its requirement.");
+    }
+    assigned.add(recipientId);
+    if(!requirement.recipientId)restored.push({originalRecipientId:requirement.originalRecipientId,recipientId});
+  }
+  if(restored.length)await audit(c,e,p,"reissue_access_codes_restored",{assignments:restored});
+  if(removed.length)await audit(c,e,p,"reissue_access_code_requirements_removed",{
+    reason,assignments:removed.map(({originalRecipientId,recipientId})=>({originalRecipientId,recipientId})),
+  });
+}
+
 export async function sendEnvelope(p:Principal,envelopeId:string,input:unknown) {
-  const v=z.object({version:z.number().int().positive(),confirmed:z.literal(true),expiresInDays:z.number().int().min(1).max(30)}).parse(input);
+  const v=z.object({
+    version:z.number().int().positive(),confirmed:z.literal(true),expiresInDays:z.number().int().min(1).max(30),
+    reissueCodeDecisions:z.array(reissueCodeDecision).max(10).default([]),
+    reissueCodeRemovalReason:z.string().trim().min(3).max(500).optional(),
+  }).parse(input);
   return transaction(async c=>{
     const e=await envelope(c,p,envelopeId,true);
     draft(e,v.version);
-    return freezeDraft(c,p,e,v.expiresInDays);
+    return freezeDraft(c,p,e,v.expiresInDays,{decisions:v.reissueCodeDecisions,removalReason:v.reissueCodeRemovalReason});
   });
 }
-export async function freezeDraft(c:PoolClient,p:Principal,e:Envelope,expiresInDays:number,verifiedSignerToken?:string) {
+export async function freezeDraft(c:PoolClient,p:Principal,e:Envelope,expiresInDays:number,options:{
+  verifiedSignerToken?:string;decisions?:ReissueCodeDecision[];removalReason?:string;
+}={}) {
+  const {verifiedSignerToken,decisions=[],removalReason}=options;
   const rs=(await c.query("SELECT * FROM recipients WHERE envelope_id=$1",[e.id])).rows as Recipient[];
     if(process.env.NODE_ENV!=="production" && rs.some(r=>!r.email.endsWith(".test"))) fail(400,"SYNTHETIC_ONLY","Only synthetic .test recipients are allowed in verification mode.");
     await validateDraft(c,e,e.fields,rs.map(r=>({id:r.id,order:r.routing_order})),true);
+    await enforceReissueCodes(c,p,e,rs,decisions,removalReason);
     await c.query("UPDATE envelopes SET state='sent',sent_at=clock_timestamp(),expires_at=clock_timestamp()+$2*interval '1 day',version=version+1 WHERE id=$1",[e.id,expiresInDays]);
     if(verifiedSignerToken){
       if(rs.length!==1)fail(409,"TEMPLATE_INVALID","A verified start requires one signer.");

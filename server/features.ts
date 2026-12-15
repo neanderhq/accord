@@ -109,7 +109,10 @@ async function copyDraft(c:PoolClient,p:Principal,sourceEnvelopeId:string,title:
   await c.query('UPDATE envelopes SET fields=$2 WHERE id=$1',[e.id,JSON.stringify(fields)]);
   e.fields=fields;
   await c.query('INSERT INTO envelope_lifecycle(envelope_id,predecessor_id) VALUES($1,$2)',[e.id,predecessor??null]);
-  await audit(c,e,p,'draft_created',{predecessorId:predecessor??null});
+  await audit(c,e,p,'draft_created',{
+    predecessorId:predecessor??null,
+    ...(predecessor?{reissueRecipientMap:Object.fromEntries(recipientMap)}:{}),
+  });
   return details(c,e);
 }
 export async function useTemplate(p:Principal,input:unknown){const v=z.object({templateId:uid,title:z.string().trim().min(1).max(160),assignments:z.array(z.object({roleId:uid,name:z.string(),email:z.string(),accessCode:z.string().optional()})).min(1).max(10)}).parse(input);return transaction(async c=>{await member(c,p,true);const t=await templateAccess(c,p,v.templateId),roles=t.snapshot.roles;if(v.assignments.length!==roles.length||new Set(v.assignments.map(a=>a.roleId)).size!==roles.length||roles.some((r:any)=>!v.assignments.some(a=>a.roleId===r.recipientId)))fail(400,'ROLE_ASSIGNMENT','Assign every named role exactly once.');const e=await copyTemplateDraft(c,p,t.source_envelope_id,v.title,t.snapshot,v.assignments.map(a=>({...a,order:roles.find((r:any)=>r.recipientId===a.roleId).order})));await audit(c,{company_id:p.companyId,id:e.id},p,'template_used',{templateId:t.id});return e;});}

@@ -23,6 +23,7 @@ import type { Field } from "../lib/model";
 import { GET as workspaceRoute } from "../app/api/workspace/route";
 import { GET as manageResourceRoute } from "../app/api/manage/[resource]/route";
 import { GET as envelopeRoute, PATCH as saveRoute } from "../app/api/envelopes/[id]/route";
+import { POST as envelopeAction } from "../app/api/envelopes/[id]/[action]/route";
 import { GET as signerRoute } from "../app/api/sign/[token]/route";
 import { GET as publicSigningRoute } from "../app/api/public-signing/[action]/[token]/route";
 import { POST as recipientAction } from "../app/api/sign/[token]/[action]/route";
@@ -174,6 +175,97 @@ async function sent(mode:"parallel"|"sequential",codes=false) {
  const access=f.rs.map(r=>({token:result.links.find(l=>l.email===r.email)!.path.split("/").at(-1)!,code:r.accessCode,ua:"Synthetic signer"}));
  return {...f,access};
 }
+
+test("reissued assignments keep access-code requirements through authenticated send",async()=>{
+ const source=await makeDraft("parallel");
+ const [protectedRecipient,otherRecipient]=source.rs;
+ const configured=await workflow.saveDraft(source.owner,source.e.id,{
+  ...source.e,recipients:[
+   {...protectedRecipient,accessCode:"Original-code-123"},
+   {...otherRecipient,email:protectedRecipient.email},
+  ],
+ });
+ await workflow.sendEnvelope(source.owner,configured.id,{version:configured.version,confirmed:true,expiresInDays:7});
+ await workflow.voidEnvelope(source.owner,configured.id,{version:configured.version+1,reason:"Synthetic reissue"});
+
+ const staffCookie=await signIn(sender());
+ function send(draft:{id:string;version:number},decisions:Record<string,unknown>={}) {
+  return envelopeAction(new Request(origin+`/api/envelopes/${draft.id}/send`,{
+   method:"POST",headers:{origin,cookie:staffCookie,"content-type":"application/json"},
+   body:JSON.stringify({version:draft.version,confirmed:true,expiresInDays:7,...decisions}),
+  }),{params:Promise.resolve({id:draft.id,action:"send"})});
+ }
+ async function assertUnsent(id:string) {
+  const {rows:[row]}=await getPool().query(`
+   SELECT state,
+     (SELECT count(*)::int FROM outbox WHERE envelope_id=$1) AS deliveries,
+     (SELECT count(*)::int FROM delivery_jobs WHERE envelope_id=$1 AND kind='signing_request') AS jobs,
+     (SELECT count(*)::int FROM recipients WHERE envelope_id=$1 AND token_hash IS NOT NULL) AS links
+   FROM envelopes WHERE id=$1
+  `,[id]);
+  assert.deepEqual(row,{state:"draft",deliveries:0,jobs:0,links:0});
+ }
+
+ const fresh=await f.reissueEnvelope(source.owner,{envelopeId:configured.id,reason:"Fresh replacement"});
+ const [first,second]=fresh.recipients;
+ assert.deepEqual(fresh.reissueCodeRequirements?.map(r=>[r.originalRecipientId,r.recipientId]),[[protectedRecipient.id,first.id]]);
+ assert.equal(first.has_access_code,false);
+ const replacementCode="Replacement-code-123";
+ function saveCodes(draft:typeof fresh,codeRecipientId:string) {
+  return workflow.saveDraft(source.owner,draft.id,{...draft,recipients:draft.recipients.map(r=>({
+   id:r.id,name:r.name,email:r.email,order:r.routing_order,
+   ...(r.id===codeRecipientId?{accessCode:replacementCode}:{}),
+  }))});
+ }
+ const wrongAssignment=await saveCodes(fresh,second.id);
+ const blocked=await send(wrongAssignment);
+ assert.equal(blocked.status,409);
+ assert.equal((await blocked.json()).code,"REPLACEMENT_CODE_REQUIRED");
+ await assertUnsent(fresh.id);
+ const restored=await saveCodes(wrongAssignment,first.id);
+ const sentFresh=await send(restored);
+ assert.equal(sentFresh.status,200,await sentFresh.clone().text());
+ const freshLinks=await workflow.verificationLinks(source.owner,fresh.id);
+ const signingToken=freshLinks.links.find(link=>link.name===first.name)!.path.split("/").at(-1)!;
+ await denied(workflow.signingView({token:signingToken}),"CODE_REQUIRED");
+ await denied(workflow.signingView({token:signingToken,code:"Original-code-123"}),"CODE_INVALID");
+ await workflow.signingView({token:signingToken,code:replacementCode});
+
+ // Older replacement drafts have a predecessor but no assignment map in their creation event.
+ const legacy=await makeDraft("parallel");
+ await getPool().query("INSERT INTO envelope_lifecycle(envelope_id,predecessor_id) VALUES($1,$2)",[legacy.e.id,configured.id]);
+ const legacyDraft=await workflow.getEnvelope(source.owner,legacy.e.id);
+ assert.deepEqual(legacyDraft.reissueCodeRequirements?.map(r=>r.recipientId),[null]);
+ const codedLegacy=await saveCodes(legacyDraft,legacy.rs[0].id);
+ const unresolved=await send(codedLegacy);
+ assert.equal(unresolved.status,409);
+ assert.equal((await unresolved.json()).code,"REPLACEMENT_CODE_REQUIRED");
+ await assertUnsent(legacy.e.id);
+ const sentLegacy=await send(codedLegacy,{
+  reissueCodeDecisions:[{originalRecipientId:protectedRecipient.id,recipientId:legacy.rs[0].id}],
+ });
+ assert.equal(sentLegacy.status,200,await sentLegacy.clone().text());
+ const legacyEvents=(await workflow.getEnvelope(source.owner,legacy.e.id)).events;
+ assert.ok(legacyEvents.some(event=>event.event==="reissue_access_codes_restored"));
+ assert.ok(legacyEvents.every(event=>event.event!=="reissue_access_code_requirements_removed"));
+
+ const removal=await f.reissueEnvelope(source.owner,{envelopeId:configured.id,reason:"Replacement with explicit removal"});
+ const decisions={reissueCodeDecisions:[{originalRecipientId:protectedRecipient.id,recipientId:null}]};
+ const withoutReason=await send(removal,decisions);
+ assert.equal(withoutReason.status,400);
+ assert.equal((await withoutReason.json()).code,"REMOVAL_REASON_REQUIRED");
+ await assertUnsent(removal.id);
+ const reason="Protection removed at the sender's request";
+ const sentWithRemoval=await send(removal,{...decisions,reissueCodeRemovalReason:reason});
+ assert.equal(sentWithRemoval.status,200,await sentWithRemoval.clone().text());
+ const removalAudit=(await workflow.getEnvelope(source.owner,removal.id)).events
+  .find(event=>event.event==="reissue_access_code_requirements_removed");
+ assert.equal(removalAudit?.actor,source.owner.userId);
+ assert.deepEqual(removalAudit?.data,{
+  reason,assignments:[{originalRecipientId:protectedRecipient.id,recipientId:removal.recipients[0].id}],
+ });
+});
+
 test("public verification shares admission limits and leaves delivery slots for private mail",async()=>{
  const pool=getPool();
  const publishers=[admin(),users["b:admin"]].map(user=>({...user,companyId:randomUUID()}));
