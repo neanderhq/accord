@@ -1,6 +1,6 @@
 import { queueStatus,queueSigning,mailConfigured } from "./automation";
 import { convertDocx } from "./docx";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { transaction } from "./db";
@@ -152,6 +152,15 @@ export async function verificationLinks(p:Principal,envelopeId:string,kind:"sign
   return result;
 }
 const publicLinkLimit=120;
+const publicLinkFallbackBuckets=10;
+function publicLinkSourceKey(a:Access):string {
+  if(a.ip) return "public-link-source:"+hash(a.ip).slice(0,3);
+  const secret=process.env.BETTER_AUTH_SECRET;
+  if(!secret||secret.length<32) fail(503,"SECRET_REQUIRED","Configure the stable authentication secret before opening private links.");
+  // Keep the aggregate fallback budget at 1,200 lookups per minute over a fixed set of buckets.
+  const bucket=createHmac("sha256",secret).update("accord:public-link-lookup:"+a.token).digest().readUInt32BE(0)%publicLinkFallbackBuckets;
+  return "public-link-fallback:"+bucket;
+}
 async function incrementLinkLimit(c:PoolClient,key:string):Promise<number> {
   const {rows}=await c.query(`INSERT INTO request_limits(key,window_start) VALUES($1,clock_timestamp())
     ON CONFLICT(key) DO UPDATE SET
@@ -164,11 +173,9 @@ async function incrementLinkLimit(c:PoolClient,key:string):Promise<number> {
 async function resolvePublicLink<T>(a:Access,lookup:(c:PoolClient,digest:string)=>Promise<T|undefined>) {
   if(!/^[A-Za-z0-9_-]{43}$/.test(a.token)) fail(404,"LINK_INVALID","This link is invalid or unavailable.");
   const digest=hash(a.token);
-  // Share at most 4096 source buckets plus one budget for deployments without a trusted proxy.
-  const sourceKey="public-link-source:"+(a.ip?hash(a.ip).slice(0,3):"unknown");
-  const sourceLimit=a.ip?publicLinkLimit:1200;
+  const sourceKey=publicLinkSourceKey(a);
   const result=await transaction(async c=>{
-    if(await incrementLinkLimit(c,sourceKey)>sourceLimit) return {blocked:true};
+    if(await incrementLinkLimit(c,sourceKey)>publicLinkLimit) return {blocked:true};
     const record=await lookup(c,digest);
     if(record===undefined) return {blocked:false};
     const blocked=await incrementLinkLimit(c,"token:"+digest)>publicLinkLimit;
