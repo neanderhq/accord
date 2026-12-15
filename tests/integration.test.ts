@@ -2,7 +2,7 @@ import { before, after, test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, randomUUID, randomBytes } from "node:crypto";
 import { PDFDocument, degrees, PDFName } from "pdf-lib";
-import { Client } from "pg";
+import { Client, type QueryResult } from "pg";
 import { getPool, transaction } from "../server/db";
 import { tenantAuth } from "../server/auth";
 import { nativeToken } from "../scripts/test-native-auth.mjs";
@@ -368,7 +368,7 @@ test("two PDFs / two recipients: sequential turn, codes, explicit consent, requi
  assert.equal((await getPool().query("SELECT count FROM request_limits WHERE key=$1",[limitKey])).rows[0].count,121);
  await getPool().query("UPDATE completion_links SET expires_at=now()-interval '1 second' WHERE token_hash=$1",[hash(token)]);await denied(workflow.completionView(completeAccess),"COMPLETION_LINK_INVALID");
 });
-test("signer access is coalesced and completion keeps evidence within the receipt budget",async()=>{
+test("signer access is coalesced and completion keeps evidence within the receipt budget",async t=>{
  const f=await sent("parallel");
  const pool=getPool(),envelopeId=f.e.id;
  const [first,second]=f.access.map((access,i)=>({...access,ip:`192.0.2.${60+i}`}));
@@ -406,7 +406,28 @@ test("signer access is coalesced and completion keeps evidence within the receip
  await workflow.consent(first);
  await workflow.consent(second);
  assert.equal((await workflow.submit(first,payload(f,f.rs[0].id))).state,"part-signed");
- assert.equal((await workflow.submit(second,payload(f,f.rs[1].id))).state,"completed");
+ const auditQuery=t.mock.method(Client.prototype,"query");
+ const evidenceEvents=new Set(["viewed","signing_accessed","document_accessed","consent","signed","completed"]);
+ let auditRows=0,activityRows=0;
+ try {
+  assert.equal((await workflow.submit(second,payload(f,f.rs[1].id))).state,"completed");
+  for(const {arguments:[input],result} of auditQuery.mock.calls){
+   const statement:unknown=input;
+   const sql=typeof statement==="object"&&statement&&"text" in statement?statement.text:statement;
+   if(typeof sql!=="string" || !/^\s*(SELECT|WITH)\b/i.test(sql) || !/\baudit_events\b/i.test(sql)) continue;
+   const pending:unknown=result;
+   assert.ok(pending instanceof Promise,"expected a PostgreSQL audit query result");
+   const {rows}=await (pending as Promise<QueryResult<{event:string}>>);
+   auditRows+=rows.length;
+   activityRows+=rows.filter(row=>!evidenceEvents.has(row.event)).length;
+  }
+ } finally {
+  auditQuery.mock.restore();
+ }
+ // Two signers with four evidence events each, one access per signer/document pair, and completion.
+ assert.ok(auditRows>0,"final submission must read audit evidence");
+ assert.ok(auditRows<=77,`PostgreSQL returned ${auditRows} audit rows (limit 77)`);
+ assert.ok(activityRows<=64,`PostgreSQL returned ${activityRows} additional activity rows (limit 64)`);
  const {rows:[stored]}=await pool.query("SELECT bytes,sha256,size FROM outputs WHERE envelope_id=$1 AND kind='receipt'",[envelopeId]);
  assert.equal(stored.size,stored.bytes.length);
  assert.equal(stored.sha256,hash(stored.bytes));
