@@ -1,6 +1,6 @@
 import { before, after, test } from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID, randomBytes } from "node:crypto";
+import { createHmac, randomUUID, randomBytes } from "node:crypto";
 import { PDFDocument, degrees, PDFName } from "pdf-lib";
 import { Client } from "pg";
 import { getPool, transaction } from "../server/db";
@@ -243,6 +243,10 @@ test("two PDFs / two recipients: sequential turn, codes, explicit consent, requi
  assert.deepEqual(staff.find(v=>v.event==="shared")?.data,{userId:sharedWith});
  assert.deepEqual(staff.find(v=>v.event==="owner_reassigned")?.data,reassignment);
  assert.deepEqual(staff.find(v=>v.event==="staff_note")?.data,{note});
+ const limitKey="token:"+hash(token);
+ await getPool().query("UPDATE request_limits SET count=120,window_start=clock_timestamp() WHERE key=$1",[limitKey]);
+ await denied(workflow.completionView(completeAccess),"RATE_LIMIT");
+ assert.equal((await getPool().query("SELECT count FROM request_limits WHERE key=$1",[limitKey])).rows[0].count,121);
  await getPool().query("UPDATE completion_links SET expires_at=now()-interval '1 second' WHERE token_hash=$1",[hash(token)]);await denied(workflow.completionView(completeAccess),"COMPLETION_LINK_INVALID");
 });
 test("signer output listings preserve PDFs and expose only verified, projected legacy receipts",async()=>{
@@ -424,7 +428,7 @@ test("webhook receiver accepts signed events, rejects tampering, and deduplicate
  await denied(receiveWebhook(secret,headers(large),large,now),"WEBHOOK_SIZE");
  await denied(receiveWebhook(secret,headers(changed),changed,now),"EVENT_CONFLICT");
 });
-test("durable scheduler expires envelopes and queues honest reminder mail",async()=>{
+test("durable scheduler expires envelopes and request limits and queues honest reminder mail",async()=>{
  const seed=await makeDraft("parallel");
  await transaction(async c=>{
   await c.query("UPDATE envelopes SET state='sent',sent_at=now()-interval '4 days',expires_at=now()-interval '1 day' WHERE id=$1",[seed.e.id]);
@@ -438,7 +442,12 @@ test("durable scheduler expires envelopes and queues honest reminder mail",async
  });
  const otherAdmin=users["b:admin"];
  const previousRuns=(await getPool().query("SELECT count(*)::int AS count FROM job_runs")).rows[0].count;
+ const staleLimit="token:"+hash(newToken()),activeLimit="token:"+hash(newToken());
+ await getPool().query(`INSERT INTO request_limits(key,window_start,count) VALUES
+   ($1,'2000-01-01T00:00:00Z',120),($2,clock_timestamp(),120)`,[staleLimit,activeLimit]);
  await automation.runJobs();
+ const remaining=await getPool().query("SELECT key,count FROM request_limits WHERE key IN ($1,$2)",[staleLimit,activeLimit]);
+ assert.deepEqual(remaining.rows,[{key:activeLimit,count:120}]);
  const reminder=(await getPool().query("SELECT * FROM delivery_jobs WHERE envelope_id=$1 AND recipient_id=$2 AND kind='reminder'",[reminderSeed.e.id,reminderSeed.rs[0].id])).rows[0];
  assert.ok(reminder);
  await getPool().query("UPDATE delivery_jobs SET created_at='1900-01-01' WHERE id=$1",[reminder.id]);
@@ -459,6 +468,89 @@ test("durable scheduler expires envelopes and queues honest reminder mail",async
 test("recipient document IDs and completion output IDs cannot cross envelopes; request limits enforced durably",async()=>{
  const f=await sent("parallel"),other=await sent("parallel");await denied(workflow.signingDocument(f.access[0],other.e.documents[0].id),"NOT_FOUND");
  const a:Access={...f.access[0],ip:"synthetic-rate-limit"},key="token:"+hash(a.token);await getPool().query("INSERT INTO request_limits(key,count) VALUES($1,120) ON CONFLICT(key) DO UPDATE SET count=120,window_start=now()",[key]);await denied(workflow.signingView(a),"RATE_LIMIT");assert.ok((await getPool().query("SELECT count FROM request_limits WHERE key=$1",[key])).rows[0].count>120);
+});
+test("public signing and completion skip link queries once a fallback bucket is full",async t=>{
+ const signing=await sent("parallel"),completed=await sent("parallel");
+ for(const [index,access] of completed.access.entries()) {
+  await workflow.consent(access);
+  await workflow.submit(access,payload(completed,completed.rs[index].id));
+ }
+ const signToken=signing.access[0].token;
+ const completionLinks=await workflow.verificationLinks(completed.owner,completed.e.id,"complete");
+ const completeToken=completionLinks.links[0].path.split("/").at(-1)!;
+ const fallbackKey=(token:string)=>"public-link-fallback:"+(createHmac("sha256",process.env.BETTER_AUTH_SECRET!)
+  .update("accord:public-link-lookup:"+token).digest().readUInt32BE(0)%10);
+ const validBuckets=new Set([fallbackKey(signToken),fallbackKey(completeToken)]);
+ let unknownToken=newToken();
+ while(validBuckets.has(fallbackKey(unknownToken))) unknownToken=newToken();
+ const exhaustedKey=fallbackKey(unknownToken);
+
+ const requestLink=(route:"sign"|"complete",token:string)=>(route==="sign"?signerRoute:completionRoute)(
+  new Request(`${origin}/api/${route}/${token}`),{params:Promise.resolve({token})},
+ );
+ const pool=getPool();
+ const countTokenLimits=async()=>(await pool.query("SELECT count(*)::int AS count FROM request_limits WHERE key LIKE 'token:%'")).rows[0].count;
+ const tokenLimitsBefore=await countTokenLimits();
+ const priorProxyTrust=process.env.TRUST_PROXY_IP;
+ delete process.env.TRUST_PROXY_IP;
+ const query=t.mock.method(Client.prototype,"query");
+ const queriedLinkTables=()=>["recipients","completion_links","completion_copies"].filter(table=>{
+  const tableName=new RegExp(`\\b${table}\\b`,"i");
+  return query.mock.calls.some(({arguments:[input]})=>{
+   const statement:unknown=input;
+   const sql=typeof statement==="object"&&statement&&"text" in statement?statement.text:statement;
+   return typeof sql==="string"&&tableName.test(sql);
+  });
+ });
+ try {
+  await pool.query(`INSERT INTO request_limits(key,count) VALUES($1,118)
+    ON CONFLICT(key) DO UPDATE SET count=118,window_start=clock_timestamp()`,[exhaustedKey]);
+
+  const missingSigning=await requestLink("sign",unknownToken);
+  assert.equal(missingSigning.status,404);
+  assert.equal((await missingSigning.json()).code,"LINK_INVALID");
+  const missingCompletion=await requestLink("complete",unknownToken);
+  assert.equal(missingCompletion.status,410);
+  assert.equal((await missingCompletion.json()).code,"COMPLETION_LINK_INVALID");
+  assert.deepEqual(queriedLinkTables(),["recipients","completion_links","completion_copies"]);
+
+  query.mock.resetCalls();
+  for(const route of ["sign","complete"] as const) {
+   const blocked=await requestLink(route,unknownToken);
+   assert.equal(blocked.status,429);
+   assert.equal((await blocked.json()).code,"RATE_LIMIT");
+  }
+  assert.deepEqual(queriedLinkTables(),[]);
+  assert.equal((await pool.query("SELECT count FROM request_limits WHERE key=$1",[exhaustedKey])).rows[0].count,122);
+  assert.equal(await countTokenLimits(),tokenLimitsBefore);
+
+  const validSigning=await requestLink("sign",signToken);
+  assert.equal(validSigning.status,200);
+  assert.equal((await validSigning.json()).id,signing.e.id);
+  const validCompletion=await requestLink("complete",completeToken);
+  assert.equal(validCompletion.status,200);
+  assert.equal((await validCompletion.json()).outputs.length,3);
+ } finally {
+  query.mock.restore();
+  if(priorProxyTrust!==undefined) process.env.TRUST_PROXY_IP=priorProxyTrust;
+  await pool.query("DELETE FROM request_limits WHERE key=$1",[exhaustedKey]);
+ }
+});
+test("unknown public links share the trusted source budget without allocating per-token counters",async()=>{
+ const pool=getPool();
+ const countTokenLimits=async()=>(await pool.query("SELECT count(*)::int AS count FROM request_limits WHERE key LIKE 'token:%'")).rows[0].count;
+ const before=await countTokenLimits();
+ const signingToken=newToken(),completionToken=newToken();
+ const ip="synthetic-lookup-"+randomUUID();
+ const sourceKey="public-link-source:"+hash(ip).slice(0,3);
+ await pool.query("INSERT INTO request_limits(key,count) VALUES($1,119) ON CONFLICT(key) DO UPDATE SET count=119,window_start=clock_timestamp()",[sourceKey]);
+ try {
+  await denied(workflow.signingView({token:signingToken,ip}),"LINK_INVALID");
+  await denied(workflow.completionView({token:completionToken,ip}),"RATE_LIMIT");
+  assert.equal(await countTokenLimits(),before);
+ } finally {
+  await pool.query("DELETE FROM request_limits WHERE key=$1",[sourceKey]);
+ }
 });
 test("STEP 2 features: contact import, reusable template, real DOCX conversion, drawing and all six field types",async()=>{
  const contactSuffix=randomUUID().slice(0,8),csvText=`name,email\r\nAvery Morgan,avery${contactSuffix}@contact.test\r\nAvery Morgan,avery${contactSuffix}@contact.test\r\nBad Name,bad-email\r\nJordan Lee,jordan${contactSuffix}@contact.test`;

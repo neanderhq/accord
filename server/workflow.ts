@@ -1,6 +1,6 @@
 import { queueStatus,queueSigning,mailConfigured } from "./automation";
 import { convertDocx } from "./docx";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { transaction } from "./db";
@@ -151,19 +151,38 @@ export async function verificationLinks(p:Principal,envelopeId:string,kind:"sign
   if("error" in result) throw result.error;
   return result;
 }
-// Count abuse attempts in PostgreSQL, outside the business transaction so denials remain durable.
-async function throttle(a:Access) {
+const publicLinkLimit=120;
+const publicLinkFallbackBuckets=10;
+function publicLinkSourceKey(a:Access):string {
+  if(a.ip) return "public-link-source:"+hash(a.ip).slice(0,3);
+  const secret=process.env.BETTER_AUTH_SECRET;
+  if(!secret||secret.length<32) fail(503,"SECRET_REQUIRED","Configure the stable authentication secret before opening private links.");
+  // Keep the aggregate fallback budget at 1,200 lookups per minute over a fixed set of buckets.
+  const bucket=createHmac("sha256",secret).update("accord:public-link-lookup:"+a.token).digest().readUInt32BE(0)%publicLinkFallbackBuckets;
+  return "public-link-fallback:"+bucket;
+}
+async function incrementLinkLimit(c:PoolClient,key:string):Promise<number> {
+  const {rows}=await c.query(`INSERT INTO request_limits(key,window_start) VALUES($1,clock_timestamp())
+    ON CONFLICT(key) DO UPDATE SET
+      count=CASE WHEN request_limits.window_start<EXCLUDED.window_start-interval '1 minute' THEN 1 ELSE request_limits.count+1 END,
+      window_start=CASE WHEN request_limits.window_start<EXCLUDED.window_start-interval '1 minute' THEN EXCLUDED.window_start ELSE request_limits.window_start END
+    RETURNING count`,[key]);
+  return rows[0].count;
+}
+// Resolve the link under a bounded lookup budget and commit counters before running signing actions.
+async function resolvePublicLink<T>(a:Access,lookup:(c:PoolClient,digest:string)=>Promise<T|undefined>) {
   if(!/^[A-Za-z0-9_-]{43}$/.test(a.token)) fail(404,"LINK_INVALID","This link is invalid or unavailable.");
-  const keys=["token:"+hash(a.token),...(a.ip?["ip:"+hash(a.ip)]:[])];
-  const blocked=await transaction(async c=>{
-    let blocked=false;
-    for(const key of keys) {
-      const n=(await c.query("INSERT INTO request_limits(key) VALUES($1) ON CONFLICT(key) DO UPDATE SET count=CASE WHEN request_limits.window_start<clock_timestamp()-interval '1 minute' THEN 1 ELSE request_limits.count+1 END,window_start=CASE WHEN request_limits.window_start<clock_timestamp()-interval '1 minute' THEN clock_timestamp() ELSE request_limits.window_start END RETURNING count",[key])).rows[0].count;
-      if(n>120) blocked=true;
-    }
-    return blocked;
+  const digest=hash(a.token);
+  const sourceKey=publicLinkSourceKey(a);
+  const result=await transaction(async c=>{
+    if(await incrementLinkLimit(c,sourceKey)>publicLinkLimit) return {blocked:true};
+    const record=await lookup(c,digest);
+    if(record===undefined) return {blocked:false};
+    const blocked=await incrementLinkLimit(c,"token:"+digest)>publicLinkLimit;
+    return {blocked,record};
   });
-  if(blocked) fail(429,"RATE_LIMIT","Too many requests. Wait one minute before trying again.");
+  if(result.blocked) fail(429,"RATE_LIMIT","Too many requests. Wait one minute before trying again.");
+  return {digest,record:result.record};
 }
 // Call with the recipient row locked and commit any failed attempt before returning the denial.
 async function checkRecipientCode(c:PoolClient,e:Envelope,r:Pick<Recipient,"id"|"access_verifier"|"attempts">,a:Access,completion=false) {
@@ -185,14 +204,14 @@ async function checkRecipientCode(c:PoolClient,e:Envelope,r:Pick<Recipient,"id"|
     :new AppError(401,"CODE_INVALID","Access code incorrect. Five failed attempts lock this link.");
 }
 async function signing<T>(a:Access,fn:(c:PoolClient,e:Envelope,r:Recipient)=>Promise<T>,duplicate?:{key:string;digest:string}) {
-  await throttle(a);
+  const {digest,record:found}=await resolvePublicLink(a,async(c,digest)=>
+    (await c.query<{envelope_id:string}>("SELECT envelope_id FROM recipients WHERE token_hash=$1",[digest])).rows[0]);
+  if(!found) fail(404,"LINK_INVALID","This link is invalid or unavailable.");
   const result=await transaction(async c=>{
     // Always lock envelope before recipient: all recipient mutations share this order.
-    const found=(await c.query("SELECT envelope_id FROM recipients WHERE token_hash=$1",[hash(a.token)])).rows[0];
-    if(!found) return {error:new AppError(404,"LINK_INVALID","This link is invalid or unavailable.")};
-    const e=(await c.query("SELECT * FROM envelopes WHERE id=$1 FOR UPDATE",[found.envelope_id])).rows[0] as Envelope;
-    const r=(await c.query("SELECT * FROM recipients WHERE token_hash=$1 AND envelope_id=$2 FOR UPDATE",[hash(a.token),e.id])).rows[0] as Recipient|undefined;
-    if(!r) return {error:new AppError(404,"LINK_INVALID","This signing link was revoked.")};
+    const e=(await c.query("SELECT * FROM envelopes WHERE id=$1 FOR UPDATE",[found.envelope_id])).rows[0] as Envelope|undefined;
+    const r=(await c.query("SELECT * FROM recipients WHERE token_hash=$1 AND envelope_id=$2 FOR UPDATE",[digest,found.envelope_id])).rows[0] as Recipient|undefined;
+    if(!e||!r) return {error:new AppError(404,"LINK_INVALID","This signing link was revoked.")};
     await expire(c,e,a);
     if(terminal.includes(e.state)||e.state==="draft"||r.status==="signed"||r.status==="declined") {
       const exactRetry=duplicate && r.status==="signed" && r.submission_key===duplicate.key &&
@@ -328,15 +347,18 @@ export async function senderDocument(p:Principal,envelopeId:string,documentId:st
   if(!d) fail(404,"NOT_FOUND","File not found.");if(hash(d.bytes)!==d.sha256) fail(500,"INTEGRITY_FAILED","Stored file hash verification failed.");await audit(c,e,p,"sender_downloaded",{documentId,sha256:d.sha256,kind:d.kind});return d;
 });}
 export async function completionView(a:Access,outputId?:string) {
-  await throttle(a);
-  const result=await transaction(async c=>{
-    const digest=hash(a.token);
-    const signer=(await c.query(`SELECT r.id,r.envelope_id FROM completion_links l JOIN recipients r ON r.id=l.recipient_id
+  const {digest,record}=await resolvePublicLink(a,async(c,digest)=>{
+    const signer=(await c.query<{envelope_id:string}>(`SELECT r.envelope_id FROM completion_links l JOIN recipients r ON r.id=l.recipient_id
       WHERE l.token_hash=$1 AND l.expires_at>clock_timestamp()`,[digest])).rows[0];
-    const copy=signer?null:(await c.query("SELECT envelope_id FROM completion_copies WHERE token_hash=$1",[digest])).rows[0];
-    const authorization=signer??copy;
-    if(!authorization)fail(410,"COMPLETION_LINK_INVALID","This completion link is invalid or expired.");
-    const e=(await c.query("SELECT * FROM envelopes WHERE id=$1 FOR SHARE",[authorization.envelope_id])).rows[0] as Envelope;
+    if(signer) return {envelopeId:signer.envelope_id,copy:false};
+    const copy=(await c.query<{envelope_id:string}>("SELECT envelope_id FROM completion_copies WHERE token_hash=$1",[digest])).rows[0];
+    if(copy) return {envelopeId:copy.envelope_id,copy:true};
+  });
+  if(!record)fail(410,"COMPLETION_LINK_INVALID","This completion link is invalid or expired.");
+  const {envelopeId,copy}=record;
+  const result=await transaction(async c=>{
+    const e=(await c.query("SELECT * FROM envelopes WHERE id=$1 FOR SHARE",[envelopeId])).rows[0] as Envelope|undefined;
+    if(!e)fail(410,"COMPLETION_LINK_INVALID","This completion link is invalid or expired.");
     if(copy&&!(await c.query(`SELECT 1 FROM completion_copies WHERE envelope_id=$1 AND token_hash=$2
       AND revoked_at IS NULL AND expires_at>clock_timestamp()`,[e.id,digest])).rowCount){
       fail(410,"COMPLETION_LINK_INVALID","This completion link is invalid, expired or revoked.");
@@ -344,13 +366,15 @@ export async function completionView(a:Access,outputId?:string) {
     if(e.state!=="completed"||(await c.query("SELECT 1 FROM envelope_lifecycle WHERE envelope_id=$1 AND deleted_at IS NOT NULL",[e.id])).rowCount){
       fail(410,"COMPLETION_UNAVAILABLE","Completed files are unavailable.");
     }
-    if(signer){
+    let actor="completion-copy";
+    if(!copy){
       const r=(await c.query(`SELECT r.id,r.access_verifier,r.attempts,r.status FROM completion_links l
         JOIN recipients r ON r.id=l.recipient_id WHERE l.token_hash=$1 AND r.envelope_id=$2
         AND l.expires_at>clock_timestamp() FOR NO KEY UPDATE OF r`,[digest,e.id])).rows[0];
       if(!r)fail(410,"COMPLETION_LINK_INVALID","This completion link is invalid or expired.");
       const denied=await checkRecipientCode(c,e,r,a,true);
       if(denied)return denied;
+      actor=`completion:${r.id}`;
     }
     if(!outputId){
       const {rows}=await c.query(`SELECT id,name,kind,sha256,size,CASE WHEN kind='receipt' THEN bytes END AS bytes FROM outputs
@@ -366,7 +390,7 @@ export async function completionView(a:Access,outputId?:string) {
       WHERE id=$1 AND envelope_id=$2 AND ($3=false OR kind='signed_pdf')`,[id(outputId),e.id,!!copy])).rows[0];
     if(!stored)fail(404,"NOT_FOUND","File not found.");
     const d=completionOutput(stored,e.id);
-    await audit(c,e,{...a,userId:copy?"completion-copy":`completion:${signer.id}`},"completion_downloaded",{outputId,sha256:d.sha256});
+    await audit(c,e,{...a,userId:actor},"completion_downloaded",{outputId,sha256:d.sha256});
     return d;
   });
   if(result instanceof AppError)throw result;

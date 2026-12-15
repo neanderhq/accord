@@ -122,6 +122,10 @@ async function scheduleJobs(c:PoolClient){
  // Store encrypted links when issuing them; reminder jobs reuse the current link, never rotate it.
  const candidates=(await c.query("SELECT j.*,l.reminder_days FROM delivery_jobs j JOIN envelopes e ON e.id=j.envelope_id LEFT JOIN envelope_lifecycle l ON l.envelope_id=e.id WHERE j.kind IN ('signing_request','link_reissue') AND e.state IN ('sent','viewed','part-signed') AND e.expires_at>clock_timestamp() AND j.created_at<clock_timestamp()-coalesce(l.reminder_days,3)*interval '1 day' ORDER BY j.created_at DESC LIMIT 100")).rows;
  for(const j of candidates){if(j.reminder_days===0)continue;const p=unseal(j.payload);if(await queueMail(c,{...p,subject:`Reminder: ${String(p.subject).replace(/^Reminder: /,'')}`,kind:'reminder',key:`scheduled:${j.recipient_id}:${new Date().toISOString().slice(0,10)}`}))result.reminders++;}
+ await c.query(`DELETE FROM request_limits WHERE key IN (
+   SELECT key FROM request_limits WHERE window_start<statement_timestamp()-interval '1 minute'
+   ORDER BY window_start LIMIT 1000 FOR UPDATE SKIP LOCKED
+ )`);
  return result;
 }
 export async function runJobs(transport?:Parameters<typeof providerSend>[1]){
