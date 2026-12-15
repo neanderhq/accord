@@ -140,7 +140,6 @@ async function enforceReissueCodes(c:PoolClient,p:Principal,e:Envelope,recipient
     fail(400,"REISSUE_CODE_DECISION_INVALID","Choose one decision per inherited access-code requirement.");
   }
   const assigned=new Set<string>();
-  const restored:ReissueCodeDecision[]=[];
   const removed:ReissueCodeRequirement[]=[];
   for(const requirement of requirements) {
     const decision=byOriginal.get(requirement.originalRecipientId);
@@ -149,17 +148,16 @@ async function enforceReissueCodes(c:PoolClient,p:Principal,e:Envelope,recipient
       removed.push(requirement);
       continue;
     }
-    const recipientId=requirement.recipientId??decision?.recipientId;
-    if(decision&&decision.recipientId!==recipientId) {
+    // Only the creation audit can establish the successor assignment.
+    const recipientId=requirement.recipientId;
+    if(recipientId&&decision&&decision.recipientId!==recipientId) {
       fail(400,"REISSUE_CODE_DECISION_INVALID","Use the assigned replacement recipient for this access-code requirement.");
     }
     if(!recipientId||assigned.has(recipientId)||!recipients.some(r=>r.id===recipientId&&r.access_verifier)) {
       fail(409,"REPLACEMENT_CODE_REQUIRED","Set a replacement code for each protected assignment or explicitly remove its requirement.");
     }
     assigned.add(recipientId);
-    if(!requirement.recipientId)restored.push({originalRecipientId:requirement.originalRecipientId,recipientId});
   }
-  if(restored.length)await audit(c,e,p,"reissue_access_codes_restored",{assignments:restored});
   if(removed.length)await audit(c,e,p,"reissue_access_code_requirements_removed",{
     reason,assignments:removed.map(({originalRecipientId,recipientId})=>({originalRecipientId,recipientId})),
   });

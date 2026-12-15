@@ -176,8 +176,16 @@ async function sent(mode:"parallel"|"sequential",codes=false) {
  return {...f,access};
 }
 
-test("reissued assignments keep access-code requirements through authenticated send",async()=>{
+test("reissued assignments keep access-code requirements through authenticated send",async t=>{
  const source=await makeDraft("parallel");
+ const envelopeIds=[source.e.id];
+ t.after(async()=>{
+  await getPool().query(
+   `UPDATE delivery_jobs SET status='cancelled'
+    WHERE envelope_id=ANY($1::uuid[]) AND status IN ('pending','retry','not_configured','disabled','waiting')`,
+   [envelopeIds],
+  );
+ });
  const [protectedRecipient,otherRecipient]=source.rs;
  const configured=await workflow.saveDraft(source.owner,source.e.id,{
   ...source.e,recipients:[
@@ -207,6 +215,7 @@ test("reissued assignments keep access-code requirements through authenticated s
  }
 
  const fresh=await f.reissueEnvelope(source.owner,{envelopeId:configured.id,reason:"Fresh replacement"});
+ envelopeIds.push(fresh.id);
  const [first,second]=fresh.recipients;
  assert.deepEqual(fresh.reissueCodeRequirements?.map(r=>[r.originalRecipientId,r.recipientId]),[[protectedRecipient.id,first.id]]);
  assert.equal(first.has_access_code,false);
@@ -233,24 +242,35 @@ test("reissued assignments keep access-code requirements through authenticated s
 
  // Older replacement drafts have a predecessor but no assignment map in their creation event.
  const legacy=await makeDraft("parallel");
+ envelopeIds.push(legacy.e.id);
  await getPool().query("INSERT INTO envelope_lifecycle(envelope_id,predecessor_id) VALUES($1,$2)",[legacy.e.id,configured.id]);
  const legacyDraft=await workflow.getEnvelope(source.owner,legacy.e.id);
  assert.deepEqual(legacyDraft.reissueCodeRequirements?.map(r=>r.recipientId),[null]);
- const codedLegacy=await saveCodes(legacyDraft,legacy.rs[0].id);
+ const codedLegacy=await saveCodes(legacyDraft,legacy.rs[1].id);
  const unresolved=await send(codedLegacy);
  assert.equal(unresolved.status,409);
  assert.equal((await unresolved.json()).code,"REPLACEMENT_CODE_REQUIRED");
  await assertUnsent(legacy.e.id);
- const sentLegacy=await send(codedLegacy,{
-  reissueCodeDecisions:[{originalRecipientId:protectedRecipient.id,recipientId:legacy.rs[0].id}],
+ const wrongLegacyAssignment=await send(codedLegacy,{
+  reissueCodeDecisions:[{originalRecipientId:protectedRecipient.id,recipientId:legacy.rs[1].id}],
  });
+ assert.equal(wrongLegacyAssignment.status,409);
+ assert.equal((await wrongLegacyAssignment.json()).code,"REPLACEMENT_CODE_REQUIRED");
+ await assertUnsent(legacy.e.id);
+
+ const decisions={reissueCodeDecisions:[{originalRecipientId:protectedRecipient.id,recipientId:null}]};
+ const legacyReason="The replacement assignment could not be verified";
+ const sentLegacy=await send(codedLegacy,{...decisions,reissueCodeRemovalReason:legacyReason});
  assert.equal(sentLegacy.status,200,await sentLegacy.clone().text());
- const legacyEvents=(await workflow.getEnvelope(source.owner,legacy.e.id)).events;
- assert.ok(legacyEvents.some(event=>event.event==="reissue_access_codes_restored"));
- assert.ok(legacyEvents.every(event=>event.event!=="reissue_access_code_requirements_removed"));
+ const legacyAudit=(await workflow.getEnvelope(source.owner,legacy.e.id)).events
+  .find(event=>event.event==="reissue_access_code_requirements_removed");
+ assert.equal(legacyAudit?.actor,source.owner.userId);
+ assert.deepEqual(legacyAudit?.data,{
+  reason:legacyReason,assignments:[{originalRecipientId:protectedRecipient.id,recipientId:null}],
+ });
 
  const removal=await f.reissueEnvelope(source.owner,{envelopeId:configured.id,reason:"Replacement with explicit removal"});
- const decisions={reissueCodeDecisions:[{originalRecipientId:protectedRecipient.id,recipientId:null}]};
+ envelopeIds.push(removal.id);
  const withoutReason=await send(removal,decisions);
  assert.equal(withoutReason.status,400);
  assert.equal((await withoutReason.json()).code,"REMOVAL_REASON_REQUIRED");
@@ -436,8 +456,10 @@ test("native login preserves legacy owner ID and denies tampered, revoked and cr
  const anonymous=await workspaceRoute(new Request(origin+"/api/workspace"));assert.equal(anonymous.status,401);
  const workspace=(value:string)=>workspaceRoute(new Request(origin+"/api/workspace",{headers:{cookie:value}}));
  const response=await workspace(cookie);assert.equal(response.status,200);assert.equal((await response.json()).userId,sender().userId);
- const session=(await getPool().query("SELECT id,token FROM session WHERE user_id=$1",[sender().userId])).rows[0];
- assert.equal(session.id,hash(cookie.split("=")[1]));assert.equal(session.token,session.id);
+ const digest=hash(cookie.split("=")[1]);
+ const session=(await getPool().query("SELECT id,token FROM session WHERE user_id=$1 AND id=$2",[sender().userId,digest])).rows[0];
+ assert.ok(session,"Expected a stored session for this login");
+ assert.equal(session.id,digest);assert.equal(session.token,digest);
  const forgedCookie=cookie.replace(/session=(.)/,(_match,character)=>`session=${character==="X"?"Y":"X"}`);
  assert.notEqual(forgedCookie,cookie);assert.equal((await workspace(forgedCookie)).status,401);
  const csrf=await signOutRoute(new Request(origin+"/api/auth/managed",{method:"DELETE",headers:{cookie,origin:"https://foreign.example"}}));

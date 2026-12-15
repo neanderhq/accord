@@ -113,7 +113,7 @@ export function EnvelopeEditor({id,workspace,initialEnvelope,creation=false,embe
   const [colleagues,setColleagues]=useState<{id:string;name:string;email:string;role:string}[]>([]),[shares,setShares]=useState<{user_id:string;name?:string;email?:string}[]>([]),[reminderDays,setReminderDays]=useState(0),[retentionDays,setRetentionDays]=useState(365),[deleteOpen,setDeleteOpen]=useState(false),[deleteReason,setDeleteReason]=useState("");
   const [e,setE]=useState<EnvelopeView|null>(initialEnvelope??null),[error,setError]=useState<Error|null>(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState<EditorNotice>(""),[selected,setSelected]=useState(""),[docId,setDocId]=useState(""),[page,setPage]=useState(0),[confirm,setConfirm]=useState(false),[preview,setPreview]=useState(false),[days,setDays]=useState(7),[reason,setReason]=useState(""),[links,setLinks]=useState<{name:string;email:string;path:string}[]>([]),[template,setTemplate]=useState({name:"",roles:""});
   const [dirty,setDirty]=useState(false),[copyGuard,setCopyGuard]=useState<EnvelopeGuard>({dirty:false,busy:false}),[extraDirty,setExtraDirty]=useState({reason:false,template:false,schedule:false,delete:false}),[step,setStep]=useState<EnvelopeStep>(1),working=useRef(false),stepHeading=useRef<HTMLHeadingElement>(null);
-  const [codeDecisions,setCodeDecisions]=useState<Record<string,string>>({});
+  const [codeRemovals,setCodeRemovals]=useState<Record<string,boolean>>({});
   const [codeRemovalReason,setCodeRemovalReason]=useState("");
   const {editable,canManage}=envelopePermissions(workspace,e),wizard=creation&&editable;
   const guardedBusy=busy||copyGuard.busy,auxiliaryDirty=Object.values(extraDirty).some(Boolean),errorRegion=useRef<HTMLDivElement>(null);
@@ -146,12 +146,12 @@ export function EnvelopeEditor({id,workspace,initialEnvelope,creation=false,embe
   const codeRequirements=e.reissueCodeRequirements??[];
   const needsCodeDecision=codeRequirements.filter(requirement=>!e.recipients.some(r=>
     r.id===requirement.recipientId&&(r.has_access_code||r.accessCode)));
-  const removesRequirement=needsCodeDecision.some(r=>codeDecisions[r.originalRecipientId]==="remove");
-  const codeDecisionsReady=needsCodeDecision.every(r=>codeDecisions[r.originalRecipientId])&&
-    (!removesRequirement||codeRemovalReason.trim().length>=3);
+  const removesRequirement=needsCodeDecision.some(r=>codeRemovals[r.originalRecipientId]);
+  const codeDecisionsReady=needsCodeDecision.length===0||
+    (needsCodeDecision.every(r=>codeRemovals[r.originalRecipientId])&&codeRemovalReason.trim().length>=3);
   function reviewDraft() {
     if(copyGuard.dirty){setError(new Error("Save or clear the completion copy email before continuing."));return;}
-    setCodeDecisions({});
+    setCodeRemovals({});
     setCodeRemovalReason("");
     setConfirm(true);
   }
@@ -161,7 +161,7 @@ export function EnvelopeEditor({id,workspace,initialEnvelope,creation=false,embe
       version:saved.version,confirmed:true,expiresInDays:days,
       ...(needsCodeDecision.length?{
         reissueCodeDecisions:needsCodeDecision.map(({originalRecipientId})=>({
-          originalRecipientId,recipientId:codeDecisions[originalRecipientId]==="remove"?null:codeDecisions[originalRecipientId],
+          originalRecipientId,recipientId:null,
         })),
         ...(removesRequirement?{reissueCodeRemovalReason:codeRemovalReason}:{}),
       }:{}),
@@ -213,20 +213,17 @@ export function EnvelopeEditor({id,workspace,initialEnvelope,creation=false,embe
     }}><DialogHeader><DialogTitle>Freeze this envelope for signing?</DialogTitle><DialogDescription>{e.documents.length} PDFs, {e.recipients.length} recipients, {e.fields.length} fields · {e.routing} routing. {workspace.verificationOnly?"Save and freeze the current draft. No email is sent.":"Save, freeze and send: signing links are emailed to recipients in routing order."}</DialogDescription></DialogHeader><ul>{e.documents.map(d=><li key={d.id}>{d.name}</li>)}</ul><ul>{e.recipients.map(r=><li key={r.id}>{r.routing_order}. {r.name} · {r.email}</li>)}</ul>
       {needsCodeDecision.length>0&&<fieldset className="form-stack" disabled={guardedBusy}>
         <legend>Inherited access-code requirements</legend>
-        <p className="field-help">Use Keep editing to set a replacement code in Recipients &amp; routing. Removing a requirement records your reason in the activity log.</p>
-        {needsCodeDecision.map(requirement=>{
-          const original=requirement.originalRecipientId;
-          const label=`Access for ${requirement.name} (original signing order ${requirement.order})`;
-          const replacements=requirement.recipientId?[]:e.recipients
-            .filter(r=>r.has_access_code||r.accessCode)
-            .map(r=>({value:r.id,label:`Use replacement code for ${r.name} · ${r.email} (order ${r.routing_order})`}));
-          return <div key={original} className="form-stack">
-            <span>{label}</span>
-            <Choice label={label} value={codeDecisions[original]??""} disabled={guardedBusy}
-              onChange={value=>setCodeDecisions(old=>({...old,[original]:value}))}
-              options={[...replacements,{value:"remove",label:"Remove access-code requirement"}]}/>
-          </div>;
-        })}
+        <p className="field-help">Removing a requirement records your reason in the activity log.</p>
+        {needsCodeDecision.map(({originalRecipientId,recipientId,name,order})=><div key={originalRecipientId} className="form-stack">
+          <p className="field-help">{e.recipients.some(r=>r.id===recipientId)
+            ?"Use Keep editing to set a replacement code for the assigned recipient."
+            :"This draft lacks a verified replacement assignment. Sending requires explicit removal of this requirement."}</p>
+          <Label className="flex items-center gap-2">
+            <Checkbox checked={codeRemovals[originalRecipientId]??false} disabled={guardedBusy}
+              onCheckedChange={checked=>setCodeRemovals(old=>({...old,[originalRecipientId]:checked===true}))}/>
+            Remove access-code requirement for {name} (original signing order {order})
+          </Label>
+        </div>)}
         {removesRequirement&&<>
           <Label htmlFor="reissue-code-removal-reason">Reason for removing access-code protection</Label>
           <Input id="reissue-code-removal-reason" maxLength={500} value={codeRemovalReason}
