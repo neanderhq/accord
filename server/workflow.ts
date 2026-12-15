@@ -48,7 +48,7 @@ function draft(e:Envelope,version:number) { if(e.state!=="draft") fail(409,"FROZ
 type CodeRecipient = Pick<Recipient,"id"|"name"|"email"|"routing_order"> & {has_access_code:boolean};
 type CodeRequirement = {predecessorRecipientId:string;recipientId?:string};
 
-async function replacementCodeRequirements(c:PoolClient,envelopeId:string,recipients:CodeRecipient[]) {
+async function replacementCodeRequirements(c:PoolClient,envelopeId:string):Promise<CodeRequirement[]> {
   const source=(await c.query<{predecessor_id:string;code_requirements:CodeRequirement[]|null}>(`
     SELECT l.predecessor_id,a.data->'replacementCodeRequirements' AS code_requirements
     FROM envelope_lifecycle l
@@ -57,22 +57,14 @@ async function replacementCodeRequirements(c:PoolClient,envelopeId:string,recipi
   `,[envelopeId])).rows[0];
   if(!source) return [];
 
-  let requirements=source.code_requirements;
-  if(requirements===null){
-    const predecessors=(await c.query<CodeRecipient>(`
-      SELECT id,name,email,routing_order,access_verifier IS NOT NULL AS has_access_code
-      FROM recipients WHERE envelope_id=$1
-    `,[source.predecessor_id])).rows;
-    // Legacy drafts have no ID mapping. Match only assignments unique on both sides.
-    const assignmentKey=(r:CodeRecipient)=>JSON.stringify([r.name,r.email.toLowerCase(),r.routing_order]);
-    requirements=predecessors.filter(r=>r.has_access_code).map(predecessor=>{
-      const key=assignmentKey(predecessor);
-      const matches=recipients.filter(r=>assignmentKey(r)===key);
-      const unique=matches.length===1&&predecessors.filter(r=>assignmentKey(r)===key).length===1;
-      return {predecessorRecipientId:predecessor.id,recipientId:unique?matches[0].id:undefined};
-    });
-  }
-  return requirements;
+  if(source.code_requirements!==null) return source.code_requirements;
+
+  // Legacy drafts lack an immutable assignment map. Leave inherited requirements
+  // unresolved so a sender must explicitly waive them with an audit reason.
+  const protectedPredecessors=(await c.query<Pick<Recipient,"id">>(`
+    SELECT id FROM recipients WHERE envelope_id=$1 AND access_verifier IS NOT NULL
+  `,[source.predecessor_id])).rows;
+  return protectedPredecessors.map(r=>({predecessorRecipientId:r.id}));
 }
 
 function outstandingCodes(requirements:CodeRequirement[],recipients:CodeRecipient[]) {
@@ -88,7 +80,7 @@ export async function details(c:PoolClient,e:Envelope) {
   const deliveries=(await c.query("SELECT id,kind,status,attempts,last_error,created_at FROM outbox WHERE envelope_id=$1 ORDER BY created_at",[e.id])).rows;
   const lifecycle=(await c.query("SELECT * FROM envelope_lifecycle WHERE envelope_id=$1",[e.id])).rows[0]??null;
   const requirements=e.state==="draft"&&lifecycle?.predecessor_id
-    ? await replacementCodeRequirements(c,e.id,rs) : [];
+    ? await replacementCodeRequirements(c,e.id) : [];
   const needsCode=new Set(outstandingCodes(requirements,rs).map(r=>r.recipientId));
   return {...e,lifecycle,documents:docs,recipients:rs.map(r=>({...r,requires_replacement_code:needsCode.has(r.id)})),
     has_inherited_access_codes:requirements.length>0,events,outputs:outs,deliveries};
@@ -163,7 +155,7 @@ export async function freezeDraft(c:PoolClient,p:Principal,e:Envelope,expiresInD
     if(process.env.NODE_ENV!=="production" && rs.some(r=>!r.email.endsWith(".test"))) fail(400,"SYNTHETIC_ONLY","Only synthetic .test recipients are allowed in verification mode.");
     await validateDraft(c,e,e.fields,rs.map(r=>({id:r.id,order:r.routing_order})),true);
     const codeRecipients=rs.map(r=>({...r,has_access_code:r.access_verifier!==null}));
-    const requirements=await replacementCodeRequirements(c,e.id,codeRecipients);
+    const requirements=await replacementCodeRequirements(c,e.id);
     const outstanding=outstandingCodes(requirements,codeRecipients);
     if(outstanding.length){
       if(!accessCodeRemovalReason) fail(409,"REPLACEMENT_CODE_REQUIRED","Set a replacement code for each protected assignment or confirm removal of the remaining requirements with a reason.");

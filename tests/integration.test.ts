@@ -142,51 +142,48 @@ test("reissue retains protected assignments across edits and audits explicit rem
  assert.equal(removals[0].actor,owner.userId);
  assert.deepEqual(removals[0].data,{predecessorRecipientIds:[rs[0].id],reason});
 });
-test("legacy reissues resolve only one-to-one recipient assignments",async()=>{
- for(const scenario of ["both protected","one protected","ambiguous"] as const){
-  const original=await makeDraft("parallel");
-  const replacement=await makeDraft("parallel");
-  const {owner}=original;
-  const send=(draft:{id:string;version:number},accessCodeRemovalReason?:string)=>workflow.sendEnvelope(owner,draft.id,{
-   version:draft.version,confirmed:true,expiresInDays:7,accessCodeRemovalReason,
-  });
-  async function save(fixture:typeof original,protectedCount:number){
-   return workflow.saveDraft(owner,fixture.e.id,{
-    version:fixture.e.version,title:fixture.e.title,routing:fixture.e.routing,fields:fixture.fields,
-    recipients:fixture.rs.map((r,i)=>({...r,email:fixture.rs[0].email,
-     name:scenario==="ambiguous"?fixture.rs[0].name:r.name,order:scenario==="ambiguous"?1:r.order,
-     accessCode:i<protectedCount?"Synthetic-fixture-code":undefined,
-    })),
-   });
-  }
-  const originalSent=await send(await save(original,scenario==="one protected"?1:2));
-  await workflow.voidEnvelope(owner,originalSent.id,{version:originalSent.version,reason:"Replace synthetic agreement"});
-  const legacy=await save(replacement,1);
-  // Older copies recorded the predecessor but had no assignment map in their creation event.
-  await getPool().query("INSERT INTO envelope_lifecycle(envelope_id,predecessor_id) VALUES($1,$2)",[legacy.id,originalSent.id]);
-  const current=await workflow.getEnvelope(owner,legacy.id);
-  const second=current.recipients.find(r=>r.id===replacement.rs[1].id);
-  assert.equal(second?.requires_replacement_code,scenario==="both protected");
-  if(scenario==="one protected"){
-   assert.equal((await send(current)).state,"sent");
-   const saved=await workflow.getEnvelope(owner,legacy.id);
-   assert.equal(saved.recipients.find(r=>r.id===second?.id)?.has_access_code,false);
-   assert.ok(!saved.events.some(event=>event.event==="access_code_requirement_removed"));
-  }else{
-   await denied(send(current),"REPLACEMENT_CODE_REQUIRED");
-   const blocked=await workflow.getEnvelope(owner,current.id);
-   assert.equal(blocked.version,current.version);
-   assert.equal(blocked.deliveries.length,0);
-   if(scenario==="ambiguous"){
-    const reason="Approve unmatched synthetic assignments";
-    await send(current,reason);
-    const saved=await workflow.getEnvelope(owner,current.id);
-    const removal=saved.events.find(event=>event.event==="access_code_requirement_removed");
-    assert.equal(removal?.data.reason,reason);
-    assert.deepEqual(new Set(removal?.data.predecessorRecipientIds),new Set(original.rs.map(r=>r.id)));
-   }
-  }
- }
+test("legacy reissues require an audited waiver for unresolved assignments after reordering",async()=>{
+ const original=await makeDraft("parallel");
+ const replacement=await makeDraft("parallel");
+ const {owner}=original;
+ const send=(draft:{id:string;version:number},accessCodeRemovalReason?:string)=>workflow.sendEnvelope(owner,draft.id,{
+  version:draft.version,confirmed:true,expiresInDays:7,accessCodeRemovalReason,
+ });
+ const sameNameAndEmail={name:original.rs[0].name,email:original.rs[0].email};
+ const originalDraft=await workflow.saveDraft(owner,original.e.id,{
+  version:original.e.version,title:original.e.title,routing:original.e.routing,fields:original.fields,
+  recipients:original.rs.map((r,i)=>({...r,...sameNameAndEmail,accessCode:i===0?"Synthetic-original-code":undefined})),
+ });
+ const originalSent=await send(originalDraft);
+ await workflow.voidEnvelope(owner,originalSent.id,{version:originalSent.version,reason:"Replace synthetic agreement"});
+ // Older copies recorded the predecessor but had no assignment map in their creation event.
+ await getPool().query("INSERT INTO envelope_lifecycle(envelope_id,predecessor_id) VALUES($1,$2)",[replacement.e.id,originalSent.id]);
+ const [first,second]=replacement.rs.map(r=>({...r,...sameNameAndEmail}));
+ const configured=await workflow.saveDraft(owner,replacement.e.id,{
+  version:replacement.e.version,title:replacement.e.title,routing:replacement.e.routing,fields:replacement.fields,
+  recipients:[first,{...second,accessCode:"Synthetic-replacement-code"}],
+ });
+ const reordered=await workflow.saveDraft(owner,configured.id,{
+  version:configured.version,title:configured.title,routing:configured.routing,fields:configured.fields,
+  recipients:[{...first,order:2},{...second,order:1}],
+ });
+ assert.equal(reordered.has_inherited_access_codes,true);
+ assert.ok(reordered.recipients.every(r=>!r.requires_replacement_code));
+ assert.deepEqual(reordered.recipients.map(r=>[r.id,r.has_access_code]),[[second.id,true],[first.id,false]]);
+ await denied(send(reordered),"REPLACEMENT_CODE_REQUIRED");
+ const blocked=await workflow.getEnvelope(owner,reordered.id);
+ assert.equal(blocked.state,"draft");
+ assert.equal(blocked.version,reordered.version);
+ assert.equal(blocked.deliveries.length,0);
+ assert.ok(!blocked.events.some(event=>event.event==="access_code_requirement_removed"));
+
+ const reason="Approve the unresolved synthetic assignment";
+ assert.equal((await send(blocked,reason)).state,"sent");
+ const saved=await workflow.getEnvelope(owner,blocked.id);
+ const removals=saved.events.filter(event=>event.event==="access_code_requirement_removed");
+ assert.equal(removals.length,1);
+ assert.equal(removals[0].actor,owner.userId);
+ assert.deepEqual(removals[0].data,{predecessorRecipientIds:[original.rs[0].id],reason});
 });
 test("drafts cannot be archived and retain draft status",async()=>{
  const fixture=await makeDraft("parallel");

@@ -122,7 +122,7 @@ async function run() {
       ];
       templateEnvelope = await saveDraft(sender, templateEnvelope, templateEnvelope.title, "parallel", templateRecipients, await twoFields(templateEnvelope, templateRecipients));
     }
-    const orderedRecipients = [...templateEnvelope.recipients].sort((a, b) => a.order - b.order);
+    const orderedRecipients = [...templateEnvelope.recipients].sort((a, b) => a.routing_order - b.routing_order);
     await features.saveTemplate(sender, {
       envelopeId: templateEnvelope.id,
       name: "QA browser template",
