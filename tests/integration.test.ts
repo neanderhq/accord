@@ -6,6 +6,7 @@ import { Client } from "pg";
 import { getPool, transaction } from "../server/db";
 import { tenantAuth } from "../server/auth";
 import { nativeToken } from "../scripts/test-native-auth.mjs";
+import { POST as redeemInvitationRoute } from "../app/api/account/[action]/route";
 import { DELETE as signOutRoute, POST as staffSignInRoute } from "../app/api/auth/managed/route";
 import { hash,newToken } from "../server/crypto";
 import { syntheticPdf } from "../server/pdf";
@@ -52,11 +53,13 @@ before(async()=>{
  suffix=randomUUID();
  await transaction(async c=>{
   for(const group of ["a","b"]){const companyId=randomUUID();await c.query("INSERT INTO companies(id,name) VALUES($1,$2)",[companyId,`Synthetic integration ${group} ${suffix}`]);
-   for(const role of ["admin","sender","read-only","removed","other-sender"]){const userId=randomUUID(),memberId=randomUUID(),email=`${role}.${group}.${suffix}@qa.test`;
-    await c.query('INSERT INTO "user"(id,name,email,email_verified) VALUES($1,$2,$3,true)',[userId,`Synthetic ${role}`,email]);
+   const members:Record<string,string>={admin:"admin",sender:"sender","read-only":"read-only",removed:"sender","other-sender":"sender"};
+   if(group==="a")members["second-admin"]="admin";
+   for(const [fixture,role] of Object.entries(members)){const userId=randomUUID(),memberId=randomUUID(),email=`${fixture}.${group}.${suffix}@qa.test`;
+    await c.query('INSERT INTO "user"(id,name,email,email_verified) VALUES($1,$2,$3,true)',[userId,`Synthetic ${fixture}`,email]);
     await c.query("INSERT INTO account(id,account_id,provider_id,user_id,password,updated_at) VALUES($1,$2,'credential',$2,$3,now())",[randomUUID(),userId,"fixture-historical-hash"]);
-    await c.query("INSERT INTO memberships(id,company_id,user_id,role) VALUES($1,$2,$3,$4)",[memberId,companyId,userId,["removed","other-sender"].includes(role)?"sender":role]);
-    users[`${group}:${role}`]={companyId,userId,email,memberId,ip:"127.0.0.1",ua:"Synthetic integration test"};
+    await c.query("INSERT INTO memberships(id,company_id,user_id,role) VALUES($1,$2,$3,$4)",[memberId,companyId,userId,role]);
+    users[`${group}:${fixture}`]={companyId,userId,email,memberId,ip:"127.0.0.1",ua:"Synthetic integration test"};
    }
   }
  });
@@ -339,7 +342,7 @@ test("real role, owner/share, cross-company and removed-member denials cover rec
  const removed=users["a:removed"],owned=await makeDraft("parallel",false,removed);await workflow.changeMember(admin(),{memberId:removed.memberId,active:false,role:"sender",reassignTo:sender().userId});await denied(workflow.getEnvelope(removed,owned.e.id),"MEMBERSHIP_REQUIRED");assert.equal((await workflow.getEnvelope(sender(),owned.e.id)).owner_id,sender().userId);assert.ok((await workflow.getEnvelope(admin(),owned.e.id)).events.some(v=>v.event==="owner_reassigned"));
 });
 test("staff invitations create first-time memberships and preserve changed access",async()=>{
- const pool=getPool(),otherAdmin=users["b:admin"];
+ const pool=getPool(),secondAdmin=users["a:second-admin"],otherWorkspaceAdmin=users["b:admin"];
  for(const access of [{role:"read-only",active:true},{role:"sender",active:false}]){
   const email=`invite.${randomUUID()}@qa.test`,name="Synthetic invitee";
   await tenantAuth().createUser({email,password,emailVerified:true});
@@ -355,15 +358,20 @@ test("staff invitations create first-time memberships and preserve changed acces
   assert.ok(initial);
   assert.deepEqual(initial,{id:initial.id,role:"sender",active:true});
 
-  const pending=await invite(admin(),"admin");
-  const otherWorkspace=await invite(otherAdmin,"read-only");
+  const pending=await invite(secondAdmin,"admin");
+  const otherWorkspace=await invite(otherWorkspaceAdmin,"read-only");
   await workflow.changeMember(admin(),{memberId:initial.id,...access});
-  await denied(f.redeemInvitation(pending),"TOKEN_INVALID");
+  const rejected=await redeemInvitationRoute(new Request(origin+"/api/account/invite",{
+   method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify(pending),
+  }),{params:Promise.resolve({action:"invite"})});
+  assert.equal(rejected.status,410);
+  assert.equal((await rejected.json()).code,"TOKEN_INVALID");
+  assert.equal(rejected.headers.has("set-cookie"),false);
   await denied(f.redeemInvitation(await invite(admin(),"admin")),"MEMBERSHIP_EXISTS");
   assert.deepEqual(await membership(admin().companyId),{id:initial.id,...access});
 
   assert.equal((await f.redeemInvitation(otherWorkspace)).user.id,user.id);
-  const joined=await membership(otherAdmin.companyId);
+  const joined=await membership(otherWorkspaceAdmin.companyId);
   assert.ok(joined);
   assert.deepEqual(joined,{id:joined.id,role:"read-only",active:true});
  }
