@@ -22,8 +22,9 @@ export async function member(c: PoolClient, p: Principal, write=false, lock=true
   return m;
 }
 export async function audit(c:PoolClient,e:{company_id:string;id?:string},p:{userId?:string;ip?:string;ua?:string},event:string,data:unknown={}) {
-  const a=await c.query("INSERT INTO audit_events(company_id,envelope_id,actor,event,ip,ua,data) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id",[e.company_id,e.id??null,p.userId??"recipient",event,p.ip??null,p.ua?.slice(0,512)??null,JSON.stringify(data)]);
-  await queueStatus(c,e,event,a.rows[0].id);
+  const {rows:[entry]}=await c.query<{id:string}>("INSERT INTO audit_events(company_id,envelope_id,actor,event,ip,ua,data) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id",[e.company_id,e.id??null,p.userId??"recipient",event,p.ip??null,p.ua?.slice(0,512)??null,JSON.stringify(data)]);
+  await queueStatus(c,e,event,entry.id);
+  return entry.id;
 }
 export async function expire(c:PoolClient,e:Envelope,p:{ip?:string;ua?:string}) {
   const expired=(await c.query("SELECT $1::timestamptz <= clock_timestamp() AS expired",[e.expires_at])).rows[0].expired;
@@ -235,9 +236,20 @@ async function signing<T>(a:Access,fn:(c:PoolClient,e:Envelope,r:Recipient)=>Pro
   });
   if("error" in result) throw result.error;return result.value;
 }
+// Keep these expressions aligned with the receipt indexes in the audit migration.
+const recipientReceiptEvents="event IN ('viewed','consent','signed','signing_accessed','document_accessed')";
+const receiptDocumentKey="CASE WHEN event='document_accessed' THEN lower(data->>'documentId') ELSE '' END";
+async function auditSigningAccess(c:PoolClient,e:Envelope,r:Recipient,a:Access,documentId?:string) {
+  // signing() holds the envelope lock, serializing this lookup and insert across requests.
+  const actor=`recipient:${r.id}`;
+  const event=documentId?"document_accessed":"signing_accessed";
+  const existing=await c.query(`SELECT 1 FROM audit_events WHERE envelope_id=$1 AND actor=$2
+    AND ${recipientReceiptEvents} AND event=$3 AND (${receiptDocumentKey})=$4 LIMIT 1`,[e.id,actor,event,documentId??""]);
+  if(!existing.rowCount) await audit(c,e,{...a,userId:actor},event,documentId?{documentId}:{});
+}
 export async function signingView(a:Access) {return signing(a,async(c,e,r)=>{
   if(r.status==="pending") {await c.query("UPDATE recipients SET status='viewed' WHERE id=$1",[r.id]);await c.query("UPDATE envelopes SET state=CASE WHEN state='sent' THEN 'viewed' ELSE state END WHERE id=$1",[e.id]);await audit(c,e,{...a,userId:`recipient:${r.id}`},"viewed");}
-  await audit(c,e,{...a,userId:`recipient:${r.id}`},"signing_accessed");
+  await auditSigningAccess(c,e,r,a);
   const branding=(await c.query("SELECT coalesce(nullif(s.brand_name,''),c.name) AS name,s.brand_color AS color,s.logo FROM companies c LEFT JOIN company_settings s ON s.company_id=c.id WHERE c.id=$1",[e.company_id])).rows[0];
   const source=(await c.query("SELECT coalesce(nullif(s.brand_name,''),c.name) AS name,s.brand_color AS color,s.logo FROM companies c LEFT JOIN company_settings s ON s.company_id=c.id WHERE c.id=$1",[e.company_id])).rows[0]??{name:e.title,color:"#2563eb",logo:null};
   return {branding:source,id:e.id,title:e.title,state:e.state,expiresAt:e.expires_at,recipient:{id:r.id,name:r.name,email:r.email,consented:!!r.consent_at},fields:e.fields.filter(f=>f.recipientId===r.id),documents:(await c.query("SELECT id,name,geometry FROM documents WHERE envelope_id=$1 ORDER BY created_at,id",[e.id])).rows};
@@ -246,7 +258,7 @@ export async function consent(a:Access) {return signing(a,async(c,e,r)=>{
   if(!r.consent_at) {await c.query("UPDATE recipients SET consent_at=clock_timestamp() WHERE id=$1",[r.id]);await audit(c,e,{...a,userId:`recipient:${r.id}`},"consent",{textVersion:"electronic-consent-v1",text:CONSENT_TEXT,textSha256:hash(CONSENT_TEXT),typedSignature:true});}return {consented:true};
 });}
 export async function signingDocument(a:Access,documentId:string) {return signing(a,async(c,e,r)=>{
-  const d=(await c.query("SELECT id,name,signing AS bytes,sha256 FROM documents WHERE id=$1 AND envelope_id=$2",[id(documentId),e.id])).rows[0];if(!d) fail(404,"NOT_FOUND","Document not found.");if(hash(d.bytes)!==d.sha256) fail(500,"INTEGRITY_FAILED","Stored document hash verification failed.");await audit(c,e,{...a,userId:`recipient:${r.id}`},"document_accessed",{documentId});return d;
+  const d=(await c.query("SELECT id,name,signing AS bytes,sha256 FROM documents WHERE id=$1 AND envelope_id=$2",[id(documentId),e.id])).rows[0];if(!d) fail(404,"NOT_FOUND","Document not found.");if(hash(d.bytes)!==d.sha256) fail(500,"INTEGRITY_FAILED","Stored document hash verification failed.");await auditSigningAccess(c,e,r,a,d.id);return d;
 });}
 const receiptTime=z.union([z.date(),z.iso.datetime({offset:true})]);
 const receiptHash=z.string().regex(/^[a-f0-9]{64}$/);
@@ -272,11 +284,14 @@ const accessEvidence=z.object({documentId:z.uuid()});
 const signedEvidence=z.object({fields:z.array(z.uuid())});
 type Receipt=z.input<typeof receiptEvidence>;
 type ReceiptEvent=z.input<typeof receiptEvent>;
-function receiptBytes({envelopeId,title,completedAt,routing,documents,recipients,events}:Receipt) {
+const receiptActivityLimit=64;
+const receiptActivityEventBytes=2048;
+function receiptBytes({envelopeId,title,completedAt,routing,documents,recipients,events}:Receipt,auditScope?:string) {
   return Buffer.from(JSON.stringify({
     format:"Accord evidence v1",envelopeId,title,completedAt,routing,documents,recipients,events,
+    ...(auditScope?{auditScope}:{}),
     notice:"Evidence receipt generated by Accord. The SHA-256 digests identify the exact original and signed files; events record consent, signing and access with UTC timestamps. This receipt is not a qualified electronic signature certificate."
-  },null,2));
+  },null,auditScope?undefined:2));
 }
 function projectReceipt(receipt:Receipt) {
   const recipientActors=new Set(receipt.recipients.map(({id})=>`recipient:${id}`));
@@ -313,6 +328,34 @@ function completionOutput<T extends {kind:string;bytes:Buffer;sha256:string}>(ou
   if(!readable) fail(500,"INTEGRITY_FAILED","Stored file verification failed.");
   return readable;
 }
+async function completionEvents(c:PoolClient,envelopeId:string,recipientIds:string[],documentIds:string[],completedId:string) {
+  // One indexed seek per evidence key avoids scanning historical duplicates.
+  // At the envelope limits (10 signers, 10 PDFs), there are at most 140 signer rows.
+  const {rows}=await c.query<ReceiptEvent>(`WITH evidence_keys AS (
+    SELECT 'recipient:'||r.id AS actor,k.event,k.document_key
+    FROM unnest($2::text[]) AS r(id)
+    CROSS JOIN (
+      VALUES ('viewed',''),('consent',''),('signed',''),('signing_accessed','')
+    ) AS k(event,document_key)
+    UNION ALL
+    SELECT 'recipient:'||r.id,'document_accessed',d.id
+    FROM unnest($2::text[]) AS r(id) CROSS JOIN unnest($3::text[]) AS d(id)
+  ), activity AS MATERIALIZED (
+    SELECT * FROM audit_events WHERE envelope_id=$1 AND NOT (${recipientReceiptEvents}) AND event<>'completed'
+    ORDER BY (event IN ('sent','sent_verification_only')) DESC,created_at DESC,id DESC LIMIT $5
+  ), selected AS (
+    SELECT first_event.* FROM evidence_keys k CROSS JOIN LATERAL (
+      SELECT * FROM audit_events WHERE envelope_id=$1 AND ${recipientReceiptEvents}
+        AND actor=k.actor AND event=k.event AND (${receiptDocumentKey})=k.document_key
+      ORDER BY created_at,id LIMIT 1
+    ) first_event
+    UNION ALL SELECT * FROM audit_events WHERE id=$4
+    UNION ALL SELECT * FROM activity a WHERE octet_length(row_to_json(a)::text)<=$6
+  )
+  SELECT id,actor,event,ip,ua,data,created_at FROM selected
+  ORDER BY created_at,id`,[envelopeId,recipientIds,documentIds,completedId,receiptActivityLimit,receiptActivityEventBytes]);
+  return rows;
+}
 async function complete(c:PoolClient,e:Envelope,p:{userId?:string;ip?:string;ua?:string}) {
   const docs=(await c.query("SELECT * FROM documents WHERE envelope_id=$1 ORDER BY created_at,id",[e.id])).rows;
   const rs=(await c.query("SELECT id,name,email,values,consent_at,signed_at FROM recipients WHERE envelope_id=$1 ORDER BY routing_order,id",[e.id])).rows;
@@ -326,10 +369,11 @@ async function complete(c:PoolClient,e:Envelope,p:{userId?:string;ip?:string;ua?
   }
   await c.query("UPDATE envelopes SET state='completed',completed_at=clock_timestamp(),version=version+1 WHERE id=$1",[e.id]);
   const completedAt=(await c.query("SELECT completed_at FROM envelopes WHERE id=$1",[e.id])).rows[0].completed_at;
-  await audit(c,e,p,"completed",{documents:digests});
-  const events=(await c.query("SELECT id,actor,event,ip,ua,data,created_at FROM audit_events WHERE envelope_id=$1 ORDER BY created_at,id",[e.id])).rows;
+  const completedId=await audit(c,e,p,"completed",{documents:digests});
+  const events=await completionEvents(c,e.id,rs.map(r=>r.id),digests.map(d=>d.documentId),completedId);
   const receipt=receiptBytes({envelopeId:e.id,title:e.title,completedAt,routing:receiptEvidence.shape.routing.parse(e.routing),
-    documents:digests,recipients:rs.map(({values,...recipient})=>recipient),events});
+    documents:digests,recipients:rs.map(({values,...recipient})=>recipient),events},
+    `Includes first signer views and document access, consent, signing and completion. Additional activity is limited to ${receiptActivityLimit} entries of at most ${receiptActivityEventBytes} bytes, with sending events first for selection. Staff can see the full recorded activity on the envelope.`);
   await c.query("INSERT INTO outputs(envelope_id,kind,name,bytes,sha256,size) VALUES($1,'receipt','completion-receipt.json',$2,$3,$4)",[e.id,receipt,hash(receipt),receipt.length]);
   await c.query("INSERT INTO outbox(envelope_id,kind,event_key,payload) VALUES($1,'completion',$2,$3)",[e.id,`complete:${e.id}`,JSON.stringify(mailConfigured()?{dispatch:true,mode:"email"}:{dispatch:false,mode:"verification_only"})]);
 }

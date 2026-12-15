@@ -368,6 +368,82 @@ test("two PDFs / two recipients: sequential turn, codes, explicit consent, requi
  assert.equal((await getPool().query("SELECT count FROM request_limits WHERE key=$1",[limitKey])).rows[0].count,121);
  await getPool().query("UPDATE completion_links SET expires_at=now()-interval '1 second' WHERE token_hash=$1",[hash(token)]);await denied(workflow.completionView(completeAccess),"COMPLETION_LINK_INVALID");
 });
+test("signer access is coalesced and completion keeps evidence within the receipt budget",async()=>{
+ const f=await sent("parallel");
+ const pool=getPool(),envelopeId=f.e.id;
+ const [first,second]=f.access.map((access,i)=>({...access,ip:`192.0.2.${60+i}`}));
+ const [firstDoc,secondDoc]=f.e.documents;
+ const [firstActor,secondActor]=f.rs.map(r=>`recipient:${r.id}`);
+ const routineCounts=async()=> (await pool.query(`SELECT actor,event,data->>'documentId' AS document_id,count(*)::int AS count
+   FROM audit_events WHERE envelope_id=$1 AND event IN ('signing_accessed','document_accessed')
+   GROUP BY actor,event,data->>'documentId' ORDER BY actor,event,document_id`,[envelopeId])).rows;
+
+ // Concurrent eligible reads share one first-access record for each key.
+ await Promise.all([workflow.signingView(first),workflow.signingView(first),
+  workflow.signingDocument(first,firstDoc.id),workflow.signingDocument(first,firstDoc.id.toUpperCase()),
+  workflow.signingDocument(first,secondDoc.id)]);
+ assert.deepEqual(await routineCounts(),[
+  ...[firstDoc.id,secondDoc.id].sort().map(document_id=>({actor:firstActor,event:"document_accessed",document_id,count:1})),
+  {actor:firstActor,event:"signing_accessed",document_id:null,count:1},
+ ]);
+
+ // Model pre-existing activity directly in the disposable database.
+ const {rows:[legacyFirst]}=await pool.query(`INSERT INTO audit_events(company_id,envelope_id,actor,event,data,created_at)
+   VALUES($1,$2,$3,'document_accessed',jsonb_build_object('documentId',$4::text),now()-interval '1 day') RETURNING id`,
+  [f.owner.companyId,envelopeId,secondActor,firstDoc.id.toUpperCase()]);
+ await pool.query(`INSERT INTO audit_events(company_id,envelope_id,actor,event,data)
+   SELECT $1,$2,$3,fixture.event,fixture.data FROM generate_series(1,256) CROSS JOIN (VALUES
+     ('document_accessed',jsonb_build_object('documentId',$4::text)),('signing_accessed','{}'::jsonb)
+   ) AS fixture(event,data)`,[f.owner.companyId,envelopeId,secondActor,firstDoc.id]);
+ const before=await routineCounts();
+ await workflow.signingView(second);
+ await workflow.signingDocument(second,firstDoc.id);
+ assert.deepEqual(await routineCounts(),before);
+ await pool.query(`INSERT INTO audit_events(company_id,envelope_id,actor,event,data,created_at)
+   SELECT $1,$2,$3,'staff_note',jsonb_build_object('note',repeat('x',CASE WHEN n=80 THEN 3000 ELSE 1000 END)),
+     statement_timestamp()-(81-n)*interval '1 microsecond' FROM generate_series(1,80) AS n`,[f.owner.companyId,envelopeId,f.owner.userId]);
+
+ await workflow.consent(first);
+ await workflow.consent(second);
+ assert.equal((await workflow.submit(first,payload(f,f.rs[0].id))).state,"part-signed");
+ assert.equal((await workflow.submit(second,payload(f,f.rs[1].id))).state,"completed");
+ const {rows:[stored]}=await pool.query("SELECT bytes,sha256,size FROM outputs WHERE envelope_id=$1 AND kind='receipt'",[envelopeId]);
+ assert.equal(stored.size,stored.bytes.length);
+ assert.equal(stored.sha256,hash(stored.bytes));
+ assert.ok(stored.bytes.length<160*1024);
+ const receipt=JSON.parse(stored.bytes.toString());
+ assert.match(receipt.auditScope,/64 entries of at most 2048 bytes/);
+ const events=receipt.events as {id:string;actor:string;event:string;data:Record<string,any>}[];
+ assert.equal(events.filter(e=>e.event==="signing_accessed").length,2);
+ assert.equal(events.filter(e=>e.event==="document_accessed").length,3);
+ assert.equal(events.find(e=>e.actor===secondActor&&e.event==="document_accessed")?.id,legacyFirst.id);
+ assert.equal(events.filter(e=>e.event==="staff_note").length,62);
+ assert.ok(events.filter(e=>e.event==="staff_note").every(e=>e.data.note.length===1000));
+ assert.ok(events.some(e=>e.event==="sent_verification_only" || e.event==="sent"));
+ assert.equal(events.filter(e=>e.event==="completed").length,1);
+ for(const recipient of f.rs){
+  const evidence=receipt.recipients.find((entry:{id:string})=>entry.id===recipient.id);
+  assert.ok(evidence?.consent_at&&evidence.signed_at);
+  const signerEvents=events.filter(e=>e.actor===`recipient:${recipient.id}`);
+  const consent=signerEvents.find(e=>e.event==="consent")?.data;
+  assert.ok(consent?.typedSignature);
+  assert.equal(consent.textSha256,hash(consent.text));
+  assert.deepEqual(signerEvents.find(e=>e.event==="signed")?.data.fields,
+   f.fields.filter(field=>field.recipientId===recipient.id).map(field=>field.id));
+ }
+ const {rows:pdfs}=await pool.query("SELECT document_id,bytes,sha256 FROM outputs WHERE envelope_id=$1 AND kind='signed_pdf'",[envelopeId]);
+ assert.equal(pdfs.length,f.e.documents.length);
+ for(const pdf of pdfs){
+  const original=f.e.documents.find(document=>document.id===pdf.document_id);
+  const evidence=receipt.documents.find((entry:{documentId:string})=>entry.documentId===pdf.document_id);
+  assert.ok(original&&evidence);
+  assert.equal(evidence.originalSha256,original.sha256);
+  assert.equal(evidence.completedSha256,hash(pdf.bytes));
+  assert.equal(evidence.completedSha256,pdf.sha256);
+ }
+ assert.deepEqual(await routineCounts(),before);
+});
+
 test("signer output listings preserve PDFs and expose only verified, projected legacy receipts",async()=>{
  const completedAt=new Date().toISOString(),ip="192.0.2.41",ua="Synthetic legacy signer";
  let receiptFromAnotherEnvelope:string|undefined;

@@ -20,6 +20,14 @@ TypeScript is the existing static gate; this migration does not introduce a new 
 
 Signing workspace/login, fictional PDFs, archive/CSV workflows, role checks, seed preservation and edit persistence after restart. PostgreSQL integration tests remain in the app CI job.
 
+The signing integration tests cover first access per signer and per signer-document
+pair, including envelopes with historical duplicate events. At the envelope limits
+of 10 signers and 10 documents, a new completion receipt includes up to 140 signer
+events and the completion event. It selects up to 64 additional activity entries,
+prioritizes sending events, and omits any selected additional entry whose database
+JSON representation exceeds 2,048 bytes. The envelope activity retains recorded
+events for staff.
+
 CI supplies only fictional credentials and an isolated local PostgreSQL service.
 `DATABASE_URL` and `NEANDER_TEMPLATE_TEST_DATABASE_URL` must identify the same
 explicitly disposable database. Build the image and apply the existing recipe's
