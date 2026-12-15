@@ -102,11 +102,19 @@ test("backup route bounds reads and preserves the scoped content digest", async 
   const query = t.mock.method(Client.prototype, "query");
   const statements = () => query.mock.calls.map(call => String(call.arguments[0]));
   const readDocument = () => statements().some(sql => sql.startsWith('SELECT to_jsonb(t) AS row FROM "documents"'));
-  const contactBatches = () => {
+  const contactRowsRead = async () => {
     const sql = statements();
     const start = sql.findIndex(statement => statement.includes('CURSOR FOR SELECT to_jsonb(t) AS row FROM "contacts"'));
+    if (start < 0) return 0;
     const end = sql.indexOf("CLOSE recovery_export", start);
-    return start < 0 ? 0 : sql.slice(start + 1, end < 0 ? sql.length : end).filter(statement => statement.startsWith("FETCH FORWARD")).length;
+    let count = 0;
+    for (let index = start + 1; index < (end < 0 ? sql.length : end); index++) {
+      if (!sql[index].startsWith("FETCH FORWARD")) continue;
+      const result: unknown = query.mock.calls[index].result;
+      const { rows } = await (result as Promise<QueryResult>);
+      count += rows.length;
+    }
+    return count;
   };
   const envKeys = ["NODE_ENV", "ACCORD_BACKUP_TEST_BUDGET_BYTES"];
   const saved = envKeys.map(key => process.env[key]);
@@ -118,23 +126,24 @@ test("backup route bounds reads and preserves the scoped content digest", async 
     assert.equal((await binaryRejected.json()).code, "BACKUP_LIMIT");
     assert.ok(statements().some(sql => sql.includes('AS binary_bytes FROM "documents"')));
     assert.equal(readDocument(), false);
-    assert.equal(contactBatches(), 0);
+    assert.equal(await contactRowsRead(), 0);
 
-    // The contacts' names alone use 64 KiB in UTF-8 and only 32 KiB in UTF-16 code units.
+    // Leave room to reach contacts, but less than the 48 KiB of names in the first three full batches.
     query.mock.resetCalls();
-    process.env.ACCORD_BACKUP_TEST_BUDGET_BYTES = String(4 * bytes.length + 56 * 1024);
+    process.env.ACCORD_BACKUP_TEST_BUDGET_BYTES = String(4 * bytes.length + 40 * 1024);
     const textRejected = await request();
     assert.equal(textRejected.status, 413);
     assert.equal((await textRejected.json()).code, "BACKUP_LIMIT");
     assert.ok(readDocument());
-    const stoppedAfter = contactBatches();
-    assert.ok(stoppedAfter > 0);
+    const stoppedAfter = await contactRowsRead();
+    assert.ok(stoppedAfter > 0 && stoppedAfter < own.contactIds.length,
+      `Expected a partial contact read before 413, got ${stoppedAfter} of ${own.contactIds.length} rows`);
 
     query.mock.resetCalls();
     process.env.ACCORD_BACKUP_TEST_BUDGET_BYTES = String(4 * bytes.length + 128 * 1024);
     const accepted = await request();
     assert.equal(accepted.status, 200);
-    assert.ok(contactBatches() > stoppedAfter);
+    assert.equal(await contactRowsRead(), own.contactIds.length);
     const backup = await accepted.json();
     assert.equal(backup.companyId, own.companyId);
     assert.deepEqual(backup.tables.contacts.map((row:{id:string}) => row.id).sort(), own.contactIds);

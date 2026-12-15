@@ -31,7 +31,8 @@ export async function backupExport(p: Principal): Promise<CompanyBackup> {
     if (m.role !== 'admin') fail(403, 'ADMIN_REQUIRED', 'Only administrators can export recovery data.');
     await c.query("SET LOCAL bytea_output = 'hex'");
 
-    const data = Object.fromEntries(tables.map(table => [table, []])) as CompanyBackup['tables'];
+    const data = {} as CompanyBackup['tables'];
+    for (const table of tables) data[table] = [];
     let remaining = limit;
     function reserve(bytes: number) {
       remaining -= bytes;
