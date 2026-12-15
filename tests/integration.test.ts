@@ -69,6 +69,96 @@ before(async()=>{
 after(async()=>{await getPool().end();});
 const sender=()=>users["a:sender"],admin=()=>users["a:admin"];
 async function denied(action:Promise<unknown>,code:string){await assert.rejects(action,(e:unknown)=>(e as {code?:string})?.code===code);}
+
+test("backup route bounds reads and preserves the scoped content digest", async t => {
+  const pool = getPool();
+  const pdf = await PDFDocument.create();
+  pdf.addPage();
+  pdf.setSubject("Synthetic recovery document ".repeat(320));
+  const bytes = Buffer.from(await pdf.save({useObjectStreams:false}));
+  const name = "É".repeat(512);
+  const fixture = async (owner: Principal, contactCount: number) => {
+    const principal = {...owner, companyId:randomUUID()};
+    await transaction(async c => {
+      await c.query("INSERT INTO companies(id,name) VALUES($1,'Synthetic recovery test')", [principal.companyId]);
+      await c.query("INSERT INTO memberships(company_id,user_id,role) VALUES($1,$2,'admin')", [principal.companyId, principal.userId]);
+    });
+    const envelope = await workflow.createEnvelope(principal, "Synthetic recovery fixture");
+    const {documents:[document]} = await workflow.uploadDocument(principal, envelope.id, envelope.version, "Fixture.pdf", bytes);
+    const {rows:contacts} = await pool.query<{id:string}>(
+      `INSERT INTO contacts(company_id,name,email)
+       SELECT $1,$2,'recovery-' || n || '@qa.test' FROM generate_series(1,$3::int) n RETURNING id`,
+      [principal.companyId, name, contactCount],
+    );
+    return {companyId:principal.companyId, documentId:document.id, contactIds:contacts.map(row => row.id).sort()};
+  };
+  const own = await fixture(admin(), 64);
+  await fixture(users["b:admin"], 1);
+  const cookie = await signIn(admin());
+  const request = () => manageResourceRoute(new Request(origin + "/api/manage/backup", {
+    headers:{cookie, "x-company-id":own.companyId},
+  }), {params:Promise.resolve({resource:"backup"})});
+
+  const query = t.mock.method(Client.prototype, "query");
+  const statements = () => query.mock.calls.map(call => String(call.arguments[0]));
+  const readDocument = () => statements().some(sql => sql.startsWith('SELECT to_jsonb(t) AS row FROM "documents"'));
+  const contactRowsRead = async () => {
+    const sql = statements();
+    const start = sql.findIndex(statement => statement.includes('CURSOR FOR SELECT to_jsonb(t) AS row FROM "contacts"'));
+    if (start < 0) return 0;
+    const end = sql.indexOf("CLOSE recovery_export", start);
+    let count = 0;
+    for (let index = start + 1; index < (end < 0 ? sql.length : end); index++) {
+      if (!sql[index].startsWith("FETCH FORWARD")) continue;
+      const result: unknown = query.mock.calls[index].result;
+      const { rows } = await (result as Promise<QueryResult>);
+      count += rows.length;
+    }
+    return count;
+  };
+  const envKeys = ["NODE_ENV", "ACCORD_BACKUP_TEST_BUDGET_BYTES"];
+  const saved = envKeys.map(key => process.env[key]);
+  try {
+    // Two hex copies would use almost all of this budget before accounting for earlier tables.
+    Object.assign(process.env, {NODE_ENV:"test", ACCORD_BACKUP_TEST_BUDGET_BYTES:String(4 * bytes.length + 11)});
+    const binaryRejected = await request();
+    assert.equal(binaryRejected.status, 413);
+    assert.equal((await binaryRejected.json()).code, "BACKUP_LIMIT");
+    assert.ok(statements().some(sql => sql.includes('AS binary_bytes FROM "documents"')));
+    assert.equal(readDocument(), false);
+    assert.equal(await contactRowsRead(), 0);
+
+    // Leave room to reach contacts, but less than the 48 KiB of names in the first three full batches.
+    query.mock.resetCalls();
+    process.env.ACCORD_BACKUP_TEST_BUDGET_BYTES = String(4 * bytes.length + 40 * 1024);
+    const textRejected = await request();
+    assert.equal(textRejected.status, 413);
+    assert.equal((await textRejected.json()).code, "BACKUP_LIMIT");
+    assert.ok(readDocument());
+    const stoppedAfter = await contactRowsRead();
+    assert.ok(stoppedAfter > 0 && stoppedAfter < own.contactIds.length,
+      `Expected a partial contact read before 413, got ${stoppedAfter} of ${own.contactIds.length} rows`);
+
+    query.mock.resetCalls();
+    process.env.ACCORD_BACKUP_TEST_BUDGET_BYTES = String(4 * bytes.length + 128 * 1024);
+    const accepted = await request();
+    assert.equal(accepted.status, 200);
+    assert.equal(await contactRowsRead(), own.contactIds.length);
+    const backup = await accepted.json();
+    assert.equal(backup.companyId, own.companyId);
+    assert.deepEqual(backup.tables.contacts.map((row:{id:string}) => row.id).sort(), own.contactIds);
+    const hex = "\\x" + bytes.toString("hex");
+    assert.deepEqual(backup.tables.documents.map((row:{id:string; original:string; signing:string}) => [row.id, row.original, row.signing]),
+      [[own.documentId, hex, hex]]);
+    assert.equal(backup.sha256, hash(JSON.stringify(backup.tables)));
+  } finally {
+    envKeys.forEach((key, index) => {
+      if (saved[index] === undefined) delete process.env[key];
+      else process.env[key] = saved[index];
+    });
+  }
+});
+
 async function makeDraft(mode:"parallel"|"sequential",codes=false,owner:Principal=sender(),firstDocument={name:"Agreement.pdf",bytes:portrait}) {
  let e=await workflow.createEnvelope(owner,`Synthetic ${mode} two PDFs / two recipients`);
  e=await workflow.uploadDocument(owner,e.id,e.version,firstDocument.name,firstDocument.bytes);
