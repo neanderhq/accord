@@ -2,7 +2,7 @@ import { before, after, test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, randomUUID, randomBytes } from "node:crypto";
 import { PDFDocument, degrees, PDFName } from "pdf-lib";
-import { Client } from "pg";
+import { Client, type QueryResult } from "pg";
 import { getPool, transaction } from "../server/db";
 import { tenantAuth } from "../server/auth";
 import { nativeToken } from "../scripts/test-native-auth.mjs";
@@ -368,6 +368,93 @@ test("two PDFs / two recipients: sequential turn, codes, explicit consent, requi
  assert.equal((await getPool().query("SELECT count FROM request_limits WHERE key=$1",[limitKey])).rows[0].count,121);
  await getPool().query("UPDATE completion_links SET expires_at=now()-interval '1 second' WHERE token_hash=$1",[hash(token)]);await denied(workflow.completionView(completeAccess),"COMPLETION_LINK_INVALID");
 });
+test("completion bounds historical access evidence and preserves each signer's first access and transitions",async t=>{
+ const f=await sent("parallel");
+ const pool=getPool(),envelopeId=f.e.id;
+ const [sharedPdf,otherPdf]=f.e.documents;
+ const [first,second]=f.access.map((access,i)=>({...access,ip:`192.0.2.${60+i}`}));
+ const actors=f.rs.map(r=>`recipient:${r.id}`);
+ const routineCounts=async()=> (await pool.query(`SELECT actor,event,lower(data->>'documentId') AS document_id,count(*)::int AS count
+   FROM audit_events WHERE envelope_id=$1 AND event IN ('signing_accessed','document_accessed')
+   GROUP BY actor,event,lower(data->>'documentId') ORDER BY actor,event,document_id`,[envelopeId])).rows;
+
+ // Both signers start with no access evidence and use the same document.
+ for(const access of [first,second]){
+  await Promise.all([workflow.signingView(access),workflow.signingView(access),
+   workflow.signingDocument(access,sharedPdf.id),workflow.signingDocument(access,sharedPdf.id.toUpperCase())]);
+ }
+ await workflow.signingDocument(first,otherPdf.id);
+ assert.deepEqual(await routineCounts(),actors.slice().sort().flatMap(actor=>[
+  ...(actor===actors[0]?[sharedPdf.id,otherPdf.id]:[sharedPdf.id]).sort()
+   .map(document_id=>({actor,event:"document_accessed",document_id,count:1})),
+  {actor,event:"signing_accessed",document_id:null,count:1},
+ ]));
+
+ // Represent older envelopes with immutable rows from before access was coalesced.
+ const {rows:[legacy]}=await pool.query<{id:string}>(`INSERT INTO audit_events(company_id,envelope_id,actor,event,data,created_at)
+   VALUES($1,$2,$3,'document_accessed',jsonb_build_object('documentId',$4::text),now()-interval '1 day') RETURNING id`,
+  [f.owner.companyId,envelopeId,actors[1],otherPdf.id.toUpperCase()]);
+ await pool.query(`INSERT INTO audit_events(company_id,envelope_id,actor,event,data)
+   SELECT $1,$2,$3,fixture.event,fixture.data FROM generate_series(1,256) CROSS JOIN (VALUES
+     ('document_accessed',jsonb_build_object('documentId',$4::text)),('signing_accessed','{}'::jsonb)
+   ) AS fixture(event,data)`,[f.owner.companyId,envelopeId,actors[1],otherPdf.id]);
+ const historicalCounts=await routineCounts();
+ await workflow.signingView(second);
+ await workflow.signingDocument(second,otherPdf.id);
+ assert.deepEqual(await routineCounts(),historicalCounts);
+ await pool.query(`INSERT INTO audit_events(company_id,envelope_id,actor,event,data,created_at)
+   SELECT $1,$2,$3,'staff_note',jsonb_build_object('note',repeat('x',CASE WHEN n=80 THEN 3000 ELSE 1000 END)),
+     statement_timestamp()-(80-n)*interval '1 microsecond' FROM generate_series(1,80) AS n`,
+  [f.owner.companyId,envelopeId,f.owner.userId]);
+
+ for(const access of [first,second]) await workflow.consent(access);
+ assert.equal((await workflow.submit(first,payload(f,f.rs[0].id))).state,"part-signed");
+ const auditQuery=t.mock.method(Client.prototype,"query");
+ type Event={id:string;actor:string;event:string;data:Record<string,any>};
+ let selected:Event[];
+ try {
+  assert.equal((await workflow.submit(second,payload(f,f.rs[1].id))).state,"completed");
+  const reads=auditQuery.mock.calls.filter(({arguments:[statement]})=>
+   typeof statement==="string"&&/^\s*(SELECT|WITH)\b/i.test(statement)&&/\baudit_events\b/i.test(statement));
+  assert.equal(reads.length,1);
+  const result:unknown=reads[0].result;
+  assert.ok(result instanceof Promise);
+  selected=(await (result as Promise<QueryResult<Event>>)).rows;
+ } finally {
+  auditQuery.mock.restore();
+ }
+ // Two signers, two PDFs, one completion, and up to 64 additional events.
+ assert.ok(selected.length<=2*(4+2)+1+64);
+ const e=await assertComplete(f);
+ const output=e.outputs.find(row=>row.kind==="receipt");
+ assert.ok(output);
+ const stored=await workflow.senderDocument(f.owner,envelopeId,output.id,true);
+ assert.ok(stored.bytes.length<160*1024);
+ const receipt=JSON.parse(stored.bytes.toString());
+ const events:Event[]=receipt.events;
+ assert.deepEqual(events.map(event=>event.id),selected.map(event=>event.id));
+ assert.equal(events.filter(event=>event.event==="completed").length,1);
+ assert.ok(events.some(event=>["sent","sent_verification_only"].includes(event.event)));
+ const notes=events.filter(event=>event.event==="staff_note");
+ assert.equal(notes.length,62);
+ assert.ok(notes.every(event=>event.data.note.length===1000));
+ for(const recipient of f.rs){
+  const signerEvents=events.filter(event=>event.actor===`recipient:${recipient.id}`);
+  for(const event of ["viewed","signing_accessed","consent","signed"]){
+   assert.equal(signerEvents.filter(row=>row.event===event).length,1,`${event} for ${recipient.name}`);
+  }
+  assert.deepEqual(signerEvents.filter(event=>event.event==="document_accessed")
+   .map(event=>event.data.documentId.toLowerCase()).sort(),[sharedPdf.id,otherPdf.id].sort());
+  const consent=signerEvents.find(event=>event.event==="consent")!.data;
+  assert.equal(consent.typedSignature,true);
+  assert.equal(consent.textSha256,hash(consent.text));
+  assert.deepEqual(signerEvents.find(event=>event.event==="signed")!.data.fields,
+   f.fields.filter(field=>field.recipientId===recipient.id).map(field=>field.id));
+ }
+ assert.ok(events.some(event=>event.id===legacy.id),"receipt uses the original access record");
+ assert.deepEqual(await routineCounts(),historicalCounts);
+});
+
 test("signer output listings preserve PDFs and expose only verified, projected legacy receipts",async()=>{
  const completedAt=new Date().toISOString(),ip="192.0.2.41",ua="Synthetic legacy signer";
  let receiptFromAnotherEnvelope:string|undefined;

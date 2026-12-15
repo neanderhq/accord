@@ -85,6 +85,13 @@
       "when": 1797370800001,
       "tag": "0011_public_verification_mail",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797370800002,
+      "tag": "0012_receipt_audit",
+      "breakpoints": true
     }
   ]
 }
