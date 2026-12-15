@@ -390,7 +390,7 @@ export async function redeemSigningVerification(input:string,visitor:Visitor,lim
       roleId:template.role.recipientId,order:template.role.order,name:claim.name,email:claim.email,
     }]);
     const token=newToken();
-    await freezeDraft(c,p,e,7,token);
+    await freezeDraft(c,p,e,7,{verifiedSignerToken:token});
     await c.query("UPDATE signing_link_claims SET used_at=clock_timestamp(),envelope_id=$2 WHERE id=$1",[claim.id,e.id]);
     await audit(c,e,{...visitor,userId:"self-service-signer"},"signing_link_verified",{linkId:link.id});
     return {path:`/sign/${token}`};
