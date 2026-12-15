@@ -2,6 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { once } from "node:events";
+import { resolve } from "node:path";
+import { setImmediate } from "node:timers/promises";
+import { MessageChannel, Worker } from "node:worker_threads";
 import { Children,createElement,isValidElement } from "react";
 import { Collapse } from "../components/ui/collapse";
 import { Dialog,DialogContent,DialogPortal } from "../components/ui/dialog";
@@ -787,9 +791,9 @@ test('DOCX conversion keeps spaces between runs, merged-cell widths, list marker
   await assert.rejects(convertDocx(greek), /DOCX_INVALID|cannot be safely converted/, 'other scripts are refused, never silently dropped');
 });
 
-test('DOCX rejects invalid numbering and table dimensions before creating a PDF', async t => {
-  const { zipSync, strToU8 } = await import('fflate');
-  const { convertDocx } = await import('../server/docx');
+test('DOCX enforces list, XML, text and aggregate table limits before creating a PDF', async t => {
+  const { Unzip, zipSync, strToU8 } = await import('fflate');
+  const { BoundedDeflate, renderDocx } = await import('../server/docx-render');
   const { PDFDocument } = await import('pdf-lib');
   const create = t.mock.method(PDFDocument, 'create');
   const files = (body: string, numbering = '<w:numbering/>') => Buffer.from(zipSync({
@@ -803,41 +807,71 @@ test('DOCX rejects invalid numbering and table dimensions before creating a PDF'
     start + '"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/>' + override + '</w:num></w:numbering>';
   const cell = (span: string) => '<w:tc><w:tcPr><w:gridSpan w:val="' + span + '"/></w:tcPr><w:p>' + text + '</w:p></w:tc>';
   const table = (row: string) => '<w:tbl><w:tr>' + row + '</w:tr></w:tbl>';
+  const wideRows = '<w:tbl>' + ('<w:tr>' + cell('63') + '</w:tr>').repeat(160) + '</w:tbl>';
+  const oversizedXml = files('<w:p>' + text + '</w:p>' + ' '.repeat(4 * 1024 * 1024));
   const invalid = [
-    files(listed, numbering('1.5')),
-    files(listed, numbering('1', '<w:lvlOverride w:ilvl="0"><w:startOverride w:val="-1"/></w:lvlOverride>')),
-    files(listed.repeat(2), numbering('100000')),
-    files(table(cell('1.5'))),
-    files(table(cell('32') + cell('32'))),
-    files('<w:p><w:r><w:t>' + 'a'.repeat(200_001) + '</w:t></w:r></w:p>'),
-  ];
-  for (const input of invalid) {
-    await assert.rejects(convertDocx(input), { status: 400, code: 'DOCX_INVALID' });
+    [files(listed, numbering('1.5')), /Invalid DOCX number/],
+    [files(listed, numbering('1', '<w:lvlOverride w:ilvl="0"><w:startOverride w:val="-1"/></w:lvlOverride>')), /DOCX number out of range/],
+    [files(listed.repeat(2), numbering('100000')), /DOCX list counter limit/],
+    [files(table(cell('1.5'))), /Invalid DOCX number/],
+    [files(table(cell('32') + cell('32'))), /DOCX table column limit/],
+    [files('<w:p><w:r><w:t>' + 'a'.repeat(200_001) + '</w:t></w:r></w:p>'), /DOCX text limit/],
+    [oversizedXml, /DOCX XML part limit/],
+    [files(wideRows.repeat(2)), /DOCX table cell budget/],
+  ] as const;
+  for (const [input, error] of invalid) {
+    await assert.rejects(renderDocx(input), error);
   }
+  // Check the inflater's output limit independently of archive metadata.
+  const zip = new Unzip(entry => {
+    if (entry.name !== 'word/document.xml') return;
+    entry.ondata = error => { if (error) throw error; };
+    entry.start();
+  });
+  zip.register(BoundedDeflate);
+  assert.throws(() => zip.push(oversizedXml, true), { code: 'ERR_BUFFER_TOO_LARGE' });
   assert.equal(create.mock.callCount(), 0);
+  assert.equal(Buffer.from(await renderDocx(files(listed, numbering('1')))).subarray(0, 5).toString(), '%PDF-');
+  assert.equal(create.mock.callCount(), 1);
 });
 
-test('DOCX stops when the conversion deadline expires and accepts the next upload', async t => {
+test('DOCX terminates a stalled worker, serves health concurrently and accepts the next upload', { timeout: 10_000 }, async t => {
   const { zipSync, strToU8 } = await import('fflate');
-  const { convertDocx } = await import('../server/docx');
-  const { PDFDocument } = await import('pdf-lib');
+  const { createDocxConverter } = await import('../server/docx');
+  const { GET: health } = await import('../app/api/health/route');
   const bytes = Buffer.from(zipSync({
     '[Content_Types].xml': strToU8('<Types/>'),
     'word/document.xml': strToU8('<w:document><w:body><w:p><w:r><w:t>Fictional agreement</w:t></w:r></w:p></w:body></w:document>'),
   }));
-  let time = 0;
-  const clock = t.mock.method(performance, 'now', () => time);
-  const createPdf = PDFDocument.create;
-  const create = t.mock.method(PDFDocument, 'create', async () => {
-    const pdf = await createPdf();
-    time += 10_000;
-    return pdf;
+  const { port1, port2 } = new MessageChannel();
+  t.after(() => port1.close());
+  const ready = once(port1, 'message');
+  let stalled: Worker | undefined;
+  const convertDocx = createDocxConverter(input => {
+    if (stalled) {
+      return new Worker(resolve('server/docx-worker.mjs'), { workerData: input, execArgv: [] });
+    }
+    stalled = new Worker(`
+      const { workerData } = require('node:worker_threads');
+      workerData.postMessage('ready');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+    `, { eval: true, workerData: port2, transferList: [port2], execArgv: [] });
+    t.after(async () => { await stalled?.terminate(); });
+    return stalled;
   });
-  await assert.rejects(convertDocx(bytes), { status: 400, code: 'DOCX_INVALID' });
-  assert.equal(create.mock.callCount(), 1);
-  create.mock.restore();
-  clock.mock.restore();
-  assert.ok((await convertDocx(bytes)).bytes.length > 0);
+  const timedOut = assert.rejects(convertDocx(bytes), { status: 400, code: 'DOCX_INVALID' });
+  await Promise.race([ready, timedOut.then(() => assert.fail('Worker timed out before it was ready'))]);
+  assert.ok(stalled);
+  const exit = once(stalled, 'exit');
+  await assert.rejects(convertDocx(bytes), { status: 503, code: 'DOCX_BUSY' });
+  await setImmediate();
+  assert.deepEqual(await health().json(), { status: 'ok' });
+  assert.ok(stalled.threadId > 0);
+
+  await timedOut;
+  assert.deepEqual(await exit, [1]);
+  assert.equal(stalled.threadId, -1);
+  assert.equal((await convertDocx(bytes)).bytes.subarray(0, 5).toString(), '%PDF-');
 });
 
 test('typed signing values accept Western European characters and refuse other scripts', async () => {

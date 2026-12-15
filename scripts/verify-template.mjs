@@ -9,6 +9,7 @@ import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
 import pg from 'pg';
+import { zipSync, strToU8 } from 'fflate';
 import {startAuthEmulator,nativeToken} from './test-native-auth.mjs';
 
 const exec = promisify(execFile);
@@ -155,7 +156,24 @@ async function main() {
       if (role === 'read-only') assert.equal((await isolated.request.post(`${origin.origin}/api/envelopes`, { headers: { origin: origin.origin }, data: { title: 'Forbidden viewer write' } })).status(), 403);
       await isolated.close();
     }
-    console.log('PASS: production image, browser login, fictional PDFs, archived UI/CSV, roles, repeat seed preservation and edit persistence after restart');
+    const docx = Buffer.from(zipSync({
+      '[Content_Types].xml': strToU8('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>'),
+      'word/document.xml': strToU8('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Fictional production agreement</w:t></w:r></w:p></w:body></w:document>'),
+    }));
+    const uploadDraft = await json(await context.request.post(`${origin.origin}/api/envelopes`, {
+      headers, data: { title: 'Fictional DOCX runtime check' },
+    }), 201);
+    const converted = await json(await context.request.post(`${origin.origin}/api/envelopes/${uploadDraft.id}/documents`, {
+      headers: {
+        ...headers, 'x-envelope-version': String(uploadDraft.version), 'x-file-name': 'Fictional agreement.docx',
+        'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      },
+      data: docx,
+    }), 201);
+    assert.equal(converted.documents.length, 1);
+    assert.equal(converted.documents[0].name, 'Fictional agreement.pdf');
+    assert.equal(converted.documents[0].converted, true);
+    console.log('PASS: production image, browser login, fictional PDFs, DOCX upload, archived UI/CSV, roles, repeat seed preservation and edit persistence after restart');
   } finally {
     await browser?.close(); if (connected) await db.end();
     try { await exec('docker', ['rm', '--force', name], { timeout: 30000 }); } finally { await authFixture?.close(); await rm(directory, { recursive: true, force: true }); }

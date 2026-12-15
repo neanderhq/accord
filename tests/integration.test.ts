@@ -54,7 +54,10 @@ before(async()=>{
  await transaction(async c=>{
   for(const group of ["a","b"]){const companyId=randomUUID();await c.query("INSERT INTO companies(id,name) VALUES($1,$2)",[companyId,`Synthetic integration ${group} ${suffix}`]);
    const members:Record<string,string>={admin:"admin",sender:"sender","read-only":"read-only",removed:"sender","other-sender":"sender"};
-   if(group==="a")members["second-admin"]="admin";
+   if(group==="a"){
+    members["second-admin"]="admin";
+    members["docx-reader"]="read-only";
+   }
    for(const [fixture,role] of Object.entries(members)){const userId=randomUUID(),memberId=randomUUID(),email=`${fixture}.${group}.${suffix}@qa.test`;
     await c.query('INSERT INTO "user"(id,name,email,email_verified) VALUES($1,$2,$3,true)',[userId,`Synthetic ${fixture}`,email]);
     await c.query("INSERT INTO account(id,account_id,provider_id,user_id,password,updated_at) VALUES($1,$2,'credential',$2,$3,now())",[randomUUID(),userId,"fixture-historical-hash"]);
@@ -464,7 +467,7 @@ test("DOCX uploads check write access, draft state and version before conversion
  const {e,owner}=await makeDraft("parallel");
  // An empty input would fail immediately if the converter were called.
  const upload=(p:Principal,version=e.version)=>workflow.uploadDocument(p,e.id,version,"Synthetic.docx",Buffer.alloc(0));
- await denied(upload(users["a:read-only"]),"READ_ONLY");
+ await denied(upload(users["a:docx-reader"]),"READ_ONLY");
  await denied(upload(users["a:other-sender"]),"NOT_FOUND");
  await denied(upload(users["b:admin"]),"NOT_FOUND");
  await denied(upload(owner,e.version-1),"VERSION_CONFLICT");
