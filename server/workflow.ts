@@ -73,9 +73,14 @@ export async function workspace(p:Principal) {return transaction(async c=>{
 export async function createEnvelope(p:Principal,title:string) {return transaction(async c=>{await member(c,p,true);const e=(await c.query("INSERT INTO envelopes(company_id,owner_id,title) VALUES($1,$2,$3) RETURNING *",[p.companyId,p.userId,z.string().trim().min(1).max(160).parse(title)])).rows[0];await audit(c,e,p,"draft_created");return details(c,e);});}
 export async function getEnvelope(p:Principal,envelopeId:string) {return transaction(async c=>details(c,await envelope(c,p,envelopeId)));}
 export async function uploadDocument(p:Principal,envelopeId:string,version:number,name:string,bytes:Buffer) {
-  const source=name.toLowerCase().endsWith(".docx")?Buffer.from(bytes):null;
-  let converter="";if(source){const converted=await convertDocx(source);bytes=converted.bytes;converter=converted.converter;}
-  else if(!name.toLowerCase().endsWith(".pdf")) fail(400,"PDF_ONLY","Upload PDF or DOCX.");
+  let source:Buffer|null=null;
+  let converter="";
+  if(name.toLowerCase().endsWith(".docx")){
+    // Release the database locks during conversion and recheck eligibility before storing the PDF.
+    await transaction(async c=>{draft(await envelope(c,p,envelopeId,true),version);});
+    source=Buffer.from(bytes);
+    const converted=await convertDocx(source);bytes=converted.bytes;converter=converted.converter;
+  } else if(!name.toLowerCase().endsWith(".pdf")) fail(400,"PDF_ONLY","Upload PDF or DOCX.");
   const sourceName=name; if(source)name=name.replace(/\.docx$/i,".pdf");
   const meta=await inspectPdf(bytes);
   return transaction(async c=>{const e=await envelope(c,p,envelopeId,true);draft(e,version);

@@ -848,6 +848,20 @@ test("unknown public links share the trusted source budget without allocating pe
   await pool.query("DELETE FROM request_limits WHERE key=$1",[sourceKey]);
  }
 });
+test("DOCX upload checks authorization and the draft version before conversion",async()=>{
+ const owner=sender(), draft=await workflow.createEnvelope(owner,"Fictional DOCX draft");
+ const fixture=Buffer.from("This is not a DOCX");
+ const upload=(principal:workflow.Principal,version=draft.version)=>workflow.uploadDocument(principal,draft.id,version,"Fictional.docx",fixture);
+ // The fixture would immediately fail conversion validation if conversion were reached.
+ await denied(upload(users["b:read-only"]),"READ_ONLY");
+ await denied(upload(users["a:other-sender"]),"NOT_FOUND");
+ await denied(upload(owner,draft.version+1),"VERSION_CONFLICT");
+ await denied(upload(owner),"DOCX_INVALID");
+ const current=await workflow.getEnvelope(owner,draft.id);
+ assert.equal(current.version,draft.version);
+ assert.equal(current.documents.length,0);
+});
+
 test("STEP 2 features: contact import, reusable template, real DOCX conversion, drawing and all six field types",async()=>{
  const contactSuffix=randomUUID().slice(0,8),csvText=`name,email\r\nAvery Morgan,avery${contactSuffix}@contact.test\r\nAvery Morgan,avery${contactSuffix}@contact.test\r\nBad Name,bad-email\r\nJordan Lee,jordan${contactSuffix}@contact.test`;
  const imported=await f.importContacts(sender(),csvText);assert.equal(imported.imported,2);assert.deepEqual(imported.errors,[{row:3,error:"Duplicate in CSV"},{row:4,error:"Invalid name/email or column count"}]);

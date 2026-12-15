@@ -787,6 +787,54 @@ test('DOCX conversion keeps spaces between runs, merged-cell widths, list marker
   await assert.rejects(convertDocx(greek), /DOCX_INVALID|cannot be safely converted/, 'other scripts are refused, never silently dropped');
 });
 
+test('DOCX renderer rejects invalid list starts, overrides and advancing past the counter limit', async () => {
+  const { zipSync, strToU8 } = await import('fflate');
+  const { renderDocx } = await import('../server/docx-render');
+  const paragraph = '<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Fixture</w:t></w:r></w:p>';
+  const fixture = (start: string, override = '', count = 1) => zipSync({
+    '[Content_Types].xml': strToU8('<Types/>'),
+    'word/document.xml': strToU8(`<w:document><w:body>${paragraph.repeat(count)}</w:body></w:document>`),
+    'word/numbering.xml': strToU8(`<w:numbering>
+      <w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="${start}"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum>
+      <w:num w:numId="1"><w:abstractNumId w:val="0"/>${override}</w:num>
+    </w:numbering>`),
+  });
+  await assert.rejects(renderDocx(fixture('1.5')), /Invalid DOCX list counter/);
+  await assert.rejects(renderDocx(fixture('1', '<w:lvlOverride w:ilvl="0"><w:startOverride w:val="100001"/></w:lvlOverride>')), /Invalid DOCX list counter/);
+  await assert.rejects(renderDocx(fixture('100000', '', 2)), /Invalid DOCX list counter/);
+});
+
+test('DOCX renderer counts padded grid positions across tables before PDF generation', async () => {
+  const { zipSync, strToU8 } = await import('fflate');
+  const { renderDocx } = await import('../server/docx-render');
+  const fixture = (tables: string) => zipSync({
+    '[Content_Types].xml': strToU8('<Types/>'),
+    'word/document.xml': strToU8(`<w:document><w:body>${tables}</w:body></w:document>`),
+  });
+  const cell = '<w:p><w:r><w:t>A</w:t></w:r></w:p>';
+  const firstRow = `<w:tr><w:tc><w:tcPr><w:gridSpan w:val="64"/></w:tcPr>${cell}</w:tc></w:tr>`;
+  const shortRow = `<w:tr><w:tc>${cell}</w:tc></w:tr>`;
+  await assert.rejects(renderDocx(fixture(`<w:tbl>${firstRow.replace('64', '1.5')}</w:tbl>`)), /Invalid DOCX table span/);
+  const table = `<w:tbl>${firstRow}${shortRow.repeat(79)}</w:tbl>`;
+  // Each table has 80 real cells and 5,120 grid positions including padding.
+  await assert.rejects(renderDocx(fixture(table.repeat(2))), /DOCX layout limit/);
+});
+
+test('DOCX worker deadlines release conversion capacity', async () => {
+  const { createDocxConverter } = await import('../server/docx');
+  const stalled = new URL('data:text/javascript,setInterval(() => {}, 1000)');
+  let started = 0;
+  const convert = createDocxConverter(() => { started++; return stalled; }, 100);
+  const fixture = Buffer.from('504b0304', 'hex');
+  const first = assert.rejects(convert(fixture), { code: 'DOCX_INVALID' });
+  const second = assert.rejects(convert(fixture), { code: 'DOCX_INVALID' });
+  await assert.rejects(convert(fixture), { code: 'DOCX_BUSY' });
+  assert.equal(started, 2);
+  await Promise.all([first, second]);
+  await assert.rejects(convert(fixture), { code: 'DOCX_INVALID' });
+  assert.equal(started, 3);
+});
+
 test('typed signing values accept Western European characters and refuse other scripts', async () => {
   const { valuesInput } = await import('../lib/model');
   assert.ok(valuesInput.safeParse({ name: 'Jos\u00e9 Garc\u00eda', text: 'Niccol\u00f2 \u2013 \u20ac 1.000' }).success, 'accented names and euro sign are accepted');
