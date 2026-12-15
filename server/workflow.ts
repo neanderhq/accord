@@ -374,8 +374,8 @@ export async function completionView(a:Access,outputId?:string) {
 }
 export async function team(p:Principal) {return transaction(async c=>{const m=await member(c,p);if(m.role!=="admin") fail(403,"ADMIN_REQUIRED","Only a company administrator can manage the team.");return (await c.query('SELECT m.id,m.user_id,m.role,m.active,u.name,u.email,(SELECT count(*)::int FROM envelopes e WHERE e.owner_id=m.user_id AND e.company_id=m.company_id) AS envelopes FROM memberships m JOIN "user" u ON u.id=m.user_id WHERE m.company_id=$1 ORDER BY u.name',[p.companyId])).rows;});}
 export async function changeMember(p:Principal,input:unknown) {const v=z.object({memberId:z.uuid(),active:z.boolean(),role:z.enum(["admin","sender","read-only"]),reassignTo:z.string().optional()}).parse(input);return transaction(async c=>{
-  // Serialize team administration before taking membership locks.
-  await c.query("SELECT id FROM companies WHERE id=$1 FOR UPDATE",[id(p.companyId)]);
+  // Serialize team administration and invitations before taking membership locks.
+  await c.query("SELECT id FROM companies WHERE id=$1 FOR NO KEY UPDATE",[id(p.companyId)]);
   const m=await member(c,p,true);if(m.role!=="admin") fail(403,"ADMIN_REQUIRED","Only administrators can change team access.");
   const target=(await c.query("SELECT * FROM memberships WHERE id=$1 AND company_id=$2",[v.memberId,p.companyId])).rows[0];if(!target) fail(404,"NOT_FOUND","Team member not found.");if(target.user_id===p.userId) fail(400,"SELF_CHANGE","Ask another administrator to change your own access.");
   // Public intake locks the publication before checking the publisher membership.
@@ -386,6 +386,12 @@ export async function changeMember(p:Principal,input:unknown) {const v=z.object(
   await c.query("SELECT id FROM memberships WHERE id=$1 FOR UPDATE",[target.id]);
   if(v.reassignTo) {await c.query("UPDATE templates SET owner_id=$3 WHERE company_id=$1 AND owner_id=$2",[p.companyId,target.user_id,v.reassignTo]);const to=(await c.query("SELECT * FROM memberships WHERE user_id=$1 AND company_id=$2 AND active AND role IN ('admin','sender') FOR SHARE",[v.reassignTo,p.companyId])).rows[0];if(!to||to.user_id===target.user_id) fail(400,"OWNER_INVALID","Choose another active sender or administrator.");
     const moved=(await c.query("UPDATE envelopes SET owner_id=$3,version=version+1 WHERE company_id=$1 AND owner_id=$2 RETURNING id",[p.companyId,target.user_id,to.user_id])).rows;for(const e of moved) await audit(c,{company_id:p.companyId,id:e.id},p,"owner_reassigned",{from:target.user_id,to:to.user_id});}
-  await c.query("UPDATE memberships SET active=$2,role=$3 WHERE id=$1",[target.id,v.active,v.role]);await audit(c,{company_id:p.companyId},p,"member_access_changed",{userId:target.user_id,active:v.active,role:v.role});return {updated:true};
+  await c.query("UPDATE memberships SET active=$2,role=$3 WHERE id=$1",[target.id,v.active,v.role]);
+  if(target.active!==v.active||target.role!==v.role){
+    await c.query(`UPDATE action_tokens AS t SET used_at=clock_timestamp() FROM "user" AS u
+      WHERE t.company_id=$1 AND u.id=$2 AND t.email=lower(u.email)
+        AND t.kind='invite' AND t.used_at IS NULL`,[p.companyId,target.user_id]);
+  }
+  await audit(c,{company_id:p.companyId},p,"member_access_changed",{userId:target.user_id,active:v.active,role:v.role});return {updated:true};
 });}
 export async function shareEnvelope(p:Principal,envelopeId:string,userId:string) {return transaction(async c=>{const e=await envelope(c,p,envelopeId,true);const m=(await c.query("SELECT 1 FROM memberships WHERE company_id=$1 AND user_id=$2 AND active FOR SHARE",[p.companyId,userId])).rowCount;if(!m) fail(400,"MEMBERSHIP_REQUIRED","Sharing requires an active member of this company.");await c.query("INSERT INTO envelope_shares(envelope_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING",[e.id,userId]);await audit(c,e,p,"shared",{userId});return {shared:true};});}

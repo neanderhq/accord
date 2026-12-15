@@ -338,6 +338,36 @@ test("real role, owner/share, cross-company and removed-member denials cover rec
  assert.equal((await workspaceRoute(new Request(origin+"/api/workspace",{headers:{cookie:readerCookie}}))).status,403);await denied(workflow.getEnvelope(read,f.e.id),"MEMBERSHIP_REQUIRED");await denied(workflow.senderDocument(read,f.e.id,f.e.documents[0].id),"MEMBERSHIP_REQUIRED");await denied(workflow.workspace(read),"MEMBERSHIP_REQUIRED");
  const removed=users["a:removed"],owned=await makeDraft("parallel",false,removed);await workflow.changeMember(admin(),{memberId:removed.memberId,active:false,role:"sender",reassignTo:sender().userId});await denied(workflow.getEnvelope(removed,owned.e.id),"MEMBERSHIP_REQUIRED");assert.equal((await workflow.getEnvelope(sender(),owned.e.id)).owner_id,sender().userId);assert.ok((await workflow.getEnvelope(admin(),owned.e.id)).events.some(v=>v.event==="owner_reassigned"));
 });
+test("staff invitations create first-time memberships and preserve changed access",async()=>{
+ const pool=getPool(),otherAdmin=users["b:admin"];
+ for(const access of [{role:"read-only",active:true},{role:"sender",active:false}]){
+  const email=`invite.${randomUUID()}@qa.test`,name="Synthetic invitee";
+  await tenantAuth().createUser({email,password,emailVerified:true});
+  const idToken=await nativeToken(process.env,email,password);
+  const invite=async(issuer:Principal,role:string)=>{
+   const {path}=await f.inviteStaff(issuer,{email,role});
+   assert.ok(path);
+   return {token:path.slice("/invite/".length),name,idToken};
+  };
+  const {user}=await f.redeemInvitation(await invite(admin(),"sender"));
+  const membership=async(companyId:string)=>(await pool.query("SELECT id,role,active FROM memberships WHERE company_id=$1 AND user_id=$2",[companyId,user.id])).rows[0];
+  const initial=await membership(admin().companyId);
+  assert.ok(initial);
+  assert.deepEqual(initial,{id:initial.id,role:"sender",active:true});
+
+  const pending=await invite(admin(),"admin");
+  const otherWorkspace=await invite(otherAdmin,"read-only");
+  await workflow.changeMember(admin(),{memberId:initial.id,...access});
+  await denied(f.redeemInvitation(pending),"TOKEN_INVALID");
+  await denied(f.redeemInvitation(await invite(admin(),"admin")),"MEMBERSHIP_EXISTS");
+  assert.deepEqual(await membership(admin().companyId),{id:initial.id,...access});
+
+  assert.equal((await f.redeemInvitation(otherWorkspace)).user.id,user.id);
+  const joined=await membership(otherAdmin.companyId);
+  assert.ok(joined);
+  assert.deepEqual(joined,{id:joined.id,role:"read-only",active:true});
+ }
+});
 test("geometry / foreign PDF / field ownership / duplicate identifiers / version conflicts rejected before send",async()=>{
  const f=await makeDraft("sequential"),input={version:f.e.version,title:f.e.title,routing:"sequential",recipients:f.rs,fields:f.fields};
  await denied(workflow.saveDraft(f.owner,f.e.id,{...input,version:input.version-1}),"VERSION_CONFLICT");

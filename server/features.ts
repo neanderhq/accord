@@ -24,6 +24,7 @@ export async function inviteStaff(p:Principal,input:unknown){
  const v=z.object({email,role}).parse(input);
  await consumeLimit(`invites:${p.companyId}`,10);
  return transaction(async c=>{
+  await c.query("SELECT id FROM companies WHERE id=$1 FOR NO KEY UPDATE",[p.companyId]);
   await admin(c,p);
   await c.query("UPDATE action_tokens SET used_at=clock_timestamp() WHERE company_id=$1 AND email=$2 AND kind='invite' AND used_at IS NULL",[p.companyId,v.email]);
   const token=newToken();
@@ -42,17 +43,25 @@ export async function redeemInvitation(input:unknown){
   name:z.string().trim().min(1).max(100),
   idToken:z.string().min(1).max(8192),
  }).parse(input);
- await consumeLimit(`redeem:${hash(v.token)}`,10);
+ const digest=hash(v.token);
+ await consumeLimit(`redeem:${digest}`,10);
  const identity=await verifyStaffIdentity(v.idToken);
  return transaction(async c=>{
-  const token=(await c.query("SELECT * FROM action_tokens WHERE token_hash=$1 AND kind='invite' AND used_at IS NULL AND expires_at>clock_timestamp() FOR UPDATE",[hash(v.token)])).rows[0];
+  // Lock the workspace before its invitation or membership rows, then check token validity.
+  const company=(await c.query(`SELECT id FROM companies WHERE id=(
+    SELECT company_id FROM action_tokens WHERE token_hash=$1 AND kind='invite'
+    AND used_at IS NULL AND expires_at>clock_timestamp()
+  ) FOR NO KEY UPDATE`,[digest])).rows[0];
+  if(!company)fail(410,"TOKEN_INVALID","This invitation expired or was already used.");
+  const token=(await c.query("SELECT * FROM action_tokens WHERE token_hash=$1 AND company_id=$2 AND kind='invite' AND used_at IS NULL AND expires_at>clock_timestamp() FOR UPDATE",[digest,company.id])).rows[0];
   if(!token)fail(410,"TOKEN_INVALID","This invitation expired or was already used.");
   if(token.email!==identity.email)fail(403,"INVITED_EMAIL_REQUIRED","Sign in with the email address the invitation was sent to.");
   if(!(await c.query("SELECT 1 FROM memberships WHERE company_id=$1 AND user_id=$2 AND role='admin' AND active FOR SHARE",[token.company_id,token.user_id])).rowCount){
     fail(410,"INVITE_REVOKED","The inviting administrator no longer has access.");
   }
   const user=await bindStaff(c,identity,v.name);
-  await c.query('INSERT INTO memberships(company_id,user_id,role) VALUES($1,$2,$3) ON CONFLICT(company_id,user_id) DO UPDATE SET active=true,role=excluded.role',[token.company_id,user.id,token.role]);
+  const membership=await c.query('INSERT INTO memberships(company_id,user_id,role) VALUES($1,$2,$3) ON CONFLICT(company_id,user_id) DO NOTHING',[token.company_id,user.id,token.role]);
+  if(!membership.rowCount)fail(409,"MEMBERSHIP_EXISTS","A membership already exists. Ask a company administrator to change your access.");
   await c.query('UPDATE action_tokens SET used_at=clock_timestamp() WHERE id=$1',[token.id]);
   await audit(c,{company_id:token.company_id},{userId:user.id},'invite_accepted');
   return {identity,user};
