@@ -45,14 +45,23 @@ export async function envelope(c:PoolClient,p:Principal,envelopeId:string,write=
   await expire(c,e,p); return e;
 }
 function draft(e:Envelope,version:number) { if(e.state!=="draft") fail(409,"FROZEN","Sent envelopes are frozen. Void the envelope to stop signing."); if(e.version!==version) fail(409,"VERSION_CONFLICT","This envelope changed. Reload it before saving."); }
+async function predecessorAccessRequirements(c:PoolClient,envelopeId:string) {
+  return (await c.query<{id:string;email:string}>(`
+    SELECT r.id,lower(r.email) AS email
+    FROM envelope_lifecycle l JOIN recipients r ON r.envelope_id=l.predecessor_id
+    WHERE l.envelope_id=$1 AND r.access_verifier IS NOT NULL
+  `,[envelopeId])).rows;
+}
 export async function details(c:PoolClient,e:Envelope) {
   const docs=(await c.query("SELECT id,name,sha256,size,geometry,EXISTS(SELECT 1 FROM source_files s WHERE s.document_id=documents.id) AS converted,coalesce((SELECT converter FROM source_files s WHERE s.document_id=documents.id),'') AS converter FROM documents WHERE envelope_id=$1 ORDER BY created_at,id",[e.id])).rows;
   const rs=(await c.query("SELECT id,name,email,routing_order,status,consent_at,signed_at,access_verifier IS NOT NULL AS has_access_code FROM recipients WHERE envelope_id=$1 ORDER BY routing_order,id",[e.id])).rows;
+  const inherited=e.state==="draft"?await predecessorAccessRequirements(c,e.id):[];
+  const protectedAddresses=new Set(inherited.map(r=>r.email));
   const events=(await c.query("SELECT id,actor,event,ip,ua,data,created_at FROM audit_events WHERE envelope_id=$1 ORDER BY created_at,id",[e.id])).rows;
   const outs=(await c.query("SELECT id,document_id,name,kind,sha256,size FROM outputs WHERE envelope_id=$1 ORDER BY created_at,id",[e.id])).rows;
   const deliveries=(await c.query("SELECT id,kind,status,attempts,last_error,created_at FROM outbox WHERE envelope_id=$1 ORDER BY created_at",[e.id])).rows;
   const lifecycle=(await c.query("SELECT * FROM envelope_lifecycle WHERE envelope_id=$1",[e.id])).rows[0]??null;
-  return {...e,lifecycle,documents:docs,recipients:rs,events,outputs:outs,deliveries};
+  return {...e,lifecycle,documents:docs,recipients:rs.map(r=>({...r,requires_replacement_code:protectedAddresses.has(r.email.toLowerCase())&&!r.has_access_code})),has_inherited_access_codes:inherited.length>0,events,outputs:outs,deliveries};
 }
 export const envelopeReadFilter = `e.company_id=$1
   AND (l.deleted_at IS NULL OR $3='admin')
@@ -106,17 +115,34 @@ export async function saveDraft(p:Principal,envelopeId:string,input:unknown) {co
   Object.assign(e,{title:v.title,routing:v.routing,folder:v.folder,tags:v.tags,fields:v.fields,version:e.version+1});await audit(c,e,p,"draft_saved",{version:e.version});return details(c,e);
 });}
 export async function sendEnvelope(p:Principal,envelopeId:string,input:unknown) {
-  const v=z.object({version:z.number().int().positive(),confirmed:z.literal(true),expiresInDays:z.number().int().min(1).max(30)}).parse(input);
+  const v=z.object({
+    version:z.number().int().positive(),
+    confirmed:z.literal(true),
+    expiresInDays:z.number().int().min(1).max(30),
+    accessCodeRemovalReason:z.string().trim().min(3).max(500).optional(),
+  }).parse(input);
   return transaction(async c=>{
     const e=await envelope(c,p,envelopeId,true);
     draft(e,v.version);
-    return freezeDraft(c,p,e,v.expiresInDays);
+    return freezeDraft(c,p,e,v.expiresInDays,{accessCodeRemovalReason:v.accessCodeRemovalReason});
   });
 }
-export async function freezeDraft(c:PoolClient,p:Principal,e:Envelope,expiresInDays:number,verifiedSignerToken?:string) {
+export async function freezeDraft(c:PoolClient,p:Principal,e:Envelope,expiresInDays:number,{verifiedSignerToken,accessCodeRemovalReason}:{verifiedSignerToken?:string;accessCodeRemovalReason?:string}={}) {
   const rs=(await c.query("SELECT * FROM recipients WHERE envelope_id=$1",[e.id])).rows as Recipient[];
     if(process.env.NODE_ENV!=="production" && rs.some(r=>!r.email.endsWith(".test"))) fail(400,"SYNTHETIC_ONLY","Only synthetic .test recipients are allowed in verification mode.");
     await validateDraft(c,e,e.fields,rs.map(r=>({id:r.id,order:r.routing_order})),true);
+    // Compare addresses because replacement drafts have new recipient IDs and draft edits can replace those IDs again.
+    const unresolved=(await predecessorAccessRequirements(c,e.id)).filter(required=>{
+      const matches=rs.filter(r=>r.email.toLowerCase()===required.email);
+      return !matches.length||matches.some(r=>!r.access_verifier);
+    });
+    if(unresolved.length){
+      if(!accessCodeRemovalReason) fail(409,"REPLACEMENT_CODE_REQUIRED","Set a replacement code for each previously protected address, or explicitly remove the outstanding requirements with a reason.");
+      await audit(c,e,p,"access_code_requirement_removed",{
+        predecessorRecipientIds:unresolved.map(r=>r.id),
+        reason:accessCodeRemovalReason,
+      });
+    }
     await c.query("UPDATE envelopes SET state='sent',sent_at=clock_timestamp(),expires_at=clock_timestamp()+$2*interval '1 day',version=version+1 WHERE id=$1",[e.id,expiresInDays]);
     if(verifiedSignerToken){
       if(rs.length!==1)fail(409,"TEMPLATE_INVALID","A verified start requires one signer.");
