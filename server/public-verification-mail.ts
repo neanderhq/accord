@@ -6,9 +6,16 @@ export const publicVerificationPerTick = 16;
 const companyPerMinute = 10;
 const pendingMaximum = 3 * publicVerificationPerTick;
 
+function verificationDeliveryBusy(): never {
+  fail(503, "VERIFICATION_DELIVERY_BUSY", "Verification email is busy. Try again later or contact the sender.");
+}
+
 export async function checkPublicVerificationCapacity(c: PoolClient, companyId?: string) {
-  // Serialize admission across publications and instances until the enqueue or retry commits.
-  await c.query("SELECT pg_advisory_xact_lock(hashtext('accord-public-verification-mail'))");
+  // Serialize admission through commit without holding a pool connection while waiting for another admission.
+  const { rows: [admission] } = await c.query<{ locked: boolean }>(
+    "SELECT pg_try_advisory_xact_lock(hashtext('accord-public-verification-mail')) AS locked",
+  );
+  if (!admission.locked) verificationDeliveryBusy();
 
   if (companyId) {
     const { rows: [recent] } = await c.query<{ deployment: number; company: number }>(
@@ -29,7 +36,5 @@ export async function checkPublicVerificationCapacity(c: PoolClient, companyId?:
      LIMIT $1`,
     [pendingMaximum],
   );
-  if (pending.rows.length >= pendingMaximum) {
-    fail(503, "VERIFICATION_DELIVERY_BUSY", "Verification email is busy. Try again later or contact the sender.");
-  }
+  if (pending.rows.length >= pendingMaximum) verificationDeliveryBusy();
 }

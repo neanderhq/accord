@@ -69,7 +69,7 @@ before(async()=>{
 after(async()=>{await getPool().end();});
 const sender=()=>users["a:sender"],admin=()=>users["a:admin"];
 async function denied(action:Promise<unknown>,code:string){await assert.rejects(action,(e:unknown)=>(e as {code?:string})?.code===code);}
-async function makeDraft(mode:"parallel"|"sequential",codes=false,owner=sender(),firstDocument={name:"Agreement.pdf",bytes:portrait}) {
+async function makeDraft(mode:"parallel"|"sequential",codes=false,owner:Principal=sender(),firstDocument={name:"Agreement.pdf",bytes:portrait}) {
  let e=await workflow.createEnvelope(owner,`Synthetic ${mode} two PDFs / two recipients`);
  e=await workflow.uploadDocument(owner,e.id,e.version,firstDocument.name,firstDocument.bytes);
  e=await workflow.uploadDocument(owner,e.id,e.version,"Rotated schedule.pdf",rotated);
@@ -95,9 +95,9 @@ test("public verification shares admission limits and leaves delivery slots for 
  const publish=async(publisher:Principal,title:string)=>{
   const {template}=await oneSignerTemplate(publisher);
   const links=await managePublication(publisher,{action:"publish",templateId:template.id,title});
-  return links.find(link=>link.template_id===template.id)!.id;
+  return links.find(link=>link.template_id===template.id)!;
  };
- const [one,two,three]=[
+ const [{id:one,template_id:templateId},{id:two},{id:three}]=[
   await publish(first,"Synthetic first link"),await publish(first,"Synthetic second link"),
   await publish(second,"Synthetic other company link"),
  ];
@@ -142,6 +142,7 @@ test("public verification shares admission limits and leaves delivery slots for 
    [companyIds,[one,two,three]],
   )).rows[0];
   assert.deepEqual(await counts(),{pending:48,claims:48});
+  await denied(request(two,"backlog-full"),"VERIFICATION_DELIVERY_BUSY");
   const {rows:[failed]}=await pool.query(
    `UPDATE delivery_jobs SET status='failed'
     WHERE id=(SELECT id FROM delivery_jobs WHERE company_id=$1 AND status='provider_accepted' LIMIT 1)
@@ -158,10 +159,33 @@ test("public verification shares admission limits and leaves delivery slots for 
   await f.inviteStaff(second,{email:"private-staff@example.com",role:"sender"});
   await f.inviteStaff(second,{email:"private-staff-2@example.com",role:"sender"});
   const delivered:string[]=[];
-  await automation.runJobs(async command=>{
-   delivered.push(...(command.input.Destination?.ToAddresses??[]));
-   return {MessageId:"synthetic-delivery"};
-  });
+  let contentionCheck:Promise<void>|undefined;
+  try{
+   await transaction(async gate=>{
+    await gate.query("SELECT pg_advisory_xact_lock(hashtext('accord-public-verification-mail'))");
+    await gate.query("SELECT id FROM companies WHERE id=$1 FOR KEY SHARE",[first.companyId]);
+    contentionCheck=(async()=>{
+     await managePublication(first,{action:"publish",templateId,title:"Synthetic first link"});
+     await automation.runJobs(async command=>{
+      delivered.push(...(command.input.Destination?.ToAddresses??[]));
+      return {MessageId:"synthetic-delivery"};
+     });
+     // The worker has reopened capacity, but admission must still return busy while the lock is held.
+     await assert.rejects(request(three,"admission-lock-held"),{status:503,code:"VERIFICATION_DELIVERY_BUSY"});
+    })();
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    try{
+     const deadline=new Promise<never>((_,reject)=>{
+      timer=setTimeout(()=>reject(new Error("Publication, mail processing, or admission waited on a held lock")),5000);
+     });
+     await Promise.race([contentionCheck,deadline]);
+    }finally{
+     clearTimeout(timer);
+    }
+   });
+  }finally{
+   await contentionCheck?.catch(()=>{});
+  }
   assert.deepEqual(delivered.slice(0,4).sort(),[
    "private-signing-0@example.com","private-signing-1@example.com","private-staff-2@example.com","private-staff@example.com",
   ]);
@@ -673,7 +697,7 @@ test("STEP 2 features: contact import, reusable template, real DOCX conversion, 
  await denied(f.retryDelivery(admin(),{id:mailJob.id,kind:"mail"}),"RETRY_UNSAFE");
 });
 
-async function oneSignerTemplate(owner=sender(),firstDocument?:{name:string;bytes:Buffer}) {
+async function oneSignerTemplate(owner:Principal=sender(),firstDocument?:{name:string;bytes:Buffer}) {
   const fixture=await makeDraft("parallel",false,owner,firstDocument);
   const signer=fixture.rs[0];
   const fields=fixture.fields.filter(field=>field.recipientId===signer.id);
@@ -1261,10 +1285,11 @@ test("public signing redemptions share company storage and respect verified mail
   assert.deepEqual(await totals(),initial);
   await redeemSigningVerification(accepted.token,{},limits);
 
-  const claims=await Promise.all([
-    issue(first.id,mailbox),issue(first.id,"first@client.test"),issue(second.id,"second@client.test"),
-  ]);
-  const [repeat,winner,competitor]=claims;
+  // Prepare each claim before testing concurrent redemption below.
+  const repeat=await issue(first.id,mailbox);
+  const winner=await issue(first.id,"first@client.test");
+  const competitor=await issue(second.id,"second@client.test");
+  const claims=[repeat,winner,competitor];
   const expired=await issue(first.id,"expired-budget@client.test");
   const cancelled=await issue(first.id,"cancelled-budget@client.test");
   await getPool().query("UPDATE signing_link_claims SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",[expired.receipt]);

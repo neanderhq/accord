@@ -98,7 +98,8 @@ export async function managePublication(p:Principal,input:unknown) {
   const v=publishInput.parse(input);
   const publications=await transaction(async c=>{
     // Match team administration's company-first order when changing publisher authority.
-    await c.query("SELECT id FROM companies WHERE id=$1 FOR UPDATE",[p.companyId]);
+    // Allow foreign-key checks for new delivery jobs while the company row is locked.
+    await c.query("SELECT id FROM companies WHERE id=$1 FOR NO KEY UPDATE",[p.companyId]);
     await requireAdmin(c,p);
     if(v.action==="disable"){
       const changed=(await c.query("UPDATE published_signing_links SET active=false WHERE id=$1 AND company_id=$2 RETURNING id",[v.linkId,p.companyId])).rows[0];
