@@ -54,7 +54,10 @@ before(async()=>{
  await transaction(async c=>{
   for(const group of ["a","b"]){const companyId=randomUUID();await c.query("INSERT INTO companies(id,name) VALUES($1,$2)",[companyId,`Synthetic integration ${group} ${suffix}`]);
    const members:Record<string,string>={admin:"admin",sender:"sender","read-only":"read-only",removed:"sender","other-sender":"sender"};
-   if(group==="a")members["second-admin"]="admin";
+   if(group==="a"){
+    members["second-admin"]="admin";
+    members["docx-reader"]="read-only";
+   }
    for(const [fixture,role] of Object.entries(members)){const userId=randomUUID(),memberId=randomUUID(),email=`${fixture}.${group}.${suffix}@qa.test`;
     await c.query('INSERT INTO "user"(id,name,email,email_verified) VALUES($1,$2,$3,true)',[userId,`Synthetic ${fixture}`,email]);
     await c.query("INSERT INTO account(id,account_id,provider_id,user_id,password,updated_at) VALUES($1,$2,'credential',$2,$3,now())",[randomUUID(),userId,"fixture-historical-hash"]);
@@ -462,16 +465,22 @@ test("recipient document IDs and completion output IDs cannot cross envelopes; r
 });
 test("DOCX uploads check write access, envelope ownership and draft version before reading conversion input", async () => {
   const draft = await workflow.createEnvelope(sender(), "Fictional DOCX permission check");
+  const reader = users["a:docx-reader"];
+  await workflow.shareEnvelope(sender(), draft.id, reader.userId);
+  assert.equal((await workflow.getEnvelope(reader, draft.id)).id, draft.id);
+
   const bytes = new Proxy(Buffer.alloc(0), {
     get() { assert.fail("A denied upload reached the document bytes"); },
   });
   const upload = (principal: Principal, version = draft.version) =>
     workflow.uploadDocument(principal, draft.id, version, "Fictional.docx", bytes);
-  await denied(upload(users["a:read-only"]), "READ_ONLY");
+  await denied(upload(reader), "READ_ONLY");
   await denied(upload(users["a:other-sender"]), "NOT_FOUND");
   await denied(upload(users["b:admin"]), "NOT_FOUND");
   await denied(upload(sender(), draft.version + 1), "VERSION_CONFLICT");
-  assert.equal((await workflow.getEnvelope(sender(), draft.id)).documents.length, 0);
+  const saved = await workflow.getEnvelope(sender(), draft.id);
+  assert.equal(saved.documents.length, 0);
+  assert.equal(saved.version, draft.version);
 });
 
 test("STEP 2 features: contact import, reusable template, real DOCX conversion, drawing and all six field types",async()=>{
