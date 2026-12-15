@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import type { PoolClient } from 'pg';
 import { transaction,getPool } from './db';
 import { member,audit,type Principal } from './workflow';
 import { hash } from './crypto';
@@ -17,6 +16,16 @@ const scopes:Record<Table,string>={companies:'id=$1','user':'id IN (SELECT user_
   signing_link_claims:'link_id IN (SELECT id FROM published_signing_links WHERE company_id=$1)',
 };
 const backupByteBudget = 64 * 1024 * 1024;
+const binaryRows: Partial<Record<Table, { key: string; valueBytes: string }>> = {
+  // Each hex byte uses two digits. Each JSON string adds quotes and an escaped \x prefix.
+  documents: { key: 'id', valueBytes: '2 * (octet_length(t.original)::bigint + octet_length(t.signing)) + 10' },
+  source_files: { key: 'document_id', valueBytes: '2 * octet_length(t.bytes)::bigint + 5' },
+  outputs: { key: 'id', valueBytes: '2 * octet_length(t.bytes)::bigint + 5' },
+};
+
+function backupLimit(): never {
+  return fail(413,'BACKUP_LIMIT','Content export exceeds 64 MB. Use the managed database backup facility.');
+}
 
 export async function backupExport(p:Principal):Promise<CompanyBackup> {
   const testBudget = process.env.NODE_ENV === 'test' ? Number(process.env.ACCORD_BACKUP_TEST_BUDGET_BYTES) : NaN;
@@ -25,20 +34,33 @@ export async function backupExport(p:Principal):Promise<CompanyBackup> {
     await c.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
     const m = await member(c,p);
     if(m.role!=='admin')fail(403,'ADMIN_REQUIRED','Only administrators can export recovery data.');
+    await c.query("SET LOCAL bytea_output = 'hex'");
 
-    const data = Object.fromEntries(tables.map(t => [t, []])) as CompanyBackup['tables'];
+    const data = {} as CompanyBackup['tables'];
+    for (const t of tables) data[t] = [];
     // The empty tables object accounts for every key, bracket, and table separator.
     let remaining = budget - Buffer.byteLength(JSON.stringify(data));
+    if (remaining < 0) backupLimit();
     for (const t of tables) {
-      // Fetch binary-bearing rows individually to keep the transient batch small.
-      const batchSize = t === 'documents' || t === 'source_files' || t === 'outputs' ? 1 : 16;
-      await c.query(`DECLARE backup_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t) AS row FROM "${t}" t WHERE ${scopes[t]}`,[p.companyId]);
+      const binary = binaryRows[t];
+      const batchSize = binary ? 1 : 16;
+      const projection = binary ? `t.${binary.key} AS row_key, ${binary.valueBytes} AS binary_bytes` : 'to_jsonb(t) AS row';
+      const scopedTable = `FROM "${t}" t WHERE ${scopes[t]}`;
+      await c.query(`DECLARE backup_rows NO SCROLL CURSOR FOR SELECT ${projection} ${scopedTable}`,[p.companyId]);
       const rows = data[t];
       for (;;) {
         const batch = (await c.query(`FETCH FORWARD ${batchSize} FROM backup_rows`)).rows;
-        for (const {row} of batch) {
-          remaining -= Buffer.byteLength(JSON.stringify(row)) + (rows.length ? 1 : 0);
-          if (remaining < 0) fail(413,'BACKUP_LIMIT','Content export exceeds 64 MB. Use the managed database backup facility.');
+        for (const entry of batch) {
+          const separatorBytes = rows.length ? 1 : 0;
+          let row = entry.row;
+          if (binary) {
+            // Look up the byte length without encoding the payload. The full row uses the same snapshot.
+            if (Number(entry.binary_bytes) + separatorBytes > remaining) backupLimit();
+            const result = await c.query(`SELECT to_jsonb(t) AS row ${scopedTable} AND t.${binary.key}=$2`,[p.companyId,entry.row_key]);
+            row = result.rows[0].row;
+          }
+          remaining -= Buffer.byteLength(JSON.stringify(row)) + separatorBytes;
+          if (remaining < 0) backupLimit();
           rows.push(row);
         }
         if (batch.length < batchSize) break;

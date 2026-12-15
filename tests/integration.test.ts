@@ -119,6 +119,72 @@ test("backup route stops reading batches at the byte budget and preserves scoped
   }
 });
 
+test("backup route rejects an output before fetching its payload when it exceeds the remaining budget",async context=>{
+  const companyId = admin().companyId;
+  const bytes = Buffer.from(JSON.stringify({fixture:"Synthetic receipt",note:"x".repeat(8 * 1024)}));
+  const addReceipt = async (owner:Principal) => {
+    const {rows:[row]} = await getPool().query<{id:string}>(
+      `WITH envelope AS (
+        INSERT INTO envelopes(company_id,owner_id,title) VALUES($1,$2,'Synthetic recovery fixture') RETURNING id
+      )
+      INSERT INTO outputs(envelope_id,kind,name,bytes,sha256,size)
+      SELECT id,'receipt','completion-receipt.json',$3,$4,$5 FROM envelope RETURNING id`,
+      [owner.companyId,owner.userId,bytes,hash(bytes),bytes.length],
+    );
+    return row.id;
+  };
+  const receiptId = await addReceipt(admin());
+  await addReceipt(users["b:admin"]);
+  const cookie = await signIn(admin());
+  const request = () => manageResourceRoute(new Request(origin+"/api/manage/backup",{headers:{cookie}}),
+    {params:Promise.resolve({resource:"backup"})});
+
+  let outputCursor: string | undefined;
+  let outputBatches = 0, outputPayloadReads = 0;
+  const query = Client.prototype.query;
+  context.mock.method(Client.prototype,"query",function(this:Client, statement:unknown, ...args:unknown[]) {
+    if (typeof statement === "string") {
+      if (statement.startsWith("DECLARE backup_rows")) {
+        outputCursor = statement.includes('FROM "outputs" t') ? statement : undefined;
+      }
+      if (outputCursor && statement.startsWith("FETCH FORWARD")) {
+        outputBatches++;
+        if (outputCursor.includes("to_jsonb(t)")) outputPayloadReads++;
+      }
+      if (statement.startsWith('SELECT to_jsonb(t) AS row FROM "outputs" t')) outputPayloadReads++;
+    }
+    return Reflect.apply(query,this,[statement,...args]);
+  });
+
+  const savedEnvironment = process.env.NODE_ENV;
+  const savedBudget = process.env.ACCORD_BACKUP_TEST_BUDGET_BYTES;
+  try {
+    process.env.NODE_ENV = "test";
+    // The hex string fits the total budget by one byte. Earlier tables use more than that byte.
+    process.env.ACCORD_BACKUP_TEST_BUDGET_BYTES = String(2 * bytes.length + 6);
+    const rejected = await request();
+    assert.equal(rejected.status,413);
+    assert.equal((await rejected.json()).code,"BACKUP_LIMIT");
+    assert.equal(outputBatches,1);
+    assert.equal(outputPayloadReads,0);
+
+    process.env.ACCORD_BACKUP_TEST_BUDGET_BYTES = String(128 * 1024);
+    const accepted = await request();
+    assert.equal(accepted.status,200);
+    assert.equal(outputPayloadReads,1);
+    const backup = await accepted.json();
+    assert.equal(backup.companyId,companyId);
+    assert.deepEqual(backup.tables.outputs.map((row:{id:string;bytes:string})=>[row.id,row.bytes]),
+      [[receiptId,"\\x"+bytes.toString("hex")]]);
+    assert.equal(backup.sha256,hash(JSON.stringify(backup.tables)));
+  } finally {
+    if (savedEnvironment === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = savedEnvironment;
+    if (savedBudget === undefined) delete process.env.ACCORD_BACKUP_TEST_BUDGET_BYTES;
+    else process.env.ACCORD_BACKUP_TEST_BUDGET_BYTES = savedBudget;
+  }
+});
+
 async function makeDraft(mode:"parallel"|"sequential",codes=false,owner=sender(),firstDocument={name:"Agreement.pdf",bytes:portrait}) {
  let e=await workflow.createEnvelope(owner,`Synthetic ${mode} two PDFs / two recipients`);
  e=await workflow.uploadDocument(owner,e.id,e.version,firstDocument.name,firstDocument.bytes);
