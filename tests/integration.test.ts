@@ -243,6 +243,10 @@ test("two PDFs / two recipients: sequential turn, codes, explicit consent, requi
  assert.deepEqual(staff.find(v=>v.event==="shared")?.data,{userId:sharedWith});
  assert.deepEqual(staff.find(v=>v.event==="owner_reassigned")?.data,reassignment);
  assert.deepEqual(staff.find(v=>v.event==="staff_note")?.data,{note});
+ const limitKey="token:"+hash(token);
+ await getPool().query("UPDATE request_limits SET count=120,window_start=clock_timestamp() WHERE key=$1",[limitKey]);
+ await denied(workflow.completionView(completeAccess),"RATE_LIMIT");
+ assert.equal((await getPool().query("SELECT count FROM request_limits WHERE key=$1",[limitKey])).rows[0].count,121);
  await getPool().query("UPDATE completion_links SET expires_at=now()-interval '1 second' WHERE token_hash=$1",[hash(token)]);await denied(workflow.completionView(completeAccess),"COMPLETION_LINK_INVALID");
 });
 test("signer output listings preserve PDFs and expose only verified, projected legacy receipts",async()=>{
@@ -424,7 +428,7 @@ test("webhook receiver accepts signed events, rejects tampering, and deduplicate
  await denied(receiveWebhook(secret,headers(large),large,now),"WEBHOOK_SIZE");
  await denied(receiveWebhook(secret,headers(changed),changed,now),"EVENT_CONFLICT");
 });
-test("durable scheduler expires envelopes and queues honest reminder mail",async()=>{
+test("durable scheduler expires envelopes and request limits and queues honest reminder mail",async()=>{
  const seed=await makeDraft("parallel");
  await transaction(async c=>{
   await c.query("UPDATE envelopes SET state='sent',sent_at=now()-interval '4 days',expires_at=now()-interval '1 day' WHERE id=$1",[seed.e.id]);
@@ -438,7 +442,12 @@ test("durable scheduler expires envelopes and queues honest reminder mail",async
  });
  const otherAdmin=users["b:admin"];
  const previousRuns=(await getPool().query("SELECT count(*)::int AS count FROM job_runs")).rows[0].count;
+ const staleLimit="token:"+hash(newToken()),activeLimit="token:"+hash(newToken());
+ await getPool().query(`INSERT INTO request_limits(key,window_start,count) VALUES
+   ($1,'2000-01-01T00:00:00Z',120),($2,clock_timestamp(),120)`,[staleLimit,activeLimit]);
  await automation.runJobs();
+ const remaining=await getPool().query("SELECT key,count FROM request_limits WHERE key IN ($1,$2)",[staleLimit,activeLimit]);
+ assert.deepEqual(remaining.rows,[{key:activeLimit,count:120}]);
  const reminder=(await getPool().query("SELECT * FROM delivery_jobs WHERE envelope_id=$1 AND recipient_id=$2 AND kind='reminder'",[reminderSeed.e.id,reminderSeed.rs[0].id])).rows[0];
  assert.ok(reminder);
  await getPool().query("UPDATE delivery_jobs SET created_at='1900-01-01' WHERE id=$1",[reminder.id]);
@@ -459,6 +468,30 @@ test("durable scheduler expires envelopes and queues honest reminder mail",async
 test("recipient document IDs and completion output IDs cannot cross envelopes; request limits enforced durably",async()=>{
  const f=await sent("parallel"),other=await sent("parallel");await denied(workflow.signingDocument(f.access[0],other.e.documents[0].id),"NOT_FOUND");
  const a:Access={...f.access[0],ip:"synthetic-rate-limit"},key="token:"+hash(a.token);await getPool().query("INSERT INTO request_limits(key,count) VALUES($1,120) ON CONFLICT(key) DO UPDATE SET count=120,window_start=now()",[key]);await denied(workflow.signingView(a),"RATE_LIMIT");assert.ok((await getPool().query("SELECT count FROM request_limits WHERE key=$1",[key])).rows[0].count>120);
+});
+test("unknown public links consume a shared lookup budget without allocating per-token counters",async()=>{
+ const pool=getPool();
+ const countTokenLimits=async()=>(await pool.query("SELECT count(*)::int AS count FROM request_limits WHERE key LIKE 'token:%'")).rows[0].count;
+ const before=await countTokenLimits();
+ const signingToken=newToken(),completionToken=newToken();
+ const fallbackKey="public-link-source:unknown";
+ const countFallback=async()=>(await pool.query("SELECT count FROM request_limits WHERE key=$1",[fallbackKey])).rows[0].count;
+ await denied(workflow.signingView({token:signingToken}),"LINK_INVALID");
+ const afterSigning=await countFallback();
+ await denied(workflow.completionView({token:completionToken}),"COMPLETION_LINK_INVALID");
+ assert.equal(await countFallback(),afterSigning+1);
+ assert.equal(await countTokenLimits(),before);
+
+ const ip="synthetic-lookup-"+randomUUID();
+ const sourceKey="public-link-source:"+hash(ip).slice(0,3);
+ await pool.query("INSERT INTO request_limits(key,count) VALUES($1,119) ON CONFLICT(key) DO UPDATE SET count=119,window_start=clock_timestamp()",[sourceKey]);
+ try {
+  await denied(workflow.signingView({token:signingToken,ip}),"LINK_INVALID");
+  await denied(workflow.completionView({token:completionToken,ip}),"RATE_LIMIT");
+  assert.equal(await countTokenLimits(),before);
+ } finally {
+  await pool.query("DELETE FROM request_limits WHERE key=$1",[sourceKey]);
+ }
 });
 test("STEP 2 features: contact import, reusable template, real DOCX conversion, drawing and all six field types",async()=>{
  const contactSuffix=randomUUID().slice(0,8),csvText=`name,email\r\nAvery Morgan,avery${contactSuffix}@contact.test\r\nAvery Morgan,avery${contactSuffix}@contact.test\r\nBad Name,bad-email\r\nJordan Lee,jordan${contactSuffix}@contact.test`;
