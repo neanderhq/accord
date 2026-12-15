@@ -460,6 +460,20 @@ test("recipient document IDs and completion output IDs cannot cross envelopes; r
  const f=await sent("parallel"),other=await sent("parallel");await denied(workflow.signingDocument(f.access[0],other.e.documents[0].id),"NOT_FOUND");
  const a:Access={...f.access[0],ip:"synthetic-rate-limit"},key="token:"+hash(a.token);await getPool().query("INSERT INTO request_limits(key,count) VALUES($1,120) ON CONFLICT(key) DO UPDATE SET count=120,window_start=now()",[key]);await denied(workflow.signingView(a),"RATE_LIMIT");assert.ok((await getPool().query("SELECT count FROM request_limits WHERE key=$1",[key])).rows[0].count>120);
 });
+test("DOCX uploads check write access, envelope ownership and draft version before reading conversion input", async () => {
+  const draft = await workflow.createEnvelope(sender(), "Fictional DOCX permission check");
+  const bytes = new Proxy(Buffer.alloc(0), {
+    get() { assert.fail("A denied upload reached the document bytes"); },
+  });
+  const upload = (principal: Principal, version = draft.version) =>
+    workflow.uploadDocument(principal, draft.id, version, "Fictional.docx", bytes);
+  await denied(upload(users["a:read-only"]), "READ_ONLY");
+  await denied(upload(users["a:other-sender"]), "NOT_FOUND");
+  await denied(upload(users["b:admin"]), "NOT_FOUND");
+  await denied(upload(sender(), draft.version + 1), "VERSION_CONFLICT");
+  assert.equal((await workflow.getEnvelope(sender(), draft.id)).documents.length, 0);
+});
+
 test("STEP 2 features: contact import, reusable template, real DOCX conversion, drawing and all six field types",async()=>{
  const contactSuffix=randomUUID().slice(0,8),csvText=`name,email\r\nAvery Morgan,avery${contactSuffix}@contact.test\r\nAvery Morgan,avery${contactSuffix}@contact.test\r\nBad Name,bad-email\r\nJordan Lee,jordan${contactSuffix}@contact.test`;
  const imported=await f.importContacts(sender(),csvText);assert.equal(imported.imported,2);assert.deepEqual(imported.errors,[{row:3,error:"Duplicate in CSV"},{row:4,error:"Invalid name/email or column count"}]);

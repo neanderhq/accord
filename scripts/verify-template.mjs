@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
+import { zipSync, strToU8 } from 'fflate';
 import { chromium } from 'playwright';
 import pg from 'pg';
 import {startAuthEmulator,nativeToken} from './test-native-auth.mjs';
@@ -155,7 +156,29 @@ async function main() {
       if (role === 'read-only') assert.equal((await isolated.request.post(`${origin.origin}/api/envelopes`, { headers: { origin: origin.origin }, data: { title: 'Forbidden viewer write' } })).status(), 403);
       await isolated.close();
     }
-    console.log('PASS: production image, browser login, fictional PDFs, archived UI/CSV, roles, repeat seed preservation and edit persistence after restart');
+    const upload = await json(await context.request.post(`${origin.origin}/api/envelopes`, {
+      headers, data: { title: 'Fictional DOCX conversion' },
+    }), 201);
+    const documentsPath = `${origin.origin}/api/envelopes/${upload.id}/documents`;
+    const docx = Buffer.from(zipSync({
+      '[Content_Types].xml': strToU8('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>'),
+      'word/document.xml': strToU8('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Fictional agreement</w:t></w:r></w:p></w:body></w:document>'),
+    }));
+    const converted = await json(await context.request.post(documentsPath, {
+      headers: { ...headers, 'x-envelope-version': String(upload.version), 'x-file-name': 'Fictional.docx',
+        'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+      data: docx,
+    }), 201);
+    assert.equal(converted.documents.length, 1);
+    const [convertedDocument] = converted.documents;
+    assert.equal(convertedDocument.name, 'Fictional.pdf');
+    assert.equal(convertedDocument.converted, true);
+    const download = await context.request.get(documentsPath, { params: { file: convertedDocument.id } });
+    assert.equal(download.status(), 200);
+    const convertedPdf = await download.body();
+    assert.equal(convertedPdf.subarray(0, 5).toString(), '%PDF-');
+    assert.equal(createHash('sha256').update(convertedPdf).digest('hex'), convertedDocument.sha256);
+    console.log('PASS: production image, browser login, fictional PDFs, DOCX upload, archived UI/CSV, roles, repeat seed preservation and edit persistence after restart');
   } finally {
     await browser?.close(); if (connected) await db.end();
     try { await exec('docker', ['rm', '--force', name], { timeout: 30000 }); } finally { await authFixture?.close(); await rm(directory, { recursive: true, force: true }); }

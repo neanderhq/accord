@@ -689,6 +689,45 @@ test('DOCX conversion keeps tables and explicit page breaks', async () => {
   assert.ok(/166\.4\d* 21 l/.test(ops) && /332\.8\d* 21 l/.test(ops), 'column widths follow the document grid (1:2)');
 });
 
+test('DOCX rendering rejects invalid list counters and table spans', async () => {
+  const { zipSync, strToU8 } = await import('fflate');
+  const { renderDocx } = await import('../server/docx-render');
+  const makeDocx = (body: string, numbering = '<w:numbering/>') => zipSync({
+    '[Content_Types].xml': strToU8('<Types/>'),
+    'word/document.xml': strToU8(`<w:document><w:body>${body}</w:body></w:document>`),
+    'word/numbering.xml': strToU8(numbering),
+  });
+  const p = '<w:p><w:r><w:t>Fictional agreement</w:t></w:r></w:p>';
+  const start = '<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="2.5"/></w:lvl></w:abstractNum>';
+  const override = '<w:num w:numId="1"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="-1"/></w:lvlOverride></w:num>';
+  for (const definition of [start, start.replace('2.5', '100001'), override]) {
+    await assert.rejects(renderDocx(makeDocx(p, `<w:numbering>${definition}</w:numbering>`)), /Invalid DOCX integer/);
+  }
+  const cell = `<w:tc><w:tcPr><w:gridSpan w:val="1.5"/></w:tcPr>${p}</w:tc>`;
+  await assert.rejects(renderDocx(makeDocx(`<w:tbl><w:tr>${cell}</w:tr></w:tbl>`)), /Invalid DOCX integer/);
+});
+
+test('DOCX worker deadline releases capacity for a later conversion', async () => {
+  const { Worker } = await import('node:worker_threads');
+  const { createDocxConverter } = await import('../server/docx');
+  const workers: InstanceType<typeof Worker>[] = [];
+  const convert = createDocxConverter(() => {
+    const source = workers.length < 2
+      ? 'require("node:worker_threads").parentPort.on("message", () => {})'
+      : 'require("node:worker_threads").parentPort.postMessage(Uint8Array.of(37, 80, 68, 70, 45))';
+    const worker = new Worker(source, { eval: true, execArgv: [] });
+    workers.push(worker);
+    return worker;
+  }, 500);
+  const header = Buffer.from('504b0304', 'hex');
+  const timeouts = [convert(header), convert(header)].map(promise =>
+    assert.rejects(promise, { code: 'DOCX_INVALID' }));
+  await assert.rejects(convert(header), { code: 'DOCX_BUSY' });
+  await Promise.all(timeouts);
+  assert.deepEqual(workers.map(worker => worker.threadId), [-1, -1]);
+  assert.equal((await convert(header)).bytes.toString(), '%PDF-');
+});
+
 test('transactional email template: product heading, action button and plain-text fallback', async () => {
   const { renderEmail } = await import('../server/email-template');
   const m = renderEmail({ kind: 'signing_request', subject: 'Signature requested: NDA <draft>', text: 'Review and sign NDA: https://example.com/sign/abc', company: 'Acme Demo Ltd', brandColor: '#123456' });
