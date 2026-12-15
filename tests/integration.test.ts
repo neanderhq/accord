@@ -130,6 +130,56 @@ test("replacement drafts require new access codes or an audited removal before s
  assert.equal(waived.recipients.find(r=>r.email===avery.email)?.has_access_code,true);
  assert.equal(waived.recipients.find(r=>r.email===jordan.email)?.has_access_code,false);
 });
+test("reissue preserves per-recipient access-code requirements for a shared address",async()=>{
+ const {e,rs,owner}=await makeDraft("parallel");
+ const [protectedSigner,linkOnlySigner]=rs;
+ const original=await workflow.saveDraft(owner,e.id,{
+  version:e.version,title:e.title,routing:e.routing,fields:e.fields,
+  recipients:[{...protectedSigner,accessCode:"Original-code-123"},{...linkOnlySigner,email:protectedSigner.email}],
+ });
+ const send=(draft:{id:string;version:number})=>workflow.sendEnvelope(owner,draft.id,{
+  version:draft.version,confirmed:true,expiresInDays:7,
+ });
+ await send(original);
+ const sentOriginal=await workflow.getEnvelope(owner,original.id);
+ await workflow.voidEnvelope(owner,original.id,{version:sentOriginal.version,reason:"Replace synthetic shared-address agreement"});
+ const replacement=await f.reissueEnvelope(owner,{envelopeId:original.id,reason:"Issue synthetic replacement"});
+ const protectedRecipient=replacement.recipients.find(r=>r.name===protectedSigner.name)!;
+ const linkOnlyRecipient=replacement.recipients.find(r=>r.name===linkOnlySigner.name)!;
+ assert.equal(protectedRecipient.email,linkOnlyRecipient.email);
+ assert.equal(protectedRecipient.requires_replacement_code,true);
+ assert.equal(protectedRecipient.has_access_code,false);
+ assert.equal(linkOnlyRecipient.requires_replacement_code,false);
+ assert.equal(linkOnlyRecipient.has_access_code,false);
+ await denied(send(replacement),"REPLACEMENT_CODE_REQUIRED");
+
+ const save=(draft:typeof replacement,accessCode?:string)=>workflow.saveDraft(owner,draft.id,{
+  version:draft.version,title:draft.title,routing:draft.routing,fields:draft.fields,
+  recipients:draft.recipients.map(r=>({id:r.id,name:r.name,email:r.email,
+   order:r.id===protectedRecipient.id?2:1,accessCode:r.id===protectedRecipient.id?accessCode:undefined,
+  })),
+ });
+ const reordered=await save(replacement);
+ assert.equal(reordered.recipients[0].id,linkOnlyRecipient.id);
+ assert.equal(reordered.recipients[0].requires_replacement_code,false);
+ assert.equal(reordered.recipients[1].id,protectedRecipient.id);
+ assert.equal(reordered.recipients[1].requires_replacement_code,true);
+ await denied(send(reordered),"REPLACEMENT_CODE_REQUIRED");
+
+ const configured=await save(reordered,"Replacement-code-123");
+ const savedAgain=await save(configured);
+ assert.equal((await send(savedAgain)).state,"sent");
+ const sentReplacement=await workflow.getEnvelope(owner,replacement.id);
+ assert.ok(!sentReplacement.events.some(e=>e.event==="access_code_requirement_removed"));
+ assert.equal(sentReplacement.recipients.find(r=>r.id===protectedRecipient.id)?.has_access_code,true);
+ assert.equal(sentReplacement.recipients.find(r=>r.id===linkOnlyRecipient.id)?.has_access_code,false);
+ const {links}=await workflow.verificationLinks(owner,replacement.id);
+ const tokenFor=(name:string)=>links.find(l=>l.name===name)!.path.split("/").at(-1)!;
+ const protectedToken=tokenFor(protectedSigner.name);
+ await denied(workflow.signingView({token:protectedToken}),"CODE_REQUIRED");
+ await workflow.signingView({token:protectedToken,code:"Replacement-code-123"});
+ await workflow.signingView({token:tokenFor(linkOnlySigner.name)});
+});
 test("drafts cannot be archived and retain draft status",async()=>{
  const fixture=await makeDraft("parallel");
  await denied(f.lifecycle(fixture.owner,{envelopeId:fixture.e.id,action:"archive"}),"ACTIVE_ENVELOPE");
