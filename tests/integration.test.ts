@@ -69,7 +69,7 @@ before(async()=>{
 after(async()=>{await getPool().end();});
 const sender=()=>users["a:sender"],admin=()=>users["a:admin"];
 async function denied(action:Promise<unknown>,code:string){await assert.rejects(action,(e:unknown)=>(e as {code?:string})?.code===code);}
-async function makeDraft(mode:"parallel"|"sequential",codes=false,owner=sender(),firstDocument={name:"Agreement.pdf",bytes:portrait}) {
+async function makeDraft(mode:"parallel"|"sequential",codes=false,owner:Principal=sender(),firstDocument={name:"Agreement.pdf",bytes:portrait}) {
  let e=await workflow.createEnvelope(owner,`Synthetic ${mode} two PDFs / two recipients`);
  e=await workflow.uploadDocument(owner,e.id,e.version,firstDocument.name,firstDocument.bytes);
  e=await workflow.uploadDocument(owner,e.id,e.version,"Rotated schedule.pdf",rotated);
@@ -84,6 +84,125 @@ async function sent(mode:"parallel"|"sequential",codes=false) {
  const access=f.rs.map(r=>({token:result.links.find(l=>l.email===r.email)!.path.split("/").at(-1)!,code:r.accessCode,ua:"Synthetic signer"}));
  return {...f,access};
 }
+test("public verification shares admission limits and leaves delivery slots for private mail",async()=>{
+ const pool=getPool();
+ const publishers=[admin(),users["b:admin"]].map(user=>({...user,companyId:randomUUID()}));
+ for(const publisher of publishers){
+  await pool.query("INSERT INTO companies(id,name) VALUES($1,'Synthetic mail queue')",[publisher.companyId]);
+  await pool.query("INSERT INTO memberships(company_id,user_id,role) VALUES($1,$2,'admin')",[publisher.companyId,publisher.userId]);
+ }
+ const [first,second]=publishers;
+ const publish=async(publisher:Principal,title:string)=>{
+  const {template}=await oneSignerTemplate(publisher);
+  const links=await managePublication(publisher,{action:"publish",templateId:template.id,title});
+  return links.find(link=>link.template_id===template.id)!;
+ };
+ const [{id:one,template_id:templateId},{id:two},{id:three}]=[
+  await publish(first,"Synthetic first link"),await publish(first,"Synthetic second link"),
+  await publish(second,"Synthetic other company link"),
+ ];
+ const companyIds=publishers.map(publisher=>publisher.companyId);
+ const settings=["NODE_ENV","AWS_REGION","AWS_SES_CONFIGURATION_SET","NEANDER_EMAIL_FROM","BETTER_AUTH_URL","WEBHOOK_DISPATCH_ENABLED"];
+ const saved=Object.fromEntries(settings.map(key=>[key,process.env[key]]));
+ const request=(link:string,tag:string)=>requestSigningVerification(link,{name:"Synthetic signer",email:`${tag}@example.com`},{});
+ const seedHistory=(companyId:string,count:number)=>pool.query(
+  `INSERT INTO delivery_jobs(company_id,kind,event_key,payload,status)
+   SELECT $1,'signing_start_verification','fixture:'||gen_random_uuid(),'fixture','provider_accepted'
+   FROM generate_series(1,$2)`,[companyId,count],
+ );
+ try{
+  Object.assign(process.env,{NODE_ENV:"production",AWS_REGION:"ap-south-1",AWS_SES_CONFIGURATION_SET:"fixture",
+   NEANDER_EMAIL_FROM:"signed@example.com",BETTER_AUTH_URL:"https://accord.example.test",WEBHOOK_DISPATCH_ENABLED:"0"});
+  await seedHistory(first.companyId,9);
+  assert.ok((await request(one,"company-allowed")).receipt);
+  await denied(request(two,"company-limited"),"RATE_LIMIT");
+  await seedHistory(second.companyId,5);
+  assert.ok((await request(three,"deployment-allowed")).receipt);
+  await denied(request(three,"deployment-limited"),"RATE_LIMIT");
+
+  await transaction(async c=>{
+   for(let i=0;i<45;i++){
+    const email=`public-work-${i}@example.com`,tokenHash=hash(newToken());
+    const {rows:[claim]}=await c.query(
+     `INSERT INTO signing_link_claims(link_id,name,email,token_hash,expires_at)
+      VALUES($1,'Synthetic signer',$2,$3,now()+interval '15 minutes') RETURNING id`,[one,email,tokenHash],
+    );
+    await automation.queueMail(c,{companyId:first.companyId,kind:"signing_start_verification",key:`signing-start:${claim.id}`,
+     email,tokenHash,signingClaimId:claim.id,subject:"Synthetic verification",text:"Synthetic verification"});
+   }
+   await c.query("UPDATE delivery_jobs SET created_at=now()-interval '2 minutes' WHERE company_id=ANY($1::uuid[])",[companyIds]);
+  });
+  const admitted=await Promise.allSettled([request(two,"last-slot-first"),request(three,"last-slot-second")]);
+  assert.equal(admitted.filter(result=>result.status==="fulfilled"&&result.value.receipt).length,1);
+  assert.equal(admitted.find(result=>result.status==="rejected")?.reason.code,"VERIFICATION_DELIVERY_BUSY");
+  const counts=async()=>(await pool.query(
+   `SELECT (SELECT count(*)::int FROM delivery_jobs WHERE company_id=ANY($1::uuid[])
+      AND status='pending' AND kind='signing_start_verification') AS pending,
+     (SELECT count(*)::int FROM signing_link_claims WHERE link_id=ANY($2::uuid[])) AS claims`,
+   [companyIds,[one,two,three]],
+  )).rows[0];
+  assert.deepEqual(await counts(),{pending:48,claims:48});
+  await denied(request(two,"backlog-full"),"VERIFICATION_DELIVERY_BUSY");
+  const {rows:[failed]}=await pool.query(
+   `UPDATE delivery_jobs SET status='failed'
+    WHERE id=(SELECT id FROM delivery_jobs WHERE company_id=$1 AND status='provider_accepted' LIMIT 1)
+    RETURNING id`,[first.companyId],
+  );
+  await denied(f.retryDelivery(first,{id:failed.id,kind:"mail"}),"VERIFICATION_DELIVERY_BUSY");
+
+  const fixture=await makeDraft("parallel",false,first);
+  const recipients=fixture.rs.map((r,i)=>({...r,email:`private-signing-${i}@example.com`}));
+  const envelope=await workflow.saveDraft(first,fixture.e.id,{
+   version:fixture.e.version,title:fixture.e.title,routing:"parallel",fields:fixture.fields,recipients,
+  });
+  await workflow.sendEnvelope(first,envelope.id,{version:envelope.version,confirmed:true,expiresInDays:7});
+  await f.inviteStaff(second,{email:"private-staff@example.com",role:"sender"});
+  await f.inviteStaff(second,{email:"private-staff-2@example.com",role:"sender"});
+  const delivered:string[]=[];
+  let contentionCheck:Promise<void>|undefined;
+  try{
+   await transaction(async gate=>{
+    await gate.query("SELECT pg_advisory_xact_lock(hashtext('accord-public-verification-mail'))");
+    await gate.query("SELECT id FROM companies WHERE id=$1 FOR KEY SHARE",[first.companyId]);
+    contentionCheck=(async()=>{
+     await managePublication(first,{action:"publish",templateId,title:"Synthetic first link"});
+     await automation.runJobs(async command=>{
+      delivered.push(...(command.input.Destination?.ToAddresses??[]));
+      return {MessageId:"synthetic-delivery"};
+     });
+     // The worker has reopened capacity, but admission must still return busy while the lock is held.
+     await assert.rejects(request(three,"admission-lock-held"),{status:503,code:"VERIFICATION_DELIVERY_BUSY"});
+    })();
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    try{
+     const deadline=new Promise<never>((_,reject)=>{
+      timer=setTimeout(()=>reject(new Error("Publication, mail processing, or admission waited on a held lock")),5000);
+     });
+     await Promise.race([contentionCheck,deadline]);
+    }finally{
+     clearTimeout(timer);
+    }
+   });
+  }finally{
+   await contentionCheck?.catch(()=>{});
+  }
+  assert.deepEqual(delivered.slice(0,4).sort(),[
+   "private-signing-0@example.com","private-signing-1@example.com","private-staff-2@example.com","private-staff@example.com",
+  ]);
+  assert.equal(delivered.length,20);
+  assert.deepEqual(await counts(),{pending:32,claims:48});
+  assert.ok((await request(three,"capacity-reopened")).receipt);
+  assert.deepEqual(await f.retryDelivery(first,{id:failed.id,kind:"mail"}),{queued:true});
+ }finally{
+  for(const key of settings){if(saved[key]===undefined)delete process.env[key];else process.env[key]=saved[key];}
+  await pool.query(
+   `UPDATE delivery_jobs
+    SET created_at=least(created_at,now()-interval '2 minutes'),
+        status=CASE WHEN status='pending' THEN 'cancelled' ELSE status END
+    WHERE company_id=ANY($1::uuid[]) AND kind='signing_start_verification'`,[companyIds],
+  );
+ }
+});
 test("drafts cannot be archived and retain draft status",async()=>{
  const fixture=await makeDraft("parallel");
  await denied(f.lifecycle(fixture.owner,{envelopeId:fixture.e.id,action:"archive"}),"ACTIVE_ENVELOPE");
@@ -578,7 +697,7 @@ test("STEP 2 features: contact import, reusable template, real DOCX conversion, 
  await denied(f.retryDelivery(admin(),{id:mailJob.id,kind:"mail"}),"RETRY_UNSAFE");
 });
 
-async function oneSignerTemplate(owner=sender(),firstDocument?:{name:string;bytes:Buffer}) {
+async function oneSignerTemplate(owner:Principal=sender(),firstDocument?:{name:string;bytes:Buffer}) {
   const fixture=await makeDraft("parallel",false,owner,firstDocument);
   const signer=fixture.rs[0];
   const fields=fixture.fields.filter(field=>field.recipientId===signer.id);
@@ -1166,10 +1285,11 @@ test("public signing redemptions share company storage and respect verified mail
   assert.deepEqual(await totals(),initial);
   await redeemSigningVerification(accepted.token,{},limits);
 
-  const claims=await Promise.all([
-    issue(first.id,mailbox),issue(first.id,"first@client.test"),issue(second.id,"second@client.test"),
-  ]);
-  const [repeat,winner,competitor]=claims;
+  // Prepare each claim before testing concurrent redemption below.
+  const repeat=await issue(first.id,mailbox);
+  const winner=await issue(first.id,"first@client.test");
+  const competitor=await issue(second.id,"second@client.test");
+  const claims=[repeat,winner,competitor];
   const expired=await issue(first.id,"expired-budget@client.test");
   const cancelled=await issue(first.id,"cancelled-budget@client.test");
   await getPool().query("UPDATE signing_link_claims SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",[expired.receipt]);

@@ -9,6 +9,7 @@ import { fail } from "./errors";
 import { renderEmail } from "./email-template";
 import { authConfiguration } from "./auth";
 import { providerSend } from "./managed-mail";
+import { publicVerificationKind, publicVerificationPerTick } from "./public-verification-mail";
 export { mailConfigured, providerSend } from "./managed-mail";
 
 function key(){if(!process.env.BETTER_AUTH_SECRET||process.env.BETTER_AUTH_SECRET.length<32)fail(503,"SECRET_REQUIRED","Configure the stable authentication secret before queuing private links.");return createHash('sha256').update(process.env.BETTER_AUTH_SECRET).digest();}
@@ -24,7 +25,7 @@ export function publicOrigin(){
 }
 export async function queueMail(c:PoolClient,v:{companyId:string;envelopeId?:string;recipientId?:string;senderUserId?:string;kind:string;key:string;email:string;subject:string;text:string;actionUrl?:string;tokenHash?:string;actionTokenId?:string;signingClaimId?:string}) {
  // Returns true only when a new job was queued (the event key dedupes repeats).
- return ((await c.query("INSERT INTO delivery_jobs(company_id,envelope_id,recipient_id,kind,event_key,payload) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(event_key) DO NOTHING",[v.companyId,v.envelopeId??null,v.recipientId??null,v.kind,v.key,seal(v)])).rowCount??0)>0;
+ return ((await c.query("INSERT INTO delivery_jobs(company_id,envelope_id,recipient_id,kind,event_key,payload,created_at) VALUES($1,$2,$3,$4,$5,$6,clock_timestamp()) ON CONFLICT(event_key) DO NOTHING",[v.companyId,v.envelopeId??null,v.recipientId??null,v.kind,v.key,seal(v)])).rowCount??0)>0;
 }
 export async function queueSigning(c:PoolClient,e:any,r:any,kind='signing_request',suffix='initial') {
  const token=newToken(),digest=hash(token);
@@ -102,7 +103,7 @@ export async function deliveryEligibility(c:PoolClient,job:any,payload:any):Prom
    if(!active.rowCount)return 'cancelled';
   }
  }
- if(job.kind==='signing_start_verification'){
+ if(job.kind===publicVerificationKind){
   const link=(await c.query(`SELECT l.id,l.owner_id FROM published_signing_links l
     JOIN signing_link_claims a ON a.link_id=l.id
     WHERE a.id=$1 AND a.token_hash=$2 AND l.company_id=$3 AND l.active
@@ -151,9 +152,22 @@ export async function runJobs(transport?:Parameters<typeof providerSend>[1]){
   // into pending. Stale processing mail requires operator reconciliation.
   await transaction(async c=>{await c.query("UPDATE delivery_jobs SET status='uncertain',last_error='Worker interrupted; reconcile with provider before any resend' WHERE status='processing' AND next_at<clock_timestamp()");await c.query("UPDATE webhook_events SET status=CASE WHEN attempts>=5 THEN 'failed' ELSE 'retry' END WHERE status='processing' AND next_at<clock_timestamp()");});
   const result=await transaction(async c=>(await c.query("SELECT pg_try_advisory_xact_lock(hashtext('team-esign-durable-tick')) AS locked")).rows[0].locked?scheduleJobs(c):{expired:0,archived:0,reminders:0,mail:0,webhooks:0});
-  for(let i=0;i<20;i++){
-   const j=await transaction(async c=>(await c.query("UPDATE delivery_jobs SET status='processing',next_at=clock_timestamp()+interval '10 minutes' WHERE id=(SELECT id FROM delivery_jobs WHERE status IN ('pending','retry','not_configured','disabled','waiting') AND attempts<5 AND next_at<=clock_timestamp() ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *")).rows[0]);
+  const mailClaimsPerTick=20;
+  const privateMailSlots=mailClaimsPerTick-publicVerificationPerTick;
+  let publicClaims=0;
+  for(let i=0;i<mailClaimsPerTick;i++){
+   // Give private mail its reserved slots first, then take the oldest due work within the public cap.
+   const j=await transaction(async c=>(await c.query(
+    `UPDATE delivery_jobs SET status='processing',next_at=clock_timestamp()+interval '10 minutes'
+     WHERE id=(SELECT id FROM delivery_jobs
+       WHERE status IN ('pending','retry','not_configured','disabled','waiting')
+         AND attempts<5 AND next_at<=clock_timestamp() AND ($2 OR kind<>$1)
+       ORDER BY ($3 AND kind=$1),created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED)
+     RETURNING *`,
+    [publicVerificationKind,publicClaims<publicVerificationPerTick,i-publicClaims<privateMailSlots],
+   )).rows[0]);
    if(!j)break;
+   if(j.kind===publicVerificationKind)publicClaims++;
    try{await transaction(async c=>{
     const p=unseal(j.payload),eligible=await deliveryEligibility(c,j,p);let r:{status:string;detail:string;providerId?:string};
     if(eligible!=='eligible')r={status:eligible,detail:eligible==='waiting'?'Waiting for earlier recipient':'Request no longer eligible'};
