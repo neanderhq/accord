@@ -9,6 +9,7 @@ import { fail } from "./errors";
 import { renderEmail } from "./email-template";
 import { authConfiguration } from "./auth";
 import { providerSend } from "./managed-mail";
+import { publicVerificationKind, publicVerificationPerTick } from "./public-verification-mail";
 export { mailConfigured, providerSend } from "./managed-mail";
 
 function key(){if(!process.env.BETTER_AUTH_SECRET||process.env.BETTER_AUTH_SECRET.length<32)fail(503,"SECRET_REQUIRED","Configure the stable authentication secret before queuing private links.");return createHash('sha256').update(process.env.BETTER_AUTH_SECRET).digest();}
@@ -22,9 +23,9 @@ export function publicOrigin(){
  }
  return url.origin;
 }
-export async function queueMail(c:PoolClient,v:{companyId:string;envelopeId?:string;recipientId?:string;kind:string;key:string;email:string;subject:string;text:string;actionUrl?:string;tokenHash?:string;actionTokenId?:string;signingClaimId?:string}) {
+export async function queueMail(c:PoolClient,v:{companyId:string;envelopeId?:string;recipientId?:string;senderUserId?:string;kind:string;key:string;email:string;subject:string;text:string;actionUrl?:string;tokenHash?:string;actionTokenId?:string;signingClaimId?:string}) {
  // Returns true only when a new job was queued (the event key dedupes repeats).
- return ((await c.query("INSERT INTO delivery_jobs(company_id,envelope_id,recipient_id,kind,event_key,payload) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(event_key) DO NOTHING",[v.companyId,v.envelopeId??null,v.recipientId??null,v.kind,v.key,seal(v)])).rowCount??0)>0;
+ return ((await c.query("INSERT INTO delivery_jobs(company_id,envelope_id,recipient_id,kind,event_key,payload,created_at) VALUES($1,$2,$3,$4,$5,$6,clock_timestamp()) ON CONFLICT(event_key) DO NOTHING",[v.companyId,v.envelopeId??null,v.recipientId??null,v.kind,v.key,seal(v)])).rowCount??0)>0;
 }
 export async function queueSigning(c:PoolClient,e:any,r:any,kind='signing_request',suffix='initial') {
  const token=newToken(),digest=hash(token);
@@ -54,10 +55,12 @@ export async function queueStatus(c:PoolClient,e:any,event:string,eventId:string
  const s=(await c.query('SELECT * FROM company_settings WHERE company_id=$1',[e.company_id])).rows[0];
  if(s?.webhook_url&&s.webhook_secret){const payload=JSON.stringify({id:eventId,type:event==='sent_verification_only'?'sent':event,envelopeId:e.id,companyId:e.company_id,occurredAt:new Date().toISOString()});await c.query('INSERT INTO webhook_events(id,company_id,envelope_id,event,payload,endpoint,secret) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING',[eventId,e.company_id,e.id,event,payload,s.webhook_url,s.webhook_secret]);}
  if(['signed','completed','declined','voided','expired'].includes(event)) {
-  const owner=(await c.query('SELECT u.email FROM envelopes e JOIN "user" u ON u.id=e.owner_id WHERE e.id=$1',[e.id])).rows[0];
+  const owner=(await c.query<{id:string;email:string}>(`SELECT u.id,u.email FROM envelopes e
+    JOIN memberships m ON m.company_id=e.company_id AND m.user_id=e.owner_id AND m.active
+    JOIN "user" u ON u.id=m.user_id WHERE e.id=$1 AND e.company_id=$2`,[e.id,e.company_id])).rows[0];
   if(owner){
    const actionUrl=`${publicOrigin()}/envelopes/${e.id}`;
-   await queueMail(c,{companyId:e.company_id,envelopeId:e.id,kind:'sender_notification',key:`notify:${eventId}`,email:owner.email,
+   await queueMail(c,{companyId:e.company_id,envelopeId:e.id,senderUserId:owner.id,kind:'sender_notification',key:`notify:${eventId}`,email:owner.email,
      subject:`Envelope ${event}: ${e.title}`,
      text:`"${e.title}" is now ${event}. The activity record keeps every step. View the envelope: ${actionUrl}`,actionUrl});
   }
@@ -73,7 +76,19 @@ export async function queueStatus(c:PoolClient,e:any,event:string,eventId:string
 // Check immediately before every transport call while holding the envelope lock.
 // The same check runs for automatic and manual retries.
 export async function deliveryEligibility(c:PoolClient,job:any,payload:any):Promise<'eligible'|'cancelled'|'waiting'> {
+ if(job.kind==='sender_notification'){
+  if(!job.envelope_id||typeof payload.senderUserId!=='string'||!payload.senderUserId)return 'cancelled';
+  // Use the same membership-before-envelope lock order as team reassignment.
+  const membership=await c.query('SELECT 1 FROM memberships WHERE company_id=$1 AND user_id=$2 AND active FOR SHARE',
+    [job.company_id,payload.senderUserId]);
+  if(!membership.rowCount)return 'cancelled';
+ }
  if(job.envelope_id){const e=(await c.query('SELECT e.*,l.deleted_at FROM envelopes e LEFT JOIN envelope_lifecycle l ON l.envelope_id=e.id WHERE e.id=$1 FOR UPDATE OF e',[job.envelope_id])).rows[0];if(!e||e.deleted_at)return 'cancelled';
+  if(job.kind==='sender_notification'){
+   if(e.company_id!==job.company_id||e.owner_id!==payload.senderUserId)return 'cancelled';
+   const owner=(await c.query<{email:string}>('SELECT email FROM "user" WHERE id=$1 FOR SHARE',[e.owner_id])).rows[0];
+   if(!owner||owner.email!==payload.email)return 'cancelled';
+  }
   if(['signing_request','reminder','link_reissue'].includes(job.kind)){
    const r=(await c.query('SELECT * FROM recipients WHERE id=$1 AND envelope_id=$2 FOR UPDATE',[job.recipient_id,e.id])).rows[0];
    const expired=e.expires_at&&new Date(e.expires_at).getTime()<=Date.now();
@@ -88,7 +103,7 @@ export async function deliveryEligibility(c:PoolClient,job:any,payload:any):Prom
    if(!active.rowCount)return 'cancelled';
   }
  }
- if(job.kind==='signing_start_verification'){
+ if(job.kind===publicVerificationKind){
   const link=(await c.query(`SELECT l.id,l.owner_id FROM published_signing_links l
     JOIN signing_link_claims a ON a.link_id=l.id
     WHERE a.id=$1 AND a.token_hash=$2 AND l.company_id=$3 AND l.active
@@ -122,6 +137,10 @@ async function scheduleJobs(c:PoolClient){
  // Store encrypted links when issuing them; reminder jobs reuse the current link, never rotate it.
  const candidates=(await c.query("SELECT j.*,l.reminder_days FROM delivery_jobs j JOIN envelopes e ON e.id=j.envelope_id LEFT JOIN envelope_lifecycle l ON l.envelope_id=e.id WHERE j.kind IN ('signing_request','link_reissue') AND e.state IN ('sent','viewed','part-signed') AND e.expires_at>clock_timestamp() AND j.created_at<clock_timestamp()-coalesce(l.reminder_days,3)*interval '1 day' ORDER BY j.created_at DESC LIMIT 100")).rows;
  for(const j of candidates){if(j.reminder_days===0)continue;const p=unseal(j.payload);if(await queueMail(c,{...p,subject:`Reminder: ${String(p.subject).replace(/^Reminder: /,'')}`,kind:'reminder',key:`scheduled:${j.recipient_id}:${new Date().toISOString().slice(0,10)}`}))result.reminders++;}
+ await c.query(`DELETE FROM request_limits WHERE key IN (
+   SELECT key FROM request_limits WHERE window_start<statement_timestamp()-interval '1 minute'
+   ORDER BY window_start LIMIT 1000 FOR UPDATE SKIP LOCKED
+ )`);
  return result;
 }
 export async function runJobs(transport?:Parameters<typeof providerSend>[1]){
@@ -133,9 +152,22 @@ export async function runJobs(transport?:Parameters<typeof providerSend>[1]){
   // into pending. Stale processing mail requires operator reconciliation.
   await transaction(async c=>{await c.query("UPDATE delivery_jobs SET status='uncertain',last_error='Worker interrupted; reconcile with provider before any resend' WHERE status='processing' AND next_at<clock_timestamp()");await c.query("UPDATE webhook_events SET status=CASE WHEN attempts>=5 THEN 'failed' ELSE 'retry' END WHERE status='processing' AND next_at<clock_timestamp()");});
   const result=await transaction(async c=>(await c.query("SELECT pg_try_advisory_xact_lock(hashtext('team-esign-durable-tick')) AS locked")).rows[0].locked?scheduleJobs(c):{expired:0,archived:0,reminders:0,mail:0,webhooks:0});
-  for(let i=0;i<20;i++){
-   const j=await transaction(async c=>(await c.query("UPDATE delivery_jobs SET status='processing',next_at=clock_timestamp()+interval '10 minutes' WHERE id=(SELECT id FROM delivery_jobs WHERE status IN ('pending','retry','not_configured','disabled','waiting') AND attempts<5 AND next_at<=clock_timestamp() ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *")).rows[0]);
+  const mailClaimsPerTick=20;
+  const privateMailSlots=mailClaimsPerTick-publicVerificationPerTick;
+  let publicClaims=0;
+  for(let i=0;i<mailClaimsPerTick;i++){
+   // Give private mail its reserved slots first, then take the oldest due work within the public cap.
+   const j=await transaction(async c=>(await c.query(
+    `UPDATE delivery_jobs SET status='processing',next_at=clock_timestamp()+interval '10 minutes'
+     WHERE id=(SELECT id FROM delivery_jobs
+       WHERE status IN ('pending','retry','not_configured','disabled','waiting')
+         AND attempts<5 AND next_at<=clock_timestamp() AND ($2 OR kind<>$1)
+       ORDER BY ($3 AND kind=$1),created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED)
+     RETURNING *`,
+    [publicVerificationKind,publicClaims<publicVerificationPerTick,i-publicClaims<privateMailSlots],
+   )).rows[0]);
    if(!j)break;
+   if(j.kind===publicVerificationKind)publicClaims++;
    try{await transaction(async c=>{
     const p=unseal(j.payload),eligible=await deliveryEligibility(c,j,p);let r:{status:string;detail:string;providerId?:string};
     if(eligible!=='eligible')r={status:eligible,detail:eligible==='waiting'?'Waiting for earlier recipient':'Request no longer eligible'};

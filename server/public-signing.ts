@@ -5,7 +5,8 @@ import { mailConfigured, publicOrigin, queueMail } from "./automation";
 import { hash, newToken } from "./crypto";
 import { getPool, transaction } from "./db";
 import { AppError, fail } from "./errors";
-import { consumeLimit, copyDraft } from "./features";
+import { consumeLimit, copyTemplateDraft } from "./features";
+import { checkPublicVerificationCapacity, publicVerificationKind } from "./public-verification-mail";
 import { deliveryStatus, externalRecipient, singleSignerTemplate } from "./template-send";
 import { audit, freezeDraft, member, type Principal } from "./workflow";
 
@@ -97,7 +98,8 @@ export async function managePublication(p:Principal,input:unknown) {
   const v=publishInput.parse(input);
   const publications=await transaction(async c=>{
     // Match team administration's company-first order when changing publisher authority.
-    await c.query("SELECT id FROM companies WHERE id=$1 FOR UPDATE",[p.companyId]);
+    // Allow foreign-key checks for new delivery jobs while the company row is locked.
+    await c.query("SELECT id FROM companies WHERE id=$1 FOR NO KEY UPDATE",[p.companyId]);
     await requireAdmin(c,p);
     if(v.action==="disable"){
       const changed=(await c.query("UPDATE published_signing_links SET active=false WHERE id=$1 AND company_id=$2 RETURNING id",[v.linkId,p.companyId])).rows[0];
@@ -307,8 +309,9 @@ export async function requestSigningVerification(input:string,body:unknown,visit
        WHERE a.link_id=$1 AND a.email=$2 AND a.used_at IS NULL AND a.cancelled_at IS NULL
          AND a.expires_at>clock_timestamp()`,[id,v.email],
     )).rows[0];
+    if(pending&&(pending.id!==v.retryReceipt||pending.status!=="failed"))return {status:synthetic?"verification_only":"pending"};
+    await checkPublicVerificationCapacity(c,link.company_id);
     if(pending){
-      if(pending.id!==v.retryReceipt||pending.status!=="failed")return {status:synthetic?"verification_only":"pending"};
       await c.query("UPDATE signing_link_claims SET cancelled_at=clock_timestamp() WHERE id=$1",[pending.id]);
     }
     const token=newToken(),digest=hash(token);
@@ -317,7 +320,7 @@ export async function requestSigningVerification(input:string,body:unknown,visit
         VALUES($1,$2,$3,$4,clock_timestamp()+interval '15 minutes') RETURNING id`,[id,v.name,v.email,digest],
     )).rows[0];
     const actionUrl=`${publicOrigin()}/start/verify/${token}`;
-    await queueMail(c,{companyId:link.company_id,kind:"signing_start_verification",
+    await queueMail(c,{companyId:link.company_id,kind:publicVerificationKind,
       key:`signing-start:${claim.id}`,email:v.email,tokenHash:digest,signingClaimId:claim.id,
       subject:"Verify your email to start signing",
       text:`Confirm your email within 15 minutes: ${actionUrl}`,actionUrl});
@@ -386,11 +389,11 @@ export async function redeemSigningVerification(input:string,visitor:Visitor,lim
     )).rows[0];
     if(Number(storage.bytes)+template.bytes>companyBytes)fail(409,"SIGNING_STORAGE_LIMIT","This signing link has reached its workspace storage limit. Contact the sender.");
     // The copied rows and used claim account for this reservation when the transaction commits.
-    const e=await copyDraft(c,p,link.title,template.snapshot,[{
+    const e=await copyTemplateDraft(c,p,template.sourceEnvelopeId,link.title,template.snapshot,[{
       roleId:template.role.recipientId,order:template.role.order,name:claim.name,email:claim.email,
     }]);
     const token=newToken();
-    await freezeDraft(c,p,e,7,token);
+    await freezeDraft(c,p,e,7,{verifiedSignerToken:token});
     await c.query("UPDATE signing_link_claims SET used_at=clock_timestamp(),envelope_id=$2 WHERE id=$1",[claim.id,e.id]);
     await audit(c,e,{...visitor,userId:"self-service-signer"},"signing_link_verified",{linkId:link.id});
     return {path:`/sign/${token}`};

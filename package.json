@@ -56,6 +56,7 @@
     "@types/react": "19.2.18",
     "@types/react-dom": "19.2.7",
     "drizzle-kit": "0.31.10",
+    "esbuild": "0.28.1",
     "firebase-tools": "15.37.0",
     "playwright": "^1.65.1",
     "postcss": "8.5.34",
