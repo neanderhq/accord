@@ -1,0 +1,72 @@
+$ node scripts/run-integration.mjs
+✔ drafts cannot be archived and retain draft status (153.34225ms)
+✔ verification links never reopen terminal envelopes and persist newly expired state (151.500042ms)
+✔ native login preserves legacy owner ID and denies tampered, revoked and cross-origin sessions (153.917ms)
+✔ two PDFs / two recipients: sequential turn, codes, explicit consent, required fields, immutable originals and real output hashes (882.669583ms)
+✔ signer output listings preserve PDFs and expose only verified, projected legacy receipts (469.182917ms)
+✔ parallel recipients and repeat/concurrent last submit create exactly one completion and one output per PDF (143.914541ms)
+✔ real role, owner/share, cross-company and removed-member denials cover records, private bytes, links, mutations and export scope (136.5385ms)
+✔ geometry / foreign PDF / field ownership / duplicate identifiers / version conflicts rejected before send (67.012ms)
+✔ code failures are durable, fifth attempt locks; link rotation revokes old tokens and only hashes persist (303.974458ms)
+✔ decline and void revoke document/consent/submit; expiry persists with UTC event and blocks all actions (136.345208ms)
+✔ sent assignments and byte/audit evidence cannot be rewritten; incomplete completion rolls back (126.352708ms)
+✔ webhook receiver accepts signed events, rejects tampering, and deduplicates by event id (6.801959ms)
+✖ durable scheduler expires envelopes and queues honest reminder mail (26.458125ms)
+✔ recipient document IDs and completion output IDs cannot cross envelopes; request limits enforced durably (65.35125ms)
+✔ STEP 2 features: contact import, reusable template, real DOCX conversion, drawing and all six field types (254.371459ms)
+✔ bulk preflight is bounded and stale-safe, and a confirmed roster is atomic and private on replay (132.660958ms)
+✔ one PDF-only completion copy is issued, checked, revoked and renewed without signing authority (1172.826166ms)
+✔ public start verifies one private envelope per mailbox proof and respects expiry, publisher and publication state (1566.360875ms)
+✔ public signing redemptions share company storage and respect verified mailbox limits (1020.026667ms)
+✖ configured delivery attempts record acceptance, definite failure, and retry for the three milestone jobs (111.284208ms)
+✖ an interrupted historical SES delivery cannot be resent or rewritten after restart (4.265833ms)
+ℹ tests 21
+ℹ suites 0
+ℹ pass 18
+ℹ fail 3
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 7439.142334
+
+✖ failing tests:
+
+test at tests/integration.test.ts:4:12751
+✖ durable scheduler expires envelopes and queues honest reminder mail (26.458125ms)
+  Error: Unsupported state or unable to authenticate data
+      at Decipheriv.final (node:internal/crypto/cipher:204:29)
+      at unseal (/Users/sourab/.codex/worktrees/publisher-admin-bootstrap/accord/server/automation.ts:16:323)
+      at scheduleJobs (/Users/sourab/.codex/worktrees/publisher-admin-bootstrap/accord/server/automation.ts:124:69)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async transaction (/Users/sourab/.codex/worktrees/publisher-admin-bootstrap/accord/server/db.ts:12:81)
+      at async Object.runJobs (/Users/sourab/.codex/worktrees/publisher-admin-bootstrap/accord/server/automation.ts:135:16)
+      at async TestContext.<anonymous> (/Users/sourab/.codex/worktrees/publisher-admin-bootstrap/accord/tests/integration.test.ts:403:2)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+
+test at tests/integration.test.ts:12:5977
+✖ configured delivery attempts record acceptance, definite failure, and retry for the three milestone jobs (111.284208ms)
+  Error: Unsupported state or unable to authenticate data
+      at Decipheriv.final (node:internal/crypto/cipher:204:29)
+      at unseal (/Users/sourab/.codex/worktrees/publisher-admin-bootstrap/accord/server/automation.ts:16:323)
+      at scheduleJobs (/Users/sourab/.codex/worktrees/publisher-admin-bootstrap/accord/server/automation.ts:124:69)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async transaction (/Users/sourab/.codex/worktrees/publisher-admin-bootstrap/accord/server/db.ts:12:81)
+      at async Object.runJobs (/Users/sourab/.codex/worktrees/publisher-admin-bootstrap/accord/server/automation.ts:135:16)
+      at async TestContext.<anonymous> (/Users/sourab/.codex/worktrees/publisher-admin-bootstrap/accord/tests/integration.test.ts:1116:5)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+
+test at tests/integration.test.ts:12:11183
+✖ an interrupted historical SES delivery cannot be resent or rewritten after restart (4.265833ms)
+  Error: Unsupported state or unable to authenticate data
+      at Decipheriv.final (node:internal/crypto/cipher:204:29)
+      at unseal (/Users/sourab/.codex/worktrees/publisher-admin-bootstrap/accord/server/automation.ts:16:323)
+      at scheduleJobs (/Users/sourab/.codex/worktrees/publisher-admin-bootstrap/accord/server/automation.ts:124:69)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async transaction (/Users/sourab/.codex/worktrees/publisher-admin-bootstrap/accord/server/db.ts:12:81)
+      at async Object.runJobs (/Users/sourab/.codex/worktrees/publisher-admin-bootstrap/accord/server/automation.ts:135:16)
+      at async TestContext.<anonymous> (/Users/sourab/.codex/worktrees/publisher-admin-bootstrap/accord/tests/integration.test.ts:1151:5)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+[ELIFECYCLE] Command failed with exit code 1.

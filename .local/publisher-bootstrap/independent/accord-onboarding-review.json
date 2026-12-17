@@ -1,0 +1,1358 @@
+{
+  "revision": "7c28465561068d58ddc16b0aad6e9234e38a23e4",
+  "out": [
+    {
+      "size": "1440x900",
+      "views": [
+        {
+          "label": "sign-in",
+          "geometry": {
+            "width": 1440,
+            "scrollWidth": 1440,
+            "height": 900,
+            "scrollHeight": 900,
+            "card": {
+              "x": 500,
+              "y": 192.59375,
+              "width": 440,
+              "height": 545.390625,
+              "top": 192.59375,
+              "right": 940,
+              "bottom": 737.984375,
+              "left": 500
+            },
+            "controls": [
+              {
+                "text": "email",
+                "w": 374,
+                "h": 44,
+                "y": 346.984375,
+                "bottom": 390.984375
+              },
+              {
+                "text": "Forgot password?",
+                "w": 103.171875,
+                "h": 26,
+                "y": 408.484375,
+                "bottom": 434.484375
+              },
+              {
+                "text": "password",
+                "w": 374,
+                "h": 44,
+                "y": 439.984375,
+                "bottom": 483.984375
+              },
+              {
+                "text": "Sign in",
+                "w": 374,
+                "h": 44,
+                "y": 503.984375,
+                "bottom": 547.984375
+              },
+              {
+                "text": "Set up a new company",
+                "w": 374,
+                "h": 44,
+                "y": 596.984375,
+                "bottom": 640.984375
+              },
+              {
+                "text": "Set up staff sign-in",
+                "w": 374,
+                "h": 44,
+                "y": 660.984375,
+                "bottom": 704.984375
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "label": "request",
+          "geometry": {
+            "width": 1440,
+            "scrollWidth": 1440,
+            "height": 900,
+            "scrollHeight": 900,
+            "card": {
+              "x": 500,
+              "y": 271.09375,
+              "width": 440,
+              "height": 388.390625,
+              "top": 271.09375,
+              "right": 940,
+              "bottom": 659.484375,
+              "left": 500
+            },
+            "controls": [
+              {
+                "text": "email",
+                "w": 374,
+                "h": 44,
+                "y": 425.484375,
+                "bottom": 469.484375
+              },
+              {
+                "text": "Send sign-in link",
+                "w": 374,
+                "h": 44,
+                "y": 489.484375,
+                "bottom": 533.484375
+              },
+              {
+                "text": "Back to sign in",
+                "w": 374,
+                "h": 44,
+                "y": 582.484375,
+                "bottom": 626.484375
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "label": "wrong-email",
+          "geometry": {
+            "width": 1440,
+            "scrollWidth": 1440,
+            "height": 900,
+            "scrollHeight": 900,
+            "card": {
+              "x": 500,
+              "y": 237.296875,
+              "width": 440,
+              "height": 455.984375,
+              "top": 237.296875,
+              "right": 940,
+              "bottom": 693.28125,
+              "left": 500
+            },
+            "controls": [
+              {
+                "text": "email",
+                "w": 374,
+                "h": 44,
+                "y": 391.6875,
+                "bottom": 435.6875
+              },
+              {
+                "text": "Send sign-in link",
+                "w": 374,
+                "h": 44,
+                "y": 523.28125,
+                "bottom": 567.28125
+              },
+              {
+                "text": "Back to sign in",
+                "w": 374,
+                "h": 44,
+                "y": 616.28125,
+                "bottom": 660.28125
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "label": "email-sent",
+          "geometry": {
+            "width": 1440,
+            "scrollWidth": 1440,
+            "height": 900,
+            "scrollHeight": 900,
+            "card": {
+              "x": 500,
+              "y": 237.296875,
+              "width": 440,
+              "height": 455.984375,
+              "top": 237.296875,
+              "right": 940,
+              "bottom": 693.28125,
+              "left": 500
+            },
+            "controls": [
+              {
+                "text": "email",
+                "w": 374,
+                "h": 44,
+                "y": 391.6875,
+                "bottom": 435.6875
+              },
+              {
+                "text": "Send sign-in link",
+                "w": 374,
+                "h": 44,
+                "y": 523.28125,
+                "bottom": 567.28125
+              },
+              {
+                "text": "Back to sign in",
+                "w": 374,
+                "h": 44,
+                "y": 616.28125,
+                "bottom": 660.28125
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "label": "completion",
+          "geometry": {
+            "width": 1440,
+            "scrollWidth": 1440,
+            "height": 900,
+            "scrollHeight": 924,
+            "card": {
+              "x": 500,
+              "y": 132.578125,
+              "width": 440,
+              "height": 689.78125,
+              "top": 132.578125,
+              "right": 940,
+              "bottom": 822.359375,
+              "left": 500
+            },
+            "controls": [
+              {
+                "text": "company",
+                "w": 374,
+                "h": 44,
+                "y": 309.359375,
+                "bottom": 353.359375
+              },
+              {
+                "text": "name",
+                "w": 374,
+                "h": 44,
+                "y": 402.359375,
+                "bottom": 446.359375
+              },
+              {
+                "text": "email",
+                "w": 374,
+                "h": 44,
+                "y": 495.359375,
+                "bottom": 539.359375
+              },
+              {
+                "text": "password",
+                "w": 374,
+                "h": 44,
+                "y": 588.359375,
+                "bottom": 632.359375
+              },
+              {
+                "text": "Create company and admin",
+                "w": 374,
+                "h": 44,
+                "y": 652.359375,
+                "bottom": 696.359375
+              },
+              {
+                "text": "Back to sign in",
+                "w": 374,
+                "h": 44,
+                "y": 745.359375,
+                "bottom": 789.359375
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "label": "completion-action",
+          "geometry": {
+            "width": 1440,
+            "scrollWidth": 1440,
+            "height": 900,
+            "scrollHeight": 924,
+            "card": {
+              "x": 500,
+              "y": 132.578125,
+              "width": 440,
+              "height": 689.78125,
+              "top": 132.578125,
+              "right": 940,
+              "bottom": 822.359375,
+              "left": 500
+            },
+            "controls": [
+              {
+                "text": "company",
+                "w": 374,
+                "h": 44,
+                "y": 309.359375,
+                "bottom": 353.359375
+              },
+              {
+                "text": "name",
+                "w": 374,
+                "h": 44,
+                "y": 402.359375,
+                "bottom": 446.359375
+              },
+              {
+                "text": "email",
+                "w": 374,
+                "h": 44,
+                "y": 495.359375,
+                "bottom": 539.359375
+              },
+              {
+                "text": "password",
+                "w": 374,
+                "h": 44,
+                "y": 588.359375,
+                "bottom": 632.359375
+              },
+              {
+                "text": "Create company and admin",
+                "w": 374,
+                "h": 44,
+                "y": 652.359375,
+                "bottom": 696.359375
+              },
+              {
+                "text": "Back to sign in",
+                "w": 374,
+                "h": 44,
+                "y": 745.359375,
+                "bottom": 789.359375
+              }
+            ]
+          },
+          "violations": []
+        }
+      ],
+      "errors": [],
+      "focus": {
+        "request": {
+          "tag": "H1",
+          "name": "Set up your company",
+          "visible": true,
+          "focusStyle": "auto"
+        },
+        "nextAfterRequest": {
+          "tag": "INPUT",
+          "name": "email",
+          "visible": true,
+          "focusStyle": "none"
+        },
+        "back": {
+          "tag": "H1",
+          "name": "Welcome back",
+          "visible": true,
+          "focusStyle": "auto"
+        },
+        "completion": {
+          "tag": "H1",
+          "name": "Set up your company",
+          "visible": true,
+          "focusStyle": "auto"
+        },
+        "nextAfterCompletion": {
+          "tag": "INPUT",
+          "name": "company",
+          "visible": true,
+          "focusStyle": "none"
+        },
+        "scrolledAction": {
+          "tag": "BUTTON",
+          "name": "Create company and admin",
+          "visible": true,
+          "focusStyle": "none"
+        }
+      },
+      "unknown": {
+        "status": 200,
+        "message": "If this is the publisher’s address, check your email for a sign-in link."
+      },
+      "sent": {
+        "status": 200,
+        "message": "If this is the publisher’s address, check your email for a sign-in link."
+      },
+      "sameGeneric": true,
+      "mail": {
+        "publisher": 1,
+        "other": 0
+      },
+      "invalidResponse": 401,
+      "blocker": [
+        "locator.waitFor: Error: strict mode violation: getByRole('alert') resolved to 2 elements:",
+        "    1) <div role=\"alert\" data-slot=\"alert\" class=\"relative grid w-full grid-cols-[0_1fr] items-start gap-y-0.5 rounded-lg border px-4 py-3 text-sm has-[>svg]:grid-cols-[calc(var(--spacing)*4)_1fr] has-[>svg]:gap-x-3 [&>svg]:size-4 [&>svg]:translate-y-0.5 bg-card text-destructive *:data-[slot=alert-description]:text-destructive/90 [&>svg]:text-current\">…</div> aka getByText('Action neededThe sign-in link')",
+        "    2) <div role=\"alert\" aria-live=\"assertive\" id=\"__next-route-announcer__\"></div> aka locator('[id=\"__next-route-announcer__\"]')",
+        ""
+      ]
+    },
+    {
+      "size": "820x900",
+      "views": [
+        {
+          "label": "sign-in",
+          "geometry": {
+            "width": 820,
+            "scrollWidth": 820,
+            "height": 900,
+            "scrollHeight": 900,
+            "card": {
+              "x": 190,
+              "y": 192.59375,
+              "width": 440,
+              "height": 545.390625,
+              "top": 192.59375,
+              "right": 630,
+              "bottom": 737.984375,
+              "left": 190
+            },
+            "controls": [
+              {
+                "text": "email",
+                "w": 374,
+                "h": 44,
+                "y": 346.984375,
+                "bottom": 390.984375
+              },
+              {
+                "text": "Forgot password?",
+                "w": 103.171875,
+                "h": 26,
+                "y": 408.484375,
+                "bottom": 434.484375
+              },
+              {
+                "text": "password",
+                "w": 374,
+                "h": 44,
+                "y": 439.984375,
+                "bottom": 483.984375
+              },
+              {
+                "text": "Sign in",
+                "w": 374,
+                "h": 44,
+                "y": 503.984375,
+                "bottom": 547.984375
+              },
+              {
+                "text": "Set up a new company",
+                "w": 374,
+                "h": 44,
+                "y": 596.984375,
+                "bottom": 640.984375
+              },
+              {
+                "text": "Set up staff sign-in",
+                "w": 374,
+                "h": 44,
+                "y": 660.984375,
+                "bottom": 704.984375
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "label": "request",
+          "geometry": {
+            "width": 820,
+            "scrollWidth": 820,
+            "height": 900,
+            "scrollHeight": 900,
+            "card": {
+              "x": 190,
+              "y": 271.09375,
+              "width": 440,
+              "height": 388.390625,
+              "top": 271.09375,
+              "right": 630,
+              "bottom": 659.484375,
+              "left": 190
+            },
+            "controls": [
+              {
+                "text": "email",
+                "w": 374,
+                "h": 44,
+                "y": 425.484375,
+                "bottom": 469.484375
+              },
+              {
+                "text": "Send sign-in link",
+                "w": 374,
+                "h": 44,
+                "y": 489.484375,
+                "bottom": 533.484375
+              },
+              {
+                "text": "Back to sign in",
+                "w": 374,
+                "h": 44,
+                "y": 582.484375,
+                "bottom": 626.484375
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "label": "wrong-email",
+          "geometry": {
+            "width": 820,
+            "scrollWidth": 820,
+            "height": 900,
+            "scrollHeight": 900,
+            "card": {
+              "x": 190,
+              "y": 237.296875,
+              "width": 440,
+              "height": 455.984375,
+              "top": 237.296875,
+              "right": 630,
+              "bottom": 693.28125,
+              "left": 190
+            },
+            "controls": [
+              {
+                "text": "email",
+                "w": 374,
+                "h": 44,
+                "y": 391.6875,
+                "bottom": 435.6875
+              },
+              {
+                "text": "Send sign-in link",
+                "w": 374,
+                "h": 44,
+                "y": 523.28125,
+                "bottom": 567.28125
+              },
+              {
+                "text": "Back to sign in",
+                "w": 374,
+                "h": 44,
+                "y": 616.28125,
+                "bottom": 660.28125
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "label": "email-sent",
+          "geometry": {
+            "width": 820,
+            "scrollWidth": 820,
+            "height": 900,
+            "scrollHeight": 900,
+            "card": {
+              "x": 190,
+              "y": 237.296875,
+              "width": 440,
+              "height": 455.984375,
+              "top": 237.296875,
+              "right": 630,
+              "bottom": 693.28125,
+              "left": 190
+            },
+            "controls": [
+              {
+                "text": "email",
+                "w": 374,
+                "h": 44,
+                "y": 391.6875,
+                "bottom": 435.6875
+              },
+              {
+                "text": "Send sign-in link",
+                "w": 374,
+                "h": 44,
+                "y": 523.28125,
+                "bottom": 567.28125
+              },
+              {
+                "text": "Back to sign in",
+                "w": 374,
+                "h": 44,
+                "y": 616.28125,
+                "bottom": 660.28125
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "label": "completion",
+          "geometry": {
+            "width": 820,
+            "scrollWidth": 820,
+            "height": 900,
+            "scrollHeight": 924,
+            "card": {
+              "x": 190,
+              "y": 132.578125,
+              "width": 440,
+              "height": 689.78125,
+              "top": 132.578125,
+              "right": 630,
+              "bottom": 822.359375,
+              "left": 190
+            },
+            "controls": [
+              {
+                "text": "company",
+                "w": 374,
+                "h": 44,
+                "y": 309.359375,
+                "bottom": 353.359375
+              },
+              {
+                "text": "name",
+                "w": 374,
+                "h": 44,
+                "y": 402.359375,
+                "bottom": 446.359375
+              },
+              {
+                "text": "email",
+                "w": 374,
+                "h": 44,
+                "y": 495.359375,
+                "bottom": 539.359375
+              },
+              {
+                "text": "password",
+                "w": 374,
+                "h": 44,
+                "y": 588.359375,
+                "bottom": 632.359375
+              },
+              {
+                "text": "Create company and admin",
+                "w": 374,
+                "h": 44,
+                "y": 652.359375,
+                "bottom": 696.359375
+              },
+              {
+                "text": "Back to sign in",
+                "w": 374,
+                "h": 44,
+                "y": 745.359375,
+                "bottom": 789.359375
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "label": "completion-action",
+          "geometry": {
+            "width": 820,
+            "scrollWidth": 820,
+            "height": 900,
+            "scrollHeight": 924,
+            "card": {
+              "x": 190,
+              "y": 132.578125,
+              "width": 440,
+              "height": 689.78125,
+              "top": 132.578125,
+              "right": 630,
+              "bottom": 822.359375,
+              "left": 190
+            },
+            "controls": [
+              {
+                "text": "company",
+                "w": 374,
+                "h": 44,
+                "y": 309.359375,
+                "bottom": 353.359375
+              },
+              {
+                "text": "name",
+                "w": 374,
+                "h": 44,
+                "y": 402.359375,
+                "bottom": 446.359375
+              },
+              {
+                "text": "email",
+                "w": 374,
+                "h": 44,
+                "y": 495.359375,
+                "bottom": 539.359375
+              },
+              {
+                "text": "password",
+                "w": 374,
+                "h": 44,
+                "y": 588.359375,
+                "bottom": 632.359375
+              },
+              {
+                "text": "Create company and admin",
+                "w": 374,
+                "h": 44,
+                "y": 652.359375,
+                "bottom": 696.359375
+              },
+              {
+                "text": "Back to sign in",
+                "w": 374,
+                "h": 44,
+                "y": 745.359375,
+                "bottom": 789.359375
+              }
+            ]
+          },
+          "violations": []
+        }
+      ],
+      "errors": [],
+      "focus": {
+        "request": {
+          "tag": "H1",
+          "name": "Set up your company",
+          "visible": true,
+          "focusStyle": "auto"
+        },
+        "nextAfterRequest": {
+          "tag": "INPUT",
+          "name": "email",
+          "visible": true,
+          "focusStyle": "none"
+        },
+        "back": {
+          "tag": "H1",
+          "name": "Welcome back",
+          "visible": true,
+          "focusStyle": "auto"
+        },
+        "completion": {
+          "tag": "H1",
+          "name": "Set up your company",
+          "visible": true,
+          "focusStyle": "auto"
+        },
+        "nextAfterCompletion": {
+          "tag": "INPUT",
+          "name": "company",
+          "visible": true,
+          "focusStyle": "none"
+        },
+        "scrolledAction": {
+          "tag": "BUTTON",
+          "name": "Create company and admin",
+          "visible": true,
+          "focusStyle": "none"
+        }
+      },
+      "unknown": {
+        "status": 200,
+        "message": "If this is the publisher’s address, check your email for a sign-in link."
+      },
+      "sent": {
+        "status": 200,
+        "message": "If this is the publisher’s address, check your email for a sign-in link."
+      },
+      "sameGeneric": true,
+      "mail": {
+        "publisher": 2,
+        "other": 0
+      },
+      "invalidResponse": 401,
+      "blocker": [
+        "locator.waitFor: Error: strict mode violation: getByRole('alert') resolved to 2 elements:",
+        "    1) <div role=\"alert\" data-slot=\"alert\" class=\"relative grid w-full grid-cols-[0_1fr] items-start gap-y-0.5 rounded-lg border px-4 py-3 text-sm has-[>svg]:grid-cols-[calc(var(--spacing)*4)_1fr] has-[>svg]:gap-x-3 [&>svg]:size-4 [&>svg]:translate-y-0.5 bg-card text-destructive *:data-[slot=alert-description]:text-destructive/90 [&>svg]:text-current\">…</div> aka getByText('Action neededThe sign-in link')",
+        "    2) <div role=\"alert\" aria-live=\"assertive\" id=\"__next-route-announcer__\"></div> aka locator('[id=\"__next-route-announcer__\"]')",
+        ""
+      ]
+    },
+    {
+      "size": "375x812",
+      "views": [
+        {
+          "label": "sign-in",
+          "geometry": {
+            "width": 375,
+            "scrollWidth": 375,
+            "height": 812,
+            "scrollHeight": 812,
+            "card": {
+              "x": 16,
+              "y": 152.59375,
+              "width": 343,
+              "height": 537.390625,
+              "top": 152.59375,
+              "right": 359,
+              "bottom": 689.984375,
+              "left": 16
+            },
+            "controls": [
+              {
+                "text": "email",
+                "w": 293,
+                "h": 44,
+                "y": 302.984375,
+                "bottom": 346.984375
+              },
+              {
+                "text": "Forgot password?",
+                "w": 103.171875,
+                "h": 26,
+                "y": 364.484375,
+                "bottom": 390.484375
+              },
+              {
+                "text": "password",
+                "w": 293,
+                "h": 44,
+                "y": 395.984375,
+                "bottom": 439.984375
+              },
+              {
+                "text": "Sign in",
+                "w": 293,
+                "h": 44,
+                "y": 459.984375,
+                "bottom": 503.984375
+              },
+              {
+                "text": "Set up a new company",
+                "w": 293,
+                "h": 44,
+                "y": 552.984375,
+                "bottom": 596.984375
+              },
+              {
+                "text": "Set up staff sign-in",
+                "w": 293,
+                "h": 44,
+                "y": 616.984375,
+                "bottom": 660.984375
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "label": "request",
+          "geometry": {
+            "width": 375,
+            "scrollWidth": 375,
+            "height": 812,
+            "scrollHeight": 812,
+            "card": {
+              "x": 16,
+              "y": 219.890625,
+              "width": 343,
+              "height": 402.78125,
+              "top": 219.890625,
+              "right": 359,
+              "bottom": 622.671875,
+              "left": 16
+            },
+            "controls": [
+              {
+                "text": "email",
+                "w": 293,
+                "h": 44,
+                "y": 392.671875,
+                "bottom": 436.671875
+              },
+              {
+                "text": "Send sign-in link",
+                "w": 293,
+                "h": 44,
+                "y": 456.671875,
+                "bottom": 500.671875
+              },
+              {
+                "text": "Back to sign in",
+                "w": 293,
+                "h": 44,
+                "y": 549.671875,
+                "bottom": 593.671875
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "label": "wrong-email",
+          "geometry": {
+            "width": 375,
+            "scrollWidth": 375,
+            "height": 812,
+            "scrollHeight": 812,
+            "card": {
+              "x": 16,
+              "y": 186.09375,
+              "width": 343,
+              "height": 470.375,
+              "top": 186.09375,
+              "right": 359,
+              "bottom": 656.46875,
+              "left": 16
+            },
+            "controls": [
+              {
+                "text": "email",
+                "w": 293,
+                "h": 44,
+                "y": 358.875,
+                "bottom": 402.875
+              },
+              {
+                "text": "Send sign-in link",
+                "w": 293,
+                "h": 44,
+                "y": 490.46875,
+                "bottom": 534.46875
+              },
+              {
+                "text": "Back to sign in",
+                "w": 293,
+                "h": 44,
+                "y": 583.46875,
+                "bottom": 627.46875
+              }
+            ]
+          },
+          "violations": []
+        }
+      ],
+      "errors": [],
+      "focus": {
+        "request": {
+          "tag": "H1",
+          "name": "Set up your company",
+          "visible": true,
+          "focusStyle": "auto"
+        },
+        "nextAfterRequest": {
+          "tag": "INPUT",
+          "name": "email",
+          "visible": true,
+          "focusStyle": "none"
+        }
+      },
+      "unknown": {
+        "status": 200,
+        "message": "If this is the publisher’s address, check your email for a sign-in link."
+      },
+      "blocker": [
+        "locator.waitFor: Timeout 5500ms exceeded.",
+        "Call log:",
+        "\u001b[2m  - waiting for getByRole('status').filter({ hasText: 'If this is the publisher’s address, check your email for a sign-in link.' }) to be visible\u001b[22m",
+        ""
+      ]
+    },
+    {
+      "size": "1280x600",
+      "views": [
+        {
+          "label": "sign-in",
+          "geometry": {
+            "width": 1280,
+            "scrollWidth": 1280,
+            "height": 600,
+            "scrollHeight": 780,
+            "card": {
+              "x": 420,
+              "y": 132.578125,
+              "width": 440,
+              "height": 545.390625,
+              "top": 132.578125,
+              "right": 860,
+              "bottom": 677.96875,
+              "left": 420
+            },
+            "controls": [
+              {
+                "text": "email",
+                "w": 374,
+                "h": 44,
+                "y": 286.96875,
+                "bottom": 330.96875
+              },
+              {
+                "text": "Forgot password?",
+                "w": 103.171875,
+                "h": 26,
+                "y": 348.46875,
+                "bottom": 374.46875
+              },
+              {
+                "text": "password",
+                "w": 374,
+                "h": 44,
+                "y": 379.96875,
+                "bottom": 423.96875
+              },
+              {
+                "text": "Sign in",
+                "w": 374,
+                "h": 44,
+                "y": 443.96875,
+                "bottom": 487.96875
+              },
+              {
+                "text": "Set up a new company",
+                "w": 374,
+                "h": 44,
+                "y": 536.96875,
+                "bottom": 580.96875
+              },
+              {
+                "text": "Set up staff sign-in",
+                "w": 374,
+                "h": 44,
+                "y": 600.96875,
+                "bottom": 644.96875
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "label": "request",
+          "geometry": {
+            "width": 1280,
+            "scrollWidth": 1280,
+            "height": 600,
+            "scrollHeight": 623,
+            "card": {
+              "x": 420,
+              "y": 132.578125,
+              "width": 440,
+              "height": 388.390625,
+              "top": 132.578125,
+              "right": 860,
+              "bottom": 520.96875,
+              "left": 420
+            },
+            "controls": [
+              {
+                "text": "email",
+                "w": 374,
+                "h": 44,
+                "y": 286.96875,
+                "bottom": 330.96875
+              },
+              {
+                "text": "Send sign-in link",
+                "w": 374,
+                "h": 44,
+                "y": 350.96875,
+                "bottom": 394.96875
+              },
+              {
+                "text": "Back to sign in",
+                "w": 374,
+                "h": 44,
+                "y": 443.96875,
+                "bottom": 487.96875
+              }
+            ]
+          },
+          "violations": []
+        }
+      ],
+      "errors": [],
+      "focus": {
+        "request": {
+          "tag": "H1",
+          "name": "Set up your company",
+          "visible": true,
+          "focusStyle": "auto"
+        },
+        "nextAfterRequest": {
+          "tag": "INPUT",
+          "name": "email",
+          "visible": true,
+          "focusStyle": "none"
+        }
+      },
+      "blocker": [
+        "locator.waitFor: Timeout 5500ms exceeded.",
+        "Call log:",
+        "\u001b[2m  - waiting for getByRole('status').filter({ hasText: 'If this is the publisher’s address, check your email for a sign-in link.' }) to be visible\u001b[22m",
+        ""
+      ]
+    },
+    {
+      "size": "375x600",
+      "views": [
+        {
+          "label": "sign-in",
+          "geometry": {
+            "width": 375,
+            "scrollWidth": 375,
+            "height": 600,
+            "scrollHeight": 716,
+            "card": {
+              "x": 16,
+              "y": 104.578125,
+              "width": 343,
+              "height": 537.390625,
+              "top": 104.578125,
+              "right": 359,
+              "bottom": 641.96875,
+              "left": 16
+            },
+            "controls": [
+              {
+                "text": "email",
+                "w": 293,
+                "h": 44,
+                "y": 254.96875,
+                "bottom": 298.96875
+              },
+              {
+                "text": "Forgot password?",
+                "w": 103.171875,
+                "h": 26,
+                "y": 316.46875,
+                "bottom": 342.46875
+              },
+              {
+                "text": "password",
+                "w": 293,
+                "h": 44,
+                "y": 347.96875,
+                "bottom": 391.96875
+              },
+              {
+                "text": "Sign in",
+                "w": 293,
+                "h": 44,
+                "y": 411.96875,
+                "bottom": 455.96875
+              },
+              {
+                "text": "Set up a new company",
+                "w": 293,
+                "h": 44,
+                "y": 504.96875,
+                "bottom": 548.96875
+              },
+              {
+                "text": "Set up staff sign-in",
+                "w": 293,
+                "h": 44,
+                "y": 568.96875,
+                "bottom": 612.96875
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "label": "request",
+          "geometry": {
+            "width": 375,
+            "scrollWidth": 375,
+            "height": 600,
+            "scrollHeight": 600,
+            "card": {
+              "x": 16,
+              "y": 113.890625,
+              "width": 343,
+              "height": 402.78125,
+              "top": 113.890625,
+              "right": 359,
+              "bottom": 516.671875,
+              "left": 16
+            },
+            "controls": [
+              {
+                "text": "email",
+                "w": 293,
+                "h": 44,
+                "y": 286.671875,
+                "bottom": 330.671875
+              },
+              {
+                "text": "Send sign-in link",
+                "w": 293,
+                "h": 44,
+                "y": 350.671875,
+                "bottom": 394.671875
+              },
+              {
+                "text": "Back to sign in",
+                "w": 293,
+                "h": 44,
+                "y": 443.671875,
+                "bottom": 487.671875
+              }
+            ]
+          },
+          "violations": []
+        }
+      ],
+      "errors": [],
+      "focus": {
+        "request": {
+          "tag": "H1",
+          "name": "Set up your company",
+          "visible": true,
+          "focusStyle": "auto"
+        },
+        "nextAfterRequest": {
+          "tag": "INPUT",
+          "name": "email",
+          "visible": true,
+          "focusStyle": "none"
+        }
+      },
+      "blocker": [
+        "locator.waitFor: Timeout 5500ms exceeded.",
+        "Call log:",
+        "\u001b[2m  - waiting for getByRole('status').filter({ hasText: 'If this is the publisher’s address, check your email for a sign-in link.' }) to be visible\u001b[22m",
+        ""
+      ]
+    }
+  ],
+  "claim": {
+    "size": "375x600",
+    "views": [
+      {
+        "label": "workspace",
+        "geometry": {
+          "width": 375,
+          "scrollWidth": 375,
+          "height": 600,
+          "scrollHeight": 1665,
+          "card": {
+            "x": 16,
+            "y": 216.390625,
+            "width": 165.5,
+            "height": 168,
+            "top": 216.390625,
+            "right": 181.5,
+            "bottom": 384.390625,
+            "left": 16
+          },
+          "controls": [
+            {
+              "text": "",
+              "w": 301,
+              "h": 44,
+              "y": 862.78125,
+              "bottom": 906.78125
+            },
+            {
+              "text": "All statuses",
+              "w": 301,
+              "h": 44,
+              "y": 916.78125,
+              "bottom": 960.78125
+            },
+            {
+              "text": "Active envelopes",
+              "w": 301,
+              "h": 44,
+              "y": 970.78125,
+              "bottom": 1014.78125
+            },
+            {
+              "text": "Filters",
+              "w": 301,
+              "h": 44,
+              "y": 1024.78125,
+              "bottom": 1068.78125
+            },
+            {
+              "text": "",
+              "w": 301,
+              "h": 44,
+              "y": 1135.78125,
+              "bottom": 1179.78125
+            },
+            {
+              "text": "",
+              "w": 301,
+              "h": 44,
+              "y": 1219.78125,
+              "bottom": 1263.78125
+            },
+            {
+              "text": "envelopes-from",
+              "w": 301,
+              "h": 44,
+              "y": 1297.78125,
+              "bottom": 1341.78125
+            },
+            {
+              "text": "envelopes-to",
+              "w": 301,
+              "h": 44,
+              "y": 1375.78125,
+              "bottom": 1419.78125
+            },
+            {
+              "text": "envelopes-recipient",
+              "w": 301,
+              "h": 44,
+              "y": 1453.78125,
+              "bottom": 1497.78125
+            }
+          ]
+        },
+        "violations": []
+      }
+    ],
+    "errors": [],
+    "visited": [
+      {
+        "tag": "INPUT",
+        "name": "company",
+        "visible": true,
+        "focusStyle": "none"
+      },
+      {
+        "tag": "INPUT",
+        "name": "name",
+        "visible": true,
+        "focusStyle": "none"
+      },
+      {
+        "tag": "INPUT",
+        "name": "email",
+        "visible": true,
+        "focusStyle": "none"
+      },
+      {
+        "tag": "INPUT",
+        "name": "password",
+        "visible": false,
+        "focusStyle": "none"
+      },
+      {
+        "tag": "BUTTON",
+        "name": "Create company and admin",
+        "visible": true,
+        "focusStyle": "none"
+      }
+    ],
+    "initial": {
+      "tag": "H1",
+      "name": "Set up your company",
+      "visible": true,
+      "focusStyle": "auto"
+    },
+    "response": 201,
+    "heading": "Overview",
+    "arrivalFocus": {
+      "tag": "BODY",
+      "name": "Workspace / Overview\nOverview\n\nTrack signing activ",
+      "visible": false,
+      "focusStyle": "none"
+    }
+  }
+}

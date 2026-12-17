@@ -1,0 +1,547 @@
+{
+  "revision": "3b67e460c78e62cacf08995c4c903f01a584888d",
+  "shortPass": true,
+  "request": {
+    "size": "375x600",
+    "errors": [],
+    "observations": [
+      {
+        "status": 200,
+        "text": "If this is the publisher’s address, check your email for a sign-in link.",
+        "label": "wrong-address",
+        "axe": [],
+        "overflow": 0
+      },
+      {
+        "status": 200,
+        "text": "If this is the publisher’s address, check your email for a sign-in link.",
+        "label": "link-sent",
+        "axe": [],
+        "overflow": 0
+      }
+    ],
+    "focus": {
+      "id": "",
+      "name": "Set up your company",
+      "class": "",
+      "tag": "H1",
+      "top": 142.890625,
+      "bottom": 174.890625,
+      "viewport": 600,
+      "gapBottom": 425.109375,
+      "visible": true
+    },
+    "mail": {
+      "authorized": 1,
+      "wrong": 0
+    }
+  },
+  "out": [
+    {
+      "size": "1440x900",
+      "errors": [],
+      "observations": [
+        {
+          "label": "completion",
+          "axe": [],
+          "overflow": 0
+        }
+      ],
+      "tabs": [
+        {
+          "id": "company",
+          "name": "",
+          "class": "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
+          "tag": "INPUT",
+          "top": 309.359375,
+          "bottom": 353.359375,
+          "viewport": 900,
+          "gapBottom": 546.640625,
+          "visible": true
+        },
+        {
+          "id": "name",
+          "name": "",
+          "class": "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
+          "tag": "INPUT",
+          "top": 402.359375,
+          "bottom": 446.359375,
+          "viewport": 900,
+          "gapBottom": 453.640625,
+          "visible": true
+        },
+        {
+          "id": "email",
+          "name": "",
+          "class": "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
+          "tag": "INPUT",
+          "top": 495.359375,
+          "bottom": 539.359375,
+          "viewport": 900,
+          "gapBottom": 360.640625,
+          "visible": true
+        },
+        {
+          "id": "password",
+          "name": "",
+          "class": "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
+          "tag": "INPUT",
+          "top": 588.359375,
+          "bottom": 632.359375,
+          "viewport": 900,
+          "gapBottom": 267.640625,
+          "visible": true
+        }
+      ],
+      "headingFocus": {
+        "id": "",
+        "name": "Set up your company",
+        "class": "",
+        "tag": "H1",
+        "top": 165.578125,
+        "bottom": 197.578125,
+        "viewport": 900,
+        "gapBottom": 702.421875,
+        "visible": true
+      }
+    },
+    {
+      "size": "820x900",
+      "errors": [],
+      "observations": [
+        {
+          "label": "completion",
+          "axe": [],
+          "overflow": 0
+        }
+      ],
+      "tabs": [
+        {
+          "id": "company",
+          "name": "",
+          "class": "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
+          "tag": "INPUT",
+          "top": 309.359375,
+          "bottom": 353.359375,
+          "viewport": 900,
+          "gapBottom": 546.640625,
+          "visible": true
+        },
+        {
+          "id": "name",
+          "name": "",
+          "class": "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
+          "tag": "INPUT",
+          "top": 402.359375,
+          "bottom": 446.359375,
+          "viewport": 900,
+          "gapBottom": 453.640625,
+          "visible": true
+        },
+        {
+          "id": "email",
+          "name": "",
+          "class": "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
+          "tag": "INPUT",
+          "top": 495.359375,
+          "bottom": 539.359375,
+          "viewport": 900,
+          "gapBottom": 360.640625,
+          "visible": true
+        },
+        {
+          "id": "password",
+          "name": "",
+          "class": "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
+          "tag": "INPUT",
+          "top": 588.359375,
+          "bottom": 632.359375,
+          "viewport": 900,
+          "gapBottom": 267.640625,
+          "visible": true
+        }
+      ],
+      "headingFocus": {
+        "id": "",
+        "name": "Set up your company",
+        "class": "",
+        "tag": "H1",
+        "top": 165.578125,
+        "bottom": 197.578125,
+        "viewport": 900,
+        "gapBottom": 702.421875,
+        "visible": true
+      }
+    },
+    {
+      "size": "375x812",
+      "errors": [],
+      "observations": [
+        {
+          "label": "completion",
+          "axe": [],
+          "overflow": 0
+        }
+      ],
+      "tabs": [
+        {
+          "id": "company",
+          "name": "",
+          "class": "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
+          "tag": "INPUT",
+          "top": 277.359375,
+          "bottom": 321.359375,
+          "viewport": 812,
+          "gapBottom": 490.640625,
+          "visible": true
+        },
+        {
+          "id": "name",
+          "name": "",
+          "class": "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
+          "tag": "INPUT",
+          "top": 370.359375,
+          "bottom": 414.359375,
+          "viewport": 812,
+          "gapBottom": 397.640625,
+          "visible": true
+        },
+        {
+          "id": "email",
+          "name": "",
+          "class": "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
+          "tag": "INPUT",
+          "top": 463.359375,
+          "bottom": 507.359375,
+          "viewport": 812,
+          "gapBottom": 304.640625,
+          "visible": true
+        },
+        {
+          "id": "password",
+          "name": "",
+          "class": "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
+          "tag": "INPUT",
+          "top": 556.359375,
+          "bottom": 600.359375,
+          "viewport": 812,
+          "gapBottom": 211.640625,
+          "visible": true
+        }
+      ],
+      "headingFocus": {
+        "id": "",
+        "name": "Set up your company",
+        "class": "",
+        "tag": "H1",
+        "top": 133.578125,
+        "bottom": 165.578125,
+        "viewport": 812,
+        "gapBottom": 646.421875,
+        "visible": true
+      }
+    },
+    {
+      "size": "1280x600",
+      "errors": [],
+      "observations": [
+        {
+          "label": "completion",
+          "axe": [],
+          "overflow": 0
+        },
+        {
+          "label": "password-focus",
+          "axe": [],
+          "overflow": 0
+        },
+        {
+          "label": "visible-error",
+          "axe": [],
+          "overflow": 0
+        },
+        {
+          "label": "error-return",
+          "axe": [],
+          "overflow": 0
+        }
+      ],
+      "tabs": [
+        {
+          "id": "company",
+          "name": "",
+          "class": "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
+          "tag": "INPUT",
+          "top": 309.359375,
+          "bottom": 353.359375,
+          "viewport": 600,
+          "gapBottom": 246.640625,
+          "visible": true
+        },
+        {
+          "id": "name",
+          "name": "",
+          "class": "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
+          "tag": "INPUT",
+          "top": 402.359375,
+          "bottom": 446.359375,
+          "viewport": 600,
+          "gapBottom": 153.640625,
+          "visible": true
+        },
+        {
+          "id": "email",
+          "name": "",
+          "class": "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
+          "tag": "INPUT",
+          "top": 495.359375,
+          "bottom": 539.359375,
+          "viewport": 600,
+          "gapBottom": 60.640625,
+          "visible": true
+        },
+        {
+          "id": "password",
+          "name": "",
+          "class": "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
+          "tag": "INPUT",
+          "top": 548.359375,
+          "bottom": 592.359375,
+          "viewport": 600,
+          "gapBottom": 7.640625,
+          "visible": true
+        }
+      ],
+      "headingFocus": {
+        "id": "",
+        "name": "Set up your company",
+        "class": "",
+        "tag": "H1",
+        "top": 165.578125,
+        "bottom": 197.578125,
+        "viewport": 600,
+        "gapBottom": 402.421875,
+        "visible": true
+      },
+      "invalidStatus": 401,
+      "alert": "Action needed\nThe sign-in link is invalid or expired. Request a new link.",
+      "errorFocus": {
+        "id": "",
+        "name": "Action needed\nThe sign-in link is invalid or expired. Request a new link.",
+        "class": "auth-error",
+        "tag": "DIV",
+        "top": 256.359375,
+        "bottom": 344.359375,
+        "viewport": 600,
+        "gapBottom": 255.640625,
+        "visible": true
+      },
+      "returnFocus": {
+        "id": "password",
+        "name": "",
+        "class": "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
+        "tag": "INPUT",
+        "top": 192.359375,
+        "bottom": 236.359375,
+        "viewport": 600,
+        "gapBottom": 363.640625,
+        "visible": true
+      }
+    },
+    {
+      "size": "375x600",
+      "errors": [],
+      "observations": [
+        {
+          "label": "completion",
+          "axe": [],
+          "overflow": 0
+        },
+        {
+          "label": "password-focus",
+          "axe": [],
+          "overflow": 0
+        },
+        {
+          "label": "visible-error",
+          "axe": [],
+          "overflow": 0
+        },
+        {
+          "label": "error-return",
+          "axe": [],
+          "overflow": 0
+        }
+      ],
+      "tabs": [
+        {
+          "id": "company",
+          "name": "",
+          "class": "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
+          "tag": "INPUT",
+          "top": 277.359375,
+          "bottom": 321.359375,
+          "viewport": 600,
+          "gapBottom": 278.640625,
+          "visible": true
+        },
+        {
+          "id": "name",
+          "name": "",
+          "class": "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
+          "tag": "INPUT",
+          "top": 370.359375,
+          "bottom": 414.359375,
+          "viewport": 600,
+          "gapBottom": 185.640625,
+          "visible": true
+        },
+        {
+          "id": "email",
+          "name": "",
+          "class": "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
+          "tag": "INPUT",
+          "top": 463.359375,
+          "bottom": 507.359375,
+          "viewport": 600,
+          "gapBottom": 92.640625,
+          "visible": true
+        },
+        {
+          "id": "password",
+          "name": "",
+          "class": "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
+          "tag": "INPUT",
+          "top": 548.359375,
+          "bottom": 592.359375,
+          "viewport": 600,
+          "gapBottom": 7.640625,
+          "visible": true
+        }
+      ],
+      "headingFocus": {
+        "id": "",
+        "name": "Set up your company",
+        "class": "",
+        "tag": "H1",
+        "top": 133.578125,
+        "bottom": 165.578125,
+        "viewport": 600,
+        "gapBottom": 434.421875,
+        "visible": true
+      },
+      "invalidStatus": 401,
+      "alert": "Action needed\nThe sign-in link is invalid or expired. Request a new link.",
+      "errorFocus": {
+        "id": "",
+        "name": "Action needed\nThe sign-in link is invalid or expired. Request a new link.",
+        "class": "auth-error",
+        "tag": "DIV",
+        "top": 256.359375,
+        "bottom": 344.359375,
+        "viewport": 600,
+        "gapBottom": 255.640625,
+        "visible": true
+      },
+      "returnFocus": {
+        "id": "password",
+        "name": "",
+        "class": "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
+        "tag": "INPUT",
+        "top": 192.359375,
+        "bottom": 236.359375,
+        "viewport": 600,
+        "gapBottom": 363.640625,
+        "visible": true
+      }
+    }
+  ],
+  "claim": {
+    "size": "375x600",
+    "errors": [],
+    "observations": [
+      {
+        "label": "workspace",
+        "axe": [],
+        "overflow": 0
+      },
+      {
+        "label": "admin-team",
+        "axe": [],
+        "overflow": 0
+      }
+    ],
+    "tabs": [
+      {
+        "id": "company",
+        "name": "",
+        "class": "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
+        "tag": "INPUT",
+        "top": 277.359375,
+        "bottom": 321.359375,
+        "viewport": 600,
+        "gapBottom": 278.640625,
+        "visible": true
+      },
+      {
+        "id": "name",
+        "name": "",
+        "class": "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
+        "tag": "INPUT",
+        "top": 370.359375,
+        "bottom": 414.359375,
+        "viewport": 600,
+        "gapBottom": 185.640625,
+        "visible": true
+      },
+      {
+        "id": "email",
+        "name": "",
+        "class": "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
+        "tag": "INPUT",
+        "top": 463.359375,
+        "bottom": 507.359375,
+        "viewport": 600,
+        "gapBottom": 92.640625,
+        "visible": true
+      },
+      {
+        "id": "password",
+        "name": "",
+        "class": "h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
+        "tag": "INPUT",
+        "top": 548.359375,
+        "bottom": 592.359375,
+        "viewport": 600,
+        "gapBottom": 7.640625,
+        "visible": true
+      },
+      {
+        "id": "",
+        "name": "Create company and admin",
+        "class": "inline-flex shrink-0 items-center justify-center gap-2 text-sm font-medium whitespace-nowrap transition-[color,background-color,border-color,box-shadow,opacity] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 bg-primary text-primary-foreground hover:bg-primary-hover active:bg-primary-active h-10 rounded-md px-6 has-[>svg]:px-4",
+        "tag": "BUTTON",
+        "top": 360.359375,
+        "bottom": 404.359375,
+        "viewport": 600,
+        "gapBottom": 195.640625,
+        "visible": true
+      }
+    ],
+    "initial": {
+      "id": "",
+      "name": "Set up your company",
+      "class": "",
+      "tag": "H1",
+      "top": 133.578125,
+      "bottom": 165.578125,
+      "viewport": 600,
+      "gapBottom": 434.421875,
+      "visible": true
+    },
+    "status": 201,
+    "heading": "Overview",
+    "team": "Team",
+    "publisherListed": true
+  }
+}

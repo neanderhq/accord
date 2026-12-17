@@ -1,0 +1,146 @@
+$ pnpm run check && pnpm run test && pnpm run test:policy && pnpm run build
+$ tsc --noEmit
+$ tsx --test tests/unit.test.ts
+✔ markup text inspection follows nested nodes without treating attribute values as text (1.615ms)
+✔ branded loading shows only the existing star and a screen-reader status (4.915083ms)
+✔ only initial workspace bootstrap uses the logo; route and resource waits use content skeletons (12.800625ms)
+✔ content placeholders shimmer subtly and stop moving for reduced motion (5.243167ms)
+✔ branded loading yields immediately to content and usable workspace errors (9.90725ms)
+✔ signed-out workspace uses the compact login card without errors or private content (1.475375ms)
+✔ non401 workspace errors retain diagnostics, setup guidance and recovery (18.928875ms)
+✔ branded loading fills the viewport and stops spinning with reduced motion (4.423709ms)
+✔ avatar initials use first and last graphemes with safe empty-name fallbacks (0.317792ms)
+✔ avatar colors prefer stable IDs and normalize name fallbacks deterministically (0.385291ms)
+✔ avatar pastel palettes have darker initials with at least 4.5 to 1 contrast in either theme (0.126334ms)
+✔ avatar component renders decorative identity colors with the circular 36px footprint (1.739917ms)
+✔ document covers remain stable across renders and ordering, with varied decorative illustrations (4.125458ms)
+✔ recipient avatars use email identity across envelopes and names when no email is available (0.408042ms)
+✔ recipient pills choose one trimmed label, with email and safe blank fallbacks (0.113917ms)
+✔ recipient packing fits as many measured pills as two rows allow and reserves exact +N space (0.309ms)
+✔ recipient packing responds to resize and changed font or label measurements (0.07775ms)
+✔ recipient overflow and truncated labels expose accessible buttons without hidden focus targets (1.821458ms)
+✔ recipient styles constrain labels and keep muted pills and circular avatars borderless (1.8305ms)
+✔ signed-in controls use muted borders, enabled hover and clear focus while errors take precedence (1.802584ms)
+✔ portalled drawers and confirmations own the card background token outside the workspace shell (1.471291ms)
+✔ signed-in empty previews and PDF surrounds match the card surface while the wizard footer inherits it (3.286666ms)
+✔ workspace identity is a static muted card with only its name and a rounded-square building icon (19.26575ms)
+✔ signed-in shell keeps readable footer roles, navigation and one conditional email setup notice (7.819625ms)
+✔ sidebar server render starts expanded with a named native toggle and labeled navigation (1.973625ms)
+✔ logo mark can decorate the expansion control without repeating a brand name (0.237584ms)
+✔ all six Settings routes select their own page and the index redirects to Contacts (0.331375ms)
+✔ Settings navigation shows only permitted destinations with one visible current page (1.262084ms)
+✔ Settings renders one selected section and denies admin deep links before mounting a section (28.965875ms)
+✔ Settings loads only the selected page's data and makes no admin requests for other roles (0.391333ms)
+✔ delivery tables show independent accessible empty rows only when their own delivery list is empty (1.84925ms)
+✔ Branding saves preserve the saved webhook URL and omit its unchanged secret (0.102792ms)
+✔ Webhook saves preserve brand, logo and retention and change the secret only when supplied (0.079625ms)
+✔ sign-in distinguishes incorrect credentials from service errors without exposing details (0.142375ms)
+✔ login requests time out, abort, and preserve completed results and failures (10.094292ms)
+✔ SHA-256 is calculated from actual bytes and code verifiers are salted (92.466833ms)
+✔ draft schemas preserve two recipient assignments and reject external email / nonfinite geometry (6.513916ms)
+✔ canonical bounds honor crop offsets, every rotation and exact edges (0.10225ms)
+✔ required fields, consent-independent values, recipient scope and real dates (1.044375ms)
+✔ PDF parser preserves immutable bytes, portrait/landscape, crop origins and rotations (16.45575ms)
+✔ reject malformed, oversized, out-of-media crop and action-bearing PDFs, including direct nested dictionaries (1.872417ms)
+✔ reject annotated PDFs, too many pages and custom units (4.864708ms)
+✔ text transforms stay inside canonical rectangles and follow rotated display width (0.205417ms)
+✔ flattened output has real PDF content, no interactive fields, and distinct byte hashes (5.7195ms)
+✔ flatten removes only empty annotation arrays and preserves real annotations and source bytes (5.810125ms)
+✔ bounded HTTP reader rejects excess bytes even without content-length (7.617792ms)
+✔ mutations reject foreign origins; private downloads expose digest and no-store (0.70125ms)
+✔ setup failures and validation errors have actionable HTTP status, never success (0.292459ms)
+✔ missing-database API returns setup failure, not sample dashboard rows (2.168167ms)
+✔ loopback origin aliases are trusted only outside production; foreign origins never (0.10925ms)
+✔ status filter options use sentence-case labels and preserve list and CSV filter values (0.184458ms)
+✔ status export filters treat 'all' as unset and match recipients like the dashboard (0.06525ms)
+✔ drawn signatures require complete strokes and drawing-compatible fields (0.450166ms)
+✔ health stays available while the first publisher is pending (2.015333ms)
+✔ SES uses the bound sender and configuration set and classifies definite and uncertain outcomes (0.948125ms)
+✔ DOCX conversion keeps tables and explicit page breaks (15.230792ms)
+✔ transactional email template: product heading, action button and plain-text fallback (2.123167ms)
+✔ email preserves workflow URLs, authored details and expiry for new and persisted payloads (0.442125ms)
+✔ webhook DNS pinning answers both lookup call styles (ES-15) (0.832ms)
+✔ DOCX conversion keeps spaces between runs, merged-cell widths, list markers and accents (4.198583ms)
+✔ typed signing values accept Western European characters and refuse other scripts (0.682ms)
+✔ visibility filter separates active, archived and deleted envelopes (list and CSV export) (0.0985ms)
+✔ collapse retains controls and values but hides closed content from keyboard and accessibility (0.248375ms)
+✔ motion uses shared eased durations and reduced motion removes animations and delays entirely (2.895625ms)
+✔ wizard steps require a title, documents, recipients and complete signing assignments in order (0.165125ms)
+✔ embedded editor retains owner and role gates and provides inline loading without a workspace shell (11.141333ms)
+✔ drawer uses one real dialog title with status, default Details and retained inactive Activity; wizard has no activity controls (6.960875ms)
+✔ unsaved notices announce their message with a decorative info icon while saved and other notices keep their own styling (3.709625ms)
+✔ preview selectors retain accessible labels and empty-state disabling with scoped borderless four-pixel spacing (9.273625ms)
+✔ drawer links keep modified clicks and new-tab behavior while ordinary clicks embed the editor (0.097875ms)
+✔ saving earlier wizard steps retains unfinished later inputs without submitting them (0.158958ms)
+✔ native scheduling creates, keeps and retargets the one project job (0.963208ms)
+ℹ tests 72
+ℹ suites 0
+ℹ pass 72
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1041.796333
+$ python3 scripts/check_repository.py
+Repository contract passed: Accord
+$ node scripts/copy-pdf-assets.mjs
+$ next build && node .neander/prepare-standalone.mjs
+▲ Next.js 16.4.6 (Turbopack)
+✓ Running next.config.ts took 55ms
+
+  Creating an optimized production build ...
+✓ Compiled successfully in 1646ms
+  Running TypeScript ...
+  Finished TypeScript in 305ms ...
+  Collecting page data using 9 workers ...
+  Generating static pages using 9 workers (0/17) ...
+  Generating static pages using 9 workers (4/17) 
+  Generating static pages using 9 workers (8/17) 
+  Generating static pages using 9 workers (12/17) 
+✓ Generating static pages using 9 workers (17/17) in 159ms
+  Finalizing page optimization ...
+
+Route (app)
+┌ ○ /
+├ ○ /_not-found
+├ ƒ /api/account/[action]
+├ ƒ /api/auth/managed
+├ ƒ /api/company-setup
+├ ƒ /api/complete/[token]
+├ ƒ /api/envelopes
+├ ƒ /api/envelopes/[id]
+├ ƒ /api/envelopes/[id]/[action]
+├ ƒ /api/health
+├ ƒ /api/jobs/tick
+├ ƒ /api/manage/[resource]
+├ ƒ /api/me
+├ ƒ /api/public-signing/[action]/[token]
+├ ƒ /api/setup
+├ ƒ /api/sign/[token]
+├ ƒ /api/sign/[token]/[action]
+├ ƒ /api/team
+├ ƒ /api/workspace
+├ ƒ /complete/[token]
+├ ○ /envelopes
+├ ƒ /envelopes/[id]
+├ ○ /envelopes/new
+├ ƒ /invite/[token]
+├ ○ /login
+├ ƒ /ready
+├ ƒ /reset/[token]
+├ ○ /settings
+├ ○ /settings/branding
+├ ○ /settings/contacts
+├ ○ /settings/delivery-log
+├ ○ /settings/email-jobs
+├ ○ /settings/templates
+├ ○ /settings/webhook
+├ ƒ /sign/[token]
+├ ƒ /start/[id]
+├ ƒ /start/verify/[token]
+└ ○ /team
+
+
+○  (Static)   prerendered as static content
+ƒ  (Dynamic)  server-rendered on demand
+

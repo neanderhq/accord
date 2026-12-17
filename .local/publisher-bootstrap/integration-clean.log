@@ -1,0 +1,42 @@
+$ node --env-file-if-exists=.env.local .neander/migrate.mjs
+.env.local not found. Continuing without it.
+$ node scripts/run-integration.mjs
+✔ drafts cannot be archived and retain draft status (628.218084ms)
+✔ verification links never reopen terminal envelopes and persist newly expired state (88.387834ms)
+✔ native login preserves legacy owner ID and denies tampered, revoked and cross-origin sessions (125.32975ms)
+✔ two PDFs / two recipients: sequential turn, codes, explicit consent, required fields, immutable originals and real output hashes (751.399541ms)
+✔ signer output listings preserve PDFs and expose only verified, projected legacy receipts (101.248333ms)
+✔ parallel recipients and repeat/concurrent last submit create exactly one completion and one output per PDF (29.208625ms)
+✔ real role, owner/share, cross-company and removed-member denials cover records, private bytes, links, mutations and export scope (38.262208ms)
+✔ geometry / foreign PDF / field ownership / duplicate identifiers / version conflicts rejected before send (12.972708ms)
+✔ code failures are durable, fifth attempt locks; link rotation revokes old tokens and only hashes persist (186.871291ms)
+✔ decline and void revoke document/consent/submit; expiry persists with UTC event and blocks all actions (77.368125ms)
+✔ sent assignments and byte/audit evidence cannot be rewritten; incomplete completion rolls back (27.206708ms)
+✔ webhook receiver accepts signed events, rejects tampering, and deduplicates by event id (5.147917ms)
+✔ durable scheduler expires envelopes and queues honest reminder mail (67.382125ms)
+✔ recipient document IDs and completion output IDs cannot cross envelopes; request limits enforced durably (16.153708ms)
+✔ STEP 2 features: contact import, reusable template, real DOCX conversion, drawing and all six field types (128.591375ms)
+✔ bulk preflight is bounded and stale-safe, and a confirmed roster is atomic and private on replay (32.937292ms)
+✔ one PDF-only completion copy is issued, checked, revoked and renewed without signing authority (520.657292ms)
+✔ public start verifies one private envelope per mailbox proof and respects expiry, publisher and publication state (1448.521042ms)
+✔ public signing redemptions share company storage and respect verified mailbox limits (993.878417ms)
+✔ configured delivery attempts record acceptance, definite failure, and retry for the three milestone jobs (80.2075ms)
+✔ an interrupted historical SES delivery cannot be resent or rewritten after restart (29.247208ms)
+ℹ tests 21
+ℹ suites 0
+ℹ pass 21
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 5705.521833
+Accord request failed { code: '23514' }
+✔ empty company claim requires verified native identity and rolls back atomically (367.474084ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 437.195959

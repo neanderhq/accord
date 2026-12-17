@@ -1,0 +1,46 @@
+{
+  "status": 401,
+  "before": {
+    "scrollY": 0,
+    "viewportHeight": 600,
+    "focus": "password",
+    "focusRect": {
+      "x": 41,
+      "y": 556.359375,
+      "width": 293,
+      "height": 44,
+      "top": 556.359375,
+      "right": 334,
+      "bottom": 600.359375,
+      "left": 41
+    },
+    "alertVisible": false
+  },
+  "after": {
+    "scrollY": 0,
+    "viewportHeight": 600,
+    "focus": "password",
+    "focusRect": {
+      "x": 41,
+      "y": 556.359375,
+      "width": 293,
+      "height": 44,
+      "top": 556.359375,
+      "right": 334,
+      "bottom": 600.359375,
+      "left": 41
+    },
+    "alert": "Action needed\nThe sign-in link is invalid or expired. Request a new link.",
+    "alertRect": {
+      "x": 41,
+      "y": 620.359375,
+      "width": 293,
+      "height": 88,
+      "top": 620.359375,
+      "right": 334,
+      "bottom": 708.359375,
+      "left": 41
+    },
+    "alertVisible": false
+  }
+}

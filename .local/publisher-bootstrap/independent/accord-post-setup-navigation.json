@@ -1,0 +1,50 @@
+[
+  {
+    "size": "375x600",
+    "assets": [
+      {
+        "name": "/_next/static/chunks/2uiu4qxf3tz0u.css",
+        "status": 500
+      },
+      {
+        "name": "/_next/static/chunks/2uiu4qxf3tz0u.css",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "name": "/_next/static/chunks/1k-z60ombcsoi.css",
+        "status": 200
+      }
+    ],
+    "errors": [],
+    "blocker": [
+      "locator.fill: Timeout 6000ms exceeded.",
+      "Call log:",
+      "\u001b[2m  - waiting for getByLabel('Email address')\u001b[22m",
+      ""
+    ]
+  },
+  {
+    "size": "1440x900",
+    "assets": [
+      {
+        "name": "/_next/static/chunks/2uiu4qxf3tz0u.css",
+        "status": 500
+      },
+      {
+        "name": "/_next/static/chunks/2uiu4qxf3tz0u.css",
+        "failure": "net::ERR_ABORTED"
+      },
+      {
+        "name": "/_next/static/chunks/1k-z60ombcsoi.css",
+        "status": 200
+      }
+    ],
+    "errors": [],
+    "blocker": [
+      "locator.fill: Timeout 6000ms exceeded.",
+      "Call log:",
+      "\u001b[2m  - waiting for getByLabel('Email address')\u001b[22m",
+      ""
+    ]
+  }
+]

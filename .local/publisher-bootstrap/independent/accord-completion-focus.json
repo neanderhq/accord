@@ -1,0 +1,675 @@
+{
+  "out": [
+    {
+      "size": "1440x900",
+      "tab": [
+        {
+          "text": "company",
+          "tag": "INPUT",
+          "rect": {
+            "x": 533,
+            "y": 309.359375,
+            "width": 374,
+            "height": 44,
+            "top": 309.359375,
+            "right": 907,
+            "bottom": 353.359375,
+            "left": 533
+          },
+          "height": 900,
+          "scroll": 0,
+          "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(66.128 -0.0000298023 0.0000119209) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+          "outline": "1px none lab(66.128 -0.0000298023 0.0000119209)",
+          "visibleCenter": true
+        },
+        {
+          "text": "name",
+          "tag": "INPUT",
+          "rect": {
+            "x": 533,
+            "y": 402.359375,
+            "width": 374,
+            "height": 44,
+            "top": 402.359375,
+            "right": 907,
+            "bottom": 446.359375,
+            "left": 533
+          },
+          "height": 900,
+          "scroll": 0,
+          "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(66.128 -0.0000298023 0.0000119209) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+          "outline": "1px none lab(66.128 -0.0000298023 0.0000119209)",
+          "visibleCenter": true
+        },
+        {
+          "text": "email",
+          "tag": "INPUT",
+          "rect": {
+            "x": 533,
+            "y": 495.359375,
+            "width": 374,
+            "height": 44,
+            "top": 495.359375,
+            "right": 907,
+            "bottom": 539.359375,
+            "left": 533
+          },
+          "height": 900,
+          "scroll": 0,
+          "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(66.128 -0.0000298023 0.0000119209) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+          "outline": "1px none lab(66.128 -0.0000298023 0.0000119209)",
+          "visibleCenter": true
+        },
+        {
+          "text": "password",
+          "tag": "INPUT",
+          "rect": {
+            "x": 533,
+            "y": 588.359375,
+            "width": 374,
+            "height": 44,
+            "top": 588.359375,
+            "right": 907,
+            "bottom": 632.359375,
+            "left": 533
+          },
+          "height": 900,
+          "scroll": 0,
+          "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(66.128 -0.0000298023 0.0000119209) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+          "outline": "1px none lab(66.128 -0.0000298023 0.0000119209)",
+          "visibleCenter": true
+        },
+        {
+          "text": "Create company and admin",
+          "tag": "BUTTON",
+          "rect": {
+            "x": 533,
+            "y": 652.359375,
+            "width": 374,
+            "height": 44,
+            "top": 652.359375,
+            "right": 907,
+            "bottom": 696.359375,
+            "left": 533
+          },
+          "height": 900,
+          "scroll": 0,
+          "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(66.128 -0.0000298023 0.0000119209) 0px 0px 0px 3px, rgba(0, 0, 0, 0) 0px 0px 0px 0px",
+          "outline": "2px none lab(66.128 -0.0000298023 0.0000119209)",
+          "visibleCenter": true
+        }
+      ],
+      "audits": [
+        {
+          "label": "retained-completion",
+          "violation": [],
+          "overflow": 0
+        }
+      ],
+      "heading": {
+        "text": "Set up your company",
+        "tag": "H1",
+        "rect": {
+          "x": 533,
+          "y": 165.578125,
+          "width": 374,
+          "height": 32,
+          "top": 165.578125,
+          "right": 907,
+          "bottom": 197.578125,
+          "left": 533
+        },
+        "height": 900,
+        "scroll": 0,
+        "boxShadow": "none",
+        "outline": "1px auto lab(66.128 -0.0000298023 0.0000119209)",
+        "visibleCenter": true
+      }
+    },
+    {
+      "size": "820x900",
+      "tab": [
+        {
+          "text": "company",
+          "tag": "INPUT",
+          "rect": {
+            "x": 223,
+            "y": 309.359375,
+            "width": 374,
+            "height": 44,
+            "top": 309.359375,
+            "right": 597,
+            "bottom": 353.359375,
+            "left": 223
+          },
+          "height": 900,
+          "scroll": 0,
+          "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(66.128 -0.0000298023 0.0000119209) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+          "outline": "1px none lab(66.128 -0.0000298023 0.0000119209)",
+          "visibleCenter": true
+        },
+        {
+          "text": "name",
+          "tag": "INPUT",
+          "rect": {
+            "x": 223,
+            "y": 402.359375,
+            "width": 374,
+            "height": 44,
+            "top": 402.359375,
+            "right": 597,
+            "bottom": 446.359375,
+            "left": 223
+          },
+          "height": 900,
+          "scroll": 0,
+          "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(66.128 -0.0000298023 0.0000119209) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+          "outline": "1px none lab(66.128 -0.0000298023 0.0000119209)",
+          "visibleCenter": true
+        },
+        {
+          "text": "email",
+          "tag": "INPUT",
+          "rect": {
+            "x": 223,
+            "y": 495.359375,
+            "width": 374,
+            "height": 44,
+            "top": 495.359375,
+            "right": 597,
+            "bottom": 539.359375,
+            "left": 223
+          },
+          "height": 900,
+          "scroll": 0,
+          "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(66.128 -0.0000298023 0.0000119209) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+          "outline": "1px none lab(66.128 -0.0000298023 0.0000119209)",
+          "visibleCenter": true
+        },
+        {
+          "text": "password",
+          "tag": "INPUT",
+          "rect": {
+            "x": 223,
+            "y": 588.359375,
+            "width": 374,
+            "height": 44,
+            "top": 588.359375,
+            "right": 597,
+            "bottom": 632.359375,
+            "left": 223
+          },
+          "height": 900,
+          "scroll": 0,
+          "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(66.128 -0.0000298023 0.0000119209) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+          "outline": "1px none lab(66.128 -0.0000298023 0.0000119209)",
+          "visibleCenter": true
+        },
+        {
+          "text": "Create company and admin",
+          "tag": "BUTTON",
+          "rect": {
+            "x": 223,
+            "y": 652.359375,
+            "width": 374,
+            "height": 44,
+            "top": 652.359375,
+            "right": 597,
+            "bottom": 696.359375,
+            "left": 223
+          },
+          "height": 900,
+          "scroll": 0,
+          "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(66.128 -0.0000298023 0.0000119209) 0px 0px 0px 3px, rgba(0, 0, 0, 0) 0px 0px 0px 0px",
+          "outline": "2px none lab(66.128 -0.0000298023 0.0000119209)",
+          "visibleCenter": true
+        }
+      ],
+      "audits": [
+        {
+          "label": "retained-completion",
+          "violation": [],
+          "overflow": 0
+        }
+      ],
+      "heading": {
+        "text": "Set up your company",
+        "tag": "H1",
+        "rect": {
+          "x": 223,
+          "y": 165.578125,
+          "width": 374,
+          "height": 32,
+          "top": 165.578125,
+          "right": 597,
+          "bottom": 197.578125,
+          "left": 223
+        },
+        "height": 900,
+        "scroll": 0,
+        "boxShadow": "none",
+        "outline": "1px auto lab(66.128 -0.0000298023 0.0000119209)",
+        "visibleCenter": true
+      }
+    },
+    {
+      "size": "375x812",
+      "tab": [
+        {
+          "text": "company",
+          "tag": "INPUT",
+          "rect": {
+            "x": 41,
+            "y": 277.359375,
+            "width": 293,
+            "height": 44,
+            "top": 277.359375,
+            "right": 334,
+            "bottom": 321.359375,
+            "left": 41
+          },
+          "height": 812,
+          "scroll": 0,
+          "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(66.128 -0.0000298023 0.0000119209) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+          "outline": "1px none lab(66.128 -0.0000298023 0.0000119209)",
+          "visibleCenter": true
+        },
+        {
+          "text": "name",
+          "tag": "INPUT",
+          "rect": {
+            "x": 41,
+            "y": 370.359375,
+            "width": 293,
+            "height": 44,
+            "top": 370.359375,
+            "right": 334,
+            "bottom": 414.359375,
+            "left": 41
+          },
+          "height": 812,
+          "scroll": 0,
+          "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(66.128 -0.0000298023 0.0000119209) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+          "outline": "1px none lab(66.128 -0.0000298023 0.0000119209)",
+          "visibleCenter": true
+        },
+        {
+          "text": "email",
+          "tag": "INPUT",
+          "rect": {
+            "x": 41,
+            "y": 463.359375,
+            "width": 293,
+            "height": 44,
+            "top": 463.359375,
+            "right": 334,
+            "bottom": 507.359375,
+            "left": 41
+          },
+          "height": 812,
+          "scroll": 0,
+          "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(66.128 -0.0000298023 0.0000119209) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+          "outline": "1px none lab(66.128 -0.0000298023 0.0000119209)",
+          "visibleCenter": true
+        },
+        {
+          "text": "password",
+          "tag": "INPUT",
+          "rect": {
+            "x": 41,
+            "y": 556.359375,
+            "width": 293,
+            "height": 44,
+            "top": 556.359375,
+            "right": 334,
+            "bottom": 600.359375,
+            "left": 41
+          },
+          "height": 812,
+          "scroll": 0,
+          "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(66.128 -0.0000298023 0.0000119209) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+          "outline": "1px none lab(66.128 -0.0000298023 0.0000119209)",
+          "visibleCenter": true
+        },
+        {
+          "text": "Create company and admin",
+          "tag": "BUTTON",
+          "rect": {
+            "x": 41,
+            "y": 620.359375,
+            "width": 293,
+            "height": 44,
+            "top": 620.359375,
+            "right": 334,
+            "bottom": 664.359375,
+            "left": 41
+          },
+          "height": 812,
+          "scroll": 0,
+          "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(66.128 -0.0000298023 0.0000119209) 0px 0px 0px 3px, rgba(0, 0, 0, 0) 0px 0px 0px 0px",
+          "outline": "2px none lab(66.128 -0.0000298023 0.0000119209)",
+          "visibleCenter": true
+        }
+      ],
+      "audits": [
+        {
+          "label": "retained-completion",
+          "violation": [],
+          "overflow": 0
+        }
+      ],
+      "heading": {
+        "text": "Set up your company",
+        "tag": "H1",
+        "rect": {
+          "x": 41,
+          "y": 133.578125,
+          "width": 293,
+          "height": 32,
+          "top": 133.578125,
+          "right": 334,
+          "bottom": 165.578125,
+          "left": 41
+        },
+        "height": 812,
+        "scroll": 0,
+        "boxShadow": "none",
+        "outline": "1px auto lab(66.128 -0.0000298023 0.0000119209)",
+        "visibleCenter": true
+      }
+    },
+    {
+      "size": "1280x600",
+      "tab": [
+        {
+          "text": "company",
+          "tag": "INPUT",
+          "rect": {
+            "x": 453,
+            "y": 309.359375,
+            "width": 374,
+            "height": 44,
+            "top": 309.359375,
+            "right": 827,
+            "bottom": 353.359375,
+            "left": 453
+          },
+          "height": 600,
+          "scroll": 0,
+          "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(66.128 -0.0000298023 0.0000119209) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+          "outline": "1px none lab(66.128 -0.0000298023 0.0000119209)",
+          "visibleCenter": true
+        },
+        {
+          "text": "name",
+          "tag": "INPUT",
+          "rect": {
+            "x": 453,
+            "y": 402.359375,
+            "width": 374,
+            "height": 44,
+            "top": 402.359375,
+            "right": 827,
+            "bottom": 446.359375,
+            "left": 453
+          },
+          "height": 600,
+          "scroll": 0,
+          "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(66.128 -0.0000298023 0.0000119209) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+          "outline": "1px none lab(66.128 -0.0000298023 0.0000119209)",
+          "visibleCenter": true
+        },
+        {
+          "text": "email",
+          "tag": "INPUT",
+          "rect": {
+            "x": 453,
+            "y": 495.359375,
+            "width": 374,
+            "height": 44,
+            "top": 495.359375,
+            "right": 827,
+            "bottom": 539.359375,
+            "left": 453
+          },
+          "height": 600,
+          "scroll": 0,
+          "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(66.128 -0.0000298023 0.0000119209) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+          "outline": "1px none lab(66.128 -0.0000298023 0.0000119209)",
+          "visibleCenter": true
+        },
+        {
+          "text": "password",
+          "tag": "INPUT",
+          "rect": {
+            "x": 453,
+            "y": 556.359375,
+            "width": 374,
+            "height": 44,
+            "top": 556.359375,
+            "right": 827,
+            "bottom": 600.359375,
+            "left": 453
+          },
+          "height": 600,
+          "scroll": 32,
+          "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(66.128 -0.0000298023 0.0000119209) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+          "outline": "1px none lab(66.128 -0.0000298023 0.0000119209)",
+          "visibleCenter": true
+        },
+        {
+          "text": "Create company and admin",
+          "tag": "BUTTON",
+          "rect": {
+            "x": 453,
+            "y": 328.359375,
+            "width": 374,
+            "height": 44,
+            "top": 328.359375,
+            "right": 827,
+            "bottom": 372.359375,
+            "left": 453
+          },
+          "height": 600,
+          "scroll": 324,
+          "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(66.128 -0.0000298023 0.0000119209) 0px 0px 0px 3px, rgba(0, 0, 0, 0) 0px 0px 0px 0px",
+          "outline": "2px none lab(66.128 -0.0000298023 0.0000119209)",
+          "visibleCenter": true
+        }
+      ],
+      "audits": [
+        {
+          "label": "retained-completion",
+          "violation": [],
+          "overflow": 0
+        }
+      ],
+      "heading": {
+        "text": "Set up your company",
+        "tag": "H1",
+        "rect": {
+          "x": 453,
+          "y": 165.578125,
+          "width": 374,
+          "height": 32,
+          "top": 165.578125,
+          "right": 827,
+          "bottom": 197.578125,
+          "left": 453
+        },
+        "height": 600,
+        "scroll": 0,
+        "boxShadow": "none",
+        "outline": "1px auto lab(66.128 -0.0000298023 0.0000119209)",
+        "visibleCenter": true
+      }
+    },
+    {
+      "size": "375x600",
+      "tab": [
+        {
+          "text": "company",
+          "tag": "INPUT",
+          "rect": {
+            "x": 41,
+            "y": 277.359375,
+            "width": 293,
+            "height": 44,
+            "top": 277.359375,
+            "right": 334,
+            "bottom": 321.359375,
+            "left": 41
+          },
+          "height": 600,
+          "scroll": 0,
+          "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(66.128 -0.0000298023 0.0000119209) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+          "outline": "1px none lab(66.128 -0.0000298023 0.0000119209)",
+          "visibleCenter": true
+        },
+        {
+          "text": "name",
+          "tag": "INPUT",
+          "rect": {
+            "x": 41,
+            "y": 370.359375,
+            "width": 293,
+            "height": 44,
+            "top": 370.359375,
+            "right": 334,
+            "bottom": 414.359375,
+            "left": 41
+          },
+          "height": 600,
+          "scroll": 0,
+          "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(66.128 -0.0000298023 0.0000119209) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+          "outline": "1px none lab(66.128 -0.0000298023 0.0000119209)",
+          "visibleCenter": true
+        },
+        {
+          "text": "email",
+          "tag": "INPUT",
+          "rect": {
+            "x": 41,
+            "y": 463.359375,
+            "width": 293,
+            "height": 44,
+            "top": 463.359375,
+            "right": 334,
+            "bottom": 507.359375,
+            "left": 41
+          },
+          "height": 600,
+          "scroll": 0,
+          "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(66.128 -0.0000298023 0.0000119209) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+          "outline": "1px none lab(66.128 -0.0000298023 0.0000119209)",
+          "visibleCenter": true
+        },
+        {
+          "text": "password",
+          "tag": "INPUT",
+          "rect": {
+            "x": 41,
+            "y": 556.359375,
+            "width": 293,
+            "height": 44,
+            "top": 556.359375,
+            "right": 334,
+            "bottom": 600.359375,
+            "left": 41
+          },
+          "height": 600,
+          "scroll": 0,
+          "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(66.128 -0.0000298023 0.0000119209) 0px 0px 0px 3px, rgba(0, 0, 0, 0.05) 0px 1px 2px 0px",
+          "outline": "1px none lab(66.128 -0.0000298023 0.0000119209)",
+          "visibleCenter": true
+        },
+        {
+          "text": "Create company and admin",
+          "tag": "BUTTON",
+          "rect": {
+            "x": 41,
+            "y": 360.359375,
+            "width": 293,
+            "height": 44,
+            "top": 360.359375,
+            "right": 334,
+            "bottom": 404.359375,
+            "left": 41
+          },
+          "height": 600,
+          "scroll": 260,
+          "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, lab(66.128 -0.0000298023 0.0000119209) 0px 0px 0px 3px, rgba(0, 0, 0, 0) 0px 0px 0px 0px",
+          "outline": "2px none lab(66.128 -0.0000298023 0.0000119209)",
+          "visibleCenter": true
+        }
+      ],
+      "audits": [
+        {
+          "label": "retained-completion",
+          "violation": [],
+          "overflow": 0
+        }
+      ],
+      "heading": {
+        "text": "Set up your company",
+        "tag": "H1",
+        "rect": {
+          "x": 41,
+          "y": 133.578125,
+          "width": 293,
+          "height": 32,
+          "top": 133.578125,
+          "right": 334,
+          "bottom": 165.578125,
+          "left": 41
+        },
+        "height": 600,
+        "scroll": 0,
+        "boxShadow": "none",
+        "outline": "1px auto lab(66.128 -0.0000298023 0.0000119209)",
+        "visibleCenter": true
+      }
+    }
+  ],
+  "errorState": {
+    "observations": [
+      {
+        "size": "1440x900",
+        "label": "invalid-code",
+        "violation": [],
+        "overflow": 0,
+        "alertVisible": true
+      },
+      {
+        "size": "820x900",
+        "label": "invalid-code",
+        "violation": [],
+        "overflow": 0,
+        "alertVisible": true
+      },
+      {
+        "size": "375x812",
+        "label": "invalid-code",
+        "violation": [],
+        "overflow": 0,
+        "alertVisible": true
+      },
+      {
+        "size": "1280x600",
+        "label": "invalid-code",
+        "violation": [],
+        "overflow": 0,
+        "alertVisible": true
+      },
+      {
+        "size": "375x600",
+        "label": "invalid-code",
+        "violation": [],
+        "overflow": 0,
+        "alertVisible": true
+      }
+    ],
+    "status": 401,
+    "copy": "Action needed\nThe sign-in link is invalid or expired. Request a new link."
+  }
+}
