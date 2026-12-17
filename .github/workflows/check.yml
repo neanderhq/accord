@@ -58,6 +58,9 @@ jobs:
       - run: pnpm db:migrate
       - run: pnpm test:integration
       - run: pnpm build
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Compare gallery pixels across two fresh app and browser sessions
+        run: pnpm exec tsx scripts/gallery.ts --verify
   production:
     name: Runtime security
     runs-on: ubuntu-24.04
