@@ -5,6 +5,7 @@ import { createServer } from "node:net";
 import { once } from "node:events";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { parseArgs } from "node:util";
 import { chromium, type Locator, type Page } from "playwright";
 import {
   agreementPath, agreementTitle, archivedTitle, completionPath, completionTitle, equipmentTitle,
@@ -13,7 +14,9 @@ import {
 
 const viewport = { width: 1600, height: 1050 };
 const outputDirectory = ".neander/screenshots";
-const verify = process.argv.slice(2).includes("--verify");
+const { values: { verify, export: exportDirectory } } = parseArgs({
+  options: { verify: { type: "boolean" }, export: { type: "string" } },
+});
 
 async function withApp<T>(render: (origin: string) => Promise<T>) {
   const runtime = ".next/standalone";
@@ -244,12 +247,17 @@ async function main() {
     const pixels = (run: typeof images) => Array.from(run, ([name, image]) => [name, image.pixels]);
     assert.deepEqual(pixels(replay), pixels(images), "Gallery pixels or order changed between clean app and browser sessions");
     console.log(`Verified ${images.size} distinct 1600 × 1050 captures across two runs`);
-    return;
+    if (!exportDirectory) return;
   }
-  await mkdir(outputDirectory, { recursive: true });
+  const directory = exportDirectory ?? outputDirectory;
+  await mkdir(directory, { recursive: true });
   for (const [name, { bytes }] of images) {
-    await writeFile(join(outputDirectory, `${name}.png`), bytes);
+    await writeFile(join(directory, `${name}.png`), bytes);
     console.log(`Captured ${name}.png`);
+  }
+  if (exportDirectory) {
+    const filenames = Array.from(images.keys(), name => `${name}.png`);
+    await writeFile(join(exportDirectory, "capture-order.json"), JSON.stringify(filenames) + "\n");
   }
 }
 
