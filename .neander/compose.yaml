@@ -56,6 +56,11 @@ x-neander:
     source: provisioned
     provider: IdentityPlatform
   - service: web
+    name: NEANDER_AUTH_CREDENTIAL_MODE
+    required: false
+    source: provisioned
+    provider: IdentityPlatform
+  - service: web
     name: ACCORD_JOB_SECRET
     required: true
     source: generated

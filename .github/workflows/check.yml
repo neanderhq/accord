@@ -24,6 +24,7 @@ jobs:
           python-version: '3.12'
       - run: python3 -m pip install PyYAML==6.0.3
       - run: python3 scripts/check_repository.py
+      - run: python3 scripts/test_deployment_contract.py
   app:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
