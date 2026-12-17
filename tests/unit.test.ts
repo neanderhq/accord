@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import Module from "node:module";
+import { GoogleAuth, IdTokenClient } from "google-auth-library";
 import { Children,createElement,isValidElement } from "react";
 import { Collapse } from "../components/ui/collapse";
 import { Dialog,DialogContent,DialogPortal } from "../components/ui/dialog";
@@ -643,6 +645,101 @@ test("health stays available while the first publisher is pending",async()=>{
   await assert.rejects(publisherEmail,{status:503,code:"PUBLISHER_UNAVAILABLE"});
   const {GET}=await import("../app/api/health/route");assert.equal(GET().status,200);
  }finally{if(previous!==undefined)process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL=previous;}
+});
+
+test("first publisher uses only the selected runtime credential path", async t => {
+  const { publisherEmail } = await import("../server/publisher");
+  const env = process.env;
+  process.env = { ...env };
+  t.after(() => { process.env = env; });
+  const origin = "https://runtime.example.test";
+  const endpoint = `${origin}/cloud/auth/first-publisher`;
+  const owner = "owner@example.test";
+  const unavailable = { status: 503, code: "PUBLISHER_UNAVAILABLE" };
+  Object.assign(process.env, {
+    NEANDER_AUTH_FIRST_PUBLISHER_URL: endpoint,
+    NEANDER_PUBLISHED_RUNTIME_URL: origin,
+  });
+
+  let token = "fixture-token";
+  const fetchIdToken = t.mock.fn(async (_audience: string) => token);
+  const idTokenClient = t.mock.method(GoogleAuth.prototype, "getIdTokenClient", async (targetAudience: string) => (
+    new IdTokenClient({ targetAudience, idTokenProvider: { fetchIdToken } })
+  ));
+  const fetchPublisher = t.mock.method(globalThis, "fetch", async (_url: URL, _options: RequestInit) => (
+    Response.json({ email: owner })
+  ));
+  let adapterResponse = () => Response.json({ email: owner });
+  let adapterMounted = true;
+  const requestFirstPublisher = t.mock.fn(async () => adapterResponse());
+  const originalRequire = Module.prototype.require;
+  const requireAdapter = t.mock.fn(() => {
+    if (!adapterMounted) throw new Error("Fixture mount missing");
+    return { requestFirstPublisher };
+  });
+  t.mock.method(Module.prototype, "require", function (this: Module, name: string) {
+    if (this.filename === "/run/secrets/package.json" && name === "./publisher.cjs") return requireAdapter();
+    return originalRequire.call(this, name);
+  });
+
+  process.env.NEANDER_AUTH_CREDENTIAL_MODE = "app-pass";
+  assert.equal(await publisherEmail(), owner);
+  assert.equal(requestFirstPublisher.mock.callCount(), 1);
+  for (const badEndpoint of [
+    "http://runtime.example.test/cloud/auth/first-publisher",
+    "https://other.example.test/cloud/auth/first-publisher",
+    `${origin}/cloud/auth/account-link`, `${endpoint}?unexpected=1`,
+  ]) {
+    process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL = badEndpoint;
+    await assert.rejects(publisherEmail, unavailable);
+  }
+  process.env.NEANDER_AUTH_FIRST_PUBLISHER_URL = endpoint;
+  delete process.env.NEANDER_PUBLISHED_RUNTIME_URL;
+  await assert.rejects(publisherEmail, unavailable);
+  process.env.NEANDER_PUBLISHED_RUNTIME_URL = origin;
+  assert.equal(requireAdapter.mock.callCount(), 1);
+
+  adapterMounted = false;
+  await assert.rejects(publisherEmail, unavailable);
+  adapterMounted = true;
+  adapterResponse = () => { throw new Error("Fixture adapter failure"); };
+  await assert.rejects(publisherEmail, unavailable);
+  adapterResponse = () => new Response(null, { status: 409 });
+  await assert.rejects(publisherEmail, { status: 409, code: "PUBLISHER_REQUIRED" });
+  adapterResponse = () => new Response(null, { status: 401 });
+  await assert.rejects(publisherEmail, unavailable);
+  adapterResponse = () => Response.json({ email: "" });
+  await assert.rejects(publisherEmail, unavailable);
+  adapterResponse = () => new Response("invalid JSON");
+  await assert.rejects(publisherEmail, unavailable);
+  const adapterLoads = requireAdapter.mock.callCount();
+  for (const mode of ["", "unexpected"]) {
+    process.env.NEANDER_AUTH_CREDENTIAL_MODE = mode;
+    await assert.rejects(publisherEmail, unavailable);
+  }
+  assert.equal(requireAdapter.mock.callCount(), adapterLoads);
+  assert.equal(idTokenClient.mock.callCount(), 0);
+  assert.equal(fetchPublisher.mock.callCount(), 0);
+
+  process.env.NEANDER_AUTH_CREDENTIAL_MODE = "google-id-token";
+  assert.equal(await publisherEmail(), owner);
+  delete process.env.NEANDER_AUTH_CREDENTIAL_MODE;
+  assert.equal(await publisherEmail(), owner);
+  assert.deepEqual(idTokenClient.mock.calls.map(call => call.arguments), [[endpoint], [endpoint]]);
+  assert.deepEqual(fetchIdToken.mock.calls.map(call => call.arguments), [[endpoint], [endpoint]]);
+  token = "";
+  await assert.rejects(publisherEmail, unavailable);
+  assert.equal(fetchPublisher.mock.callCount(), 2);
+  for (const call of fetchPublisher.mock.calls) {
+    const [url, options] = call.arguments;
+    assert.ok(url instanceof URL);
+    assert.ok(options);
+    assert.equal(url.href, endpoint);
+    assert.equal(options.method, "POST");
+    assert.equal(options.redirect, "error");
+    assert.equal(new Headers(options.headers).get("authorization"), "Bearer fixture-token");
+  }
+  assert.equal(requireAdapter.mock.callCount(), adapterLoads);
 });
 
 test("SES uses the bound sender and configuration set and classifies definite and uncertain outcomes",async()=>{

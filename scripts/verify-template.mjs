@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdtemp, writeFile, rm, mkdir } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
@@ -14,6 +16,63 @@ import {startAuthEmulator,nativeToken} from './test-native-auth.mjs';
 
 const exec = promisify(execFile);
 const COMPANY = 'aaca0000-0000-4000-8000-000000000001';
+const publisherOrigin = 'https://runtime.example.test';
+const publisherEndpoint = `${publisherOrigin}/cloud/auth/first-publisher`;
+const publisherEmail = 'publisher@accord.test';
+
+async function publisherFixtures(directory) {
+  const adapter = join(directory, 'publisher.cjs');
+  const preload = join(directory, 'publisher-fetch.cjs');
+  // Exercise the real mount from the built route and mint workload tokens against local metadata.
+  await writeFile(adapter, `
+exports.requestFirstPublisher = async () => {
+  if (process.env.ACCORD_TEST_PUBLISHER_UNAVAILABLE === '1') throw new Error('Fixture adapter unavailable');
+  return Response.json({ email: ${JSON.stringify(publisherEmail)} });
+};
+`);
+  await writeFile(preload, `
+const fetch = globalThis.fetch;
+globalThis.fetch = (input, init) => {
+  const url = input instanceof Request ? input.url : String(input);
+  if (url !== ${JSON.stringify(publisherEndpoint)}) return fetch(input, init);
+  const request = new Request(input, init);
+  if (request.method !== 'POST' || request.redirect !== 'error' ||
+      request.headers.get('authorization') !== 'Bearer fixture-token') {
+    return Promise.resolve(new Response(null, { status: 403 }));
+  }
+  return Promise.resolve(Response.json({ email: ${JSON.stringify(publisherEmail)} }));
+};
+`);
+  let tokens = 0;
+  const metadata = createServer((request, response) => {
+    const url = new URL(request.url, publisherOrigin);
+    response.setHeader('Metadata-Flavor', 'Google');
+    if (url.pathname === '/computeMetadata/v1/instance/service-accounts/default/identity' &&
+        url.searchParams.get('audience') === publisherEndpoint) {
+      tokens++;
+      response.end('fixture-token');
+    } else {
+      response.writeHead(404).end();
+    }
+  });
+  metadata.listen(0, '127.0.0.1');
+  await once(metadata, 'listening');
+  const host = process.platform === 'darwin' ? 'host.docker.internal' : '127.0.0.1';
+  return {
+    mounts: ['--mount', `type=bind,src=${adapter},dst=/run/secrets/publisher.cjs,readonly`,
+      '--mount', `type=bind,src=${preload},dst=/run/secrets/publisher-fetch.cjs,readonly`,
+      '--env', 'NODE_OPTIONS=--require=/run/secrets/publisher-fetch.cjs'],
+    environment: {
+      METADATA_SERVER_DETECTION: 'assume-present',
+      GCE_METADATA_HOST: `${host}:${metadata.address().port}`,
+      NEANDER_AUTH_FIRST_PUBLISHER_URL: publisherEndpoint,
+      NEANDER_PUBLISHED_RUNTIME_URL: publisherOrigin,
+    },
+    tokenCount: () => tokens,
+    close: () => new Promise(resolve => metadata.close(resolve)),
+  };
+}
+
 async function main() {
   const image = process.env.NEANDER_TEMPLATE_IMAGE, databaseUrl = process.env.NEANDER_TEMPLATE_TEST_DATABASE_URL, password = `Accord-fixture-${randomUUID()}`;
   assert.ok(image && databaseUrl && password, 'Use a built image and an explicitly disposable PostgreSQL database');
@@ -27,7 +86,7 @@ async function main() {
     ACCORD_PUBLIC_SIGNING_QUOTA_BYTES: JSON.stringify({ [COMPANY.replace('aaca','AaCa')]: 1 }) };
   const writeEnvironment = () => writeFile(bundle,Object.entries(environment).map(([key,value])=>`${key}=${value}`).join('\n')+'\n',{mode:0o644});
   const db = new pg.Client({ connectionString: databaseUrl });
-  let browser, authFixture, connected = false;
+  let browser, authFixture, publisherFixture, connected = false;
   async function ready() {
     for (let attempt = 0; attempt < 120; attempt++) {
       try { if ((await fetch(`${origin.origin}/api/health`)).ok) return; } catch {}
@@ -38,14 +97,52 @@ async function main() {
   async function json(response, status = 200) { assert.equal(response.status(), status, await response.text()); return response.json(); }
   try {
     authFixture = await startAuthEmulator();
-    Object.assign(environment,authFixture.runtimeEnvironment);
+    publisherFixture = await publisherFixtures(directory);
+    Object.assign(environment,authFixture.runtimeEnvironment,publisherFixture.environment);
+    environment.GOOGLE_CLOUD_PROJECT = authFixture.environment.NEANDER_AUTH_PROJECT_ID;
+    environment.NEANDER_AUTH_CREDENTIAL_MODE = 'app-pass';
     for(const email of ['admin@accord.test','sender@accord.test','viewer@accord.test']){
       await authFixture.auth.createUser({email,password,emailVerified:true});
     }
     await writeEnvironment();
     const networking = process.platform === 'linux' ? ['--network', 'host', '--env', `PORT=${origin.port || 80}`] : ['--publish', `127.0.0.1:${origin.port || 80}:8080`];
-    await exec('docker', ['run', '--detach', '--name', name, '--mount', `type=bind,src=${bundle},dst=/run/secrets/neander_environment,readonly`, ...networking, image], { timeout: 60000 });
+    await exec('docker', ['run', '--detach', '--name', name, '--mount', `type=bind,src=${bundle},dst=/run/secrets/neander_environment,readonly`,
+      ...publisherFixture.mounts, ...networking, image], { timeout: 60000 });
     await ready(); await db.connect(); connected = true;
+    const checkSetup = async (input, status, code) => {
+      const response = await fetch(`${origin.origin}/api/company-setup`, {
+        method: 'POST', headers: { origin: origin.origin, 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      assert.equal(response.status, status, `${environment.NEANDER_AUTH_CREDENTIAL_MODE ?? 'legacy'} returned the wrong setup status`);
+      assert.equal((await response.json()).code, code);
+    };
+    const claim = (email, status, code) => checkSetup({ action: 'claim', company: 'Fixture Company',
+      name: 'Fixture Owner', email, password, code: 'invalid-fixture-code' }, status, code);
+    const restart = async () => {
+      await writeEnvironment();
+      await exec('docker', ['restart', name], { timeout: 60000 });
+      await ready();
+    };
+    await claim('different@accord.test', 403, 'PUBLISHER_MISMATCH');
+    await claim(publisherEmail, 401, 'INVALID_IDENTITY');
+    environment.ACCORD_TEST_PUBLISHER_UNAVAILABLE = '1';
+    await restart();
+    await checkSetup({ action: 'request-link', email: publisherEmail }, 503, 'PUBLISHER_UNAVAILABLE');
+    delete environment.ACCORD_TEST_PUBLISHER_UNAVAILABLE;
+    environment.NEANDER_AUTH_CREDENTIAL_MODE = 'unknown-fixture-mode';
+    await restart();
+    await checkSetup({ action: 'request-link', email: publisherEmail }, 503, 'PUBLISHER_UNAVAILABLE');
+    assert.equal(publisherFixture.tokenCount(), 0);
+    for (const mode of ['google-id-token', undefined]) {
+      if (mode === undefined) delete environment.NEANDER_AUTH_CREDENTIAL_MODE;
+      else environment.NEANDER_AUTH_CREDENTIAL_MODE = mode;
+      await restart();
+      const previousTokens = publisherFixture.tokenCount();
+      await claim(publisherEmail, 401, 'INVALID_IDENTITY');
+      assert.equal(publisherFixture.tokenCount(), previousTokens + 1);
+    }
+    console.log('PASS: built publisher route selects mounted app-pass, Google ID token and legacy credentials and rejects invalid identities');
     const before = (await db.query('SELECT id FROM "user" WHERE email=$1', ['admin@accord.test'])).rows[0].id;
     await exec('pnpm', ['db:seed'], { timeout: 60000 });
     assert.equal((await db.query('SELECT id FROM "user" WHERE email=$1', ['admin@accord.test'])).rows[0].id,before);
@@ -181,7 +278,9 @@ async function main() {
     console.log('PASS: production image, browser login, fictional PDFs, DOCX conversion, archived UI/CSV, roles, repeat seed preservation and edit persistence after restart');
   } finally {
     await browser?.close(); if (connected) await db.end();
-    try { await exec('docker', ['rm', '--force', name], { timeout: 30000 }); } finally { await authFixture?.close(); await rm(directory, { recursive: true, force: true }); }
+    try { await exec('docker', ['rm', '--force', name], { timeout: 30000 }); } finally {
+      await publisherFixture?.close(); await authFixture?.close(); await rm(directory, { recursive: true, force: true });
+    }
   }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
