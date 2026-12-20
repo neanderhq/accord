@@ -23,11 +23,11 @@ export async function reconcileManagedSchedule(client:Pick<SchedulerClient,"send
   const key=createHash("sha256").update(JSON.stringify(input)).digest("hex");
   let before;
   try {
-    before=await client.send(new GetScheduleCommand({Name:input.Name,GroupName:input.GroupName}),{abortSignal:AbortSignal.timeout(2500)});
+    before=await client.send(new GetScheduleCommand({Name:input.Name,GroupName:input.GroupName}),{abortSignal:AbortSignal.timeout(8000)});
   }catch(error){
     if((error as {name?:string}).name!=="ResourceNotFoundException")throw error;
     try {
-      await client.send(new CreateScheduleCommand({...input,ClientToken:key}),{abortSignal:AbortSignal.timeout(2500)});
+      await client.send(new CreateScheduleCommand({...input,ClientToken:key}),{abortSignal:AbortSignal.timeout(8000)});
     }catch(conflict){
       if((conflict as {name?:string}).name!=="ConflictException")throw conflict;
       // A concurrently starting replica may already be creating the same schedule.
@@ -37,7 +37,7 @@ export async function reconcileManagedSchedule(client:Pick<SchedulerClient,"send
   if(before.State!==input.State||before.ScheduleExpression!==input.ScheduleExpression||
     before.Target?.Arn!==input.Target.Arn||before.Target?.RoleArn!==input.Target.RoleArn||
     before.Target?.Input!==input.Target.Input||before.FlexibleTimeWindow?.Mode!=="OFF"||before.Target?.RetryPolicy?.MaximumRetryAttempts!==0){
-    await client.send(new UpdateScheduleCommand({...input,ClientToken:key}),{abortSignal:AbortSignal.timeout(2500)});
+    await client.send(new UpdateScheduleCommand({...input,ClientToken:key}),{abortSignal:AbortSignal.timeout(8000)});
   }
 }
 

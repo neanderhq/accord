@@ -58,6 +58,20 @@ jobs:
       - run: pnpm db:migrate
       - run: pnpm test:integration
       - run: pnpm build
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Compare gallery pixels across two fresh app and browser sessions
+        run: pnpm exec tsx scripts/gallery.ts --verify --export "$RUNNER_TEMP/accord-gallery"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: accord-gallery
+          path: ${{ runner.temp }}/accord-gallery/*.png
+          if-no-files-found: error
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install PyYAML==6.0.3
+      - name: Check that every manifest PNG exists and capture order matches
+        run: python3 scripts/check_gallery.py "$RUNNER_TEMP/accord-gallery"
   production:
     name: Runtime security
     runs-on: ubuntu-24.04

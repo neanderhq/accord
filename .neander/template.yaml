@@ -26,7 +26,7 @@ included:
   - Fictional agreements, contacts and staff records for verification
   - Email layouts for signing requests, verification and completion copies
   - Managed launch and DOCX limitations guide
-thumbnail: .neander/thumbnail.png
+thumbnail: .neander/screenshots/cover.png
 screenshots:
   - .neander/screenshots/bulk-send.png
   - .neander/screenshots/completion-copy.png

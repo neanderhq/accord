@@ -2,7 +2,7 @@
 
 A DocuSign-inspired e-signature workspace built by Ibrahim Abdelrahman with [Neander](https://neander.ai).
 
-![Accord workspace](.neander/thumbnail.png)
+![Accord workspace](.neander/screenshots/cover.png)
 
 Upload PDFs, place signature/initial/name/text/checkbox/date fields, route to signers sequentially or in parallel, and track each envelope. Accord includes company roles, contacts, reusable document templates, archived/deleted views, CSV exports, signed PDFs and SHA-256 evidence receipts. Signers use a secure link without creating an account.
 
