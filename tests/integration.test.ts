@@ -743,7 +743,7 @@ test("parallel recipients and repeat/concurrent last submit create exactly one c
  const f=await sent("parallel");await Promise.all(f.access.map(a=>workflow.consent(a)));const p=f.rs.map(r=>payload(f,r.id));
  const results=await Promise.all([workflow.submit(f.access[0],p[0]),workflow.submit(f.access[1],p[1]),workflow.submit(f.access[1],p[1]),workflow.submit(f.access[0],p[0])]);assert.ok(results.some(r=>r.state==="completed"));assert.equal(results.filter(r=>r.idempotent).length,2);await assertComplete(f);
 });
-test("staff activity returns bounded pages in stable order and rechecks envelope access",async()=>{
+test("staff activity returns bounded pages in stable order and rechecks envelope access",async t=>{
  const owner=sender(),reader=users["a:read-only"];
  const draft=await workflow.createEnvelope(owner,"Synthetic paged activity");
  const other=await workflow.createEnvelope(owner,"Synthetic separate activity");
@@ -767,6 +767,7 @@ test("staff activity returns bounded pages in stable order and rechecks envelope
   {params:Promise.resolve({id:draft.id,action:"activity"})},
  );
  const ids=(page:ActivityPage)=>page.events.map(event=>event.id);
+ const query=t.mock.method(Client.prototype,"query");
  const initialResponse=await detail(readerCookie);
  assert.equal(initialResponse.status,200);
  const initial=await initialResponse.json() as EnvelopeView & ActivityPage;
@@ -802,6 +803,13 @@ test("staff activity returns bounded pages in stable order and rechecks envelope
   assert.equal(body.code,"NOT_FOUND");
   assert.equal(body.events,undefined);
  }
+ const auditReads=query.mock.calls.filter(({arguments:[sql]})=>
+  typeof sql==="string"&&/^\s*SELECT\b/i.test(sql)&&/\bFROM audit_events\b/i.test(sql),
+ );
+ const auditRows=await Promise.all(auditReads.map(async ({result})=>
+  (await (result as unknown as Promise<QueryResult>)).rows.length,
+ ));
+ assert.deepEqual(auditRows,[51,51,51,22,0],"Only the requested page and one lookahead reach the app");
 });
 
 test("real role, owner/share, cross-company and removed-member denials cover records, private bytes, links, mutations and export scope",async()=>{
