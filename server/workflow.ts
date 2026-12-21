@@ -60,15 +60,38 @@ async function reissueCodeRequirements(c:PoolClient,e:Envelope) {
   `,[e.id]);
   return rows;
 }
+const activityPageSize=50;
+async function activityPage(c:PoolClient,envelopeId:string,before:string|null=null) {
+  // Resolve the cursor in PostgreSQL so the timestamp retains microsecond precision.
+  const boundary=before===null?"":`AND (created_at,id) < (
+    SELECT created_at,id FROM audit_events WHERE envelope_id=$1 AND id=$3
+  )`;
+  const params=before===null?[envelopeId,activityPageSize+1]:[envelopeId,activityPageSize+1,before];
+  const {rows}=await c.query<{
+    id:string;actor:string;event:string;ip:string|null;ua:string|null;data:Record<string,unknown>;created_at:Date;
+  }>(`
+    SELECT id,actor,event,ip,ua,data,created_at FROM audit_events
+    WHERE envelope_id=$1 ${boundary}
+    ORDER BY created_at DESC,id DESC LIMIT $2
+  `,params);
+  const events=rows.slice(0,activityPageSize).reverse();
+  return {events,nextActivityCursor:rows.length>activityPageSize?events[0].id:null};
+}
+export async function getEnvelopeActivity(p:Principal,envelopeId:string,before:string|null) {
+  return transaction(async c=>{
+    const e=await envelope(c,p,envelopeId);
+    return activityPage(c,e.id,before===null?null:z.guid().parse(before));
+  });
+}
 export async function details(c:PoolClient,e:Envelope) {
   const docs=(await c.query("SELECT id,name,sha256,size,geometry,EXISTS(SELECT 1 FROM source_files s WHERE s.document_id=documents.id) AS converted,coalesce((SELECT converter FROM source_files s WHERE s.document_id=documents.id),'') AS converter FROM documents WHERE envelope_id=$1 ORDER BY created_at,id",[e.id])).rows;
   const rs=(await c.query("SELECT id,name,email,routing_order,status,consent_at,signed_at,access_verifier IS NOT NULL AS has_access_code FROM recipients WHERE envelope_id=$1 ORDER BY routing_order,id",[e.id])).rows;
-  const events=(await c.query("SELECT id,actor,event,ip,ua,data,created_at FROM audit_events WHERE envelope_id=$1 ORDER BY created_at,id",[e.id])).rows;
+  const activity=await activityPage(c,e.id);
   const outs=(await c.query("SELECT id,document_id,name,kind,sha256,size FROM outputs WHERE envelope_id=$1 ORDER BY created_at,id",[e.id])).rows;
   const deliveries=(await c.query("SELECT id,kind,status,attempts,last_error,created_at FROM outbox WHERE envelope_id=$1 ORDER BY created_at",[e.id])).rows;
   const lifecycle=(await c.query("SELECT * FROM envelope_lifecycle WHERE envelope_id=$1",[e.id])).rows[0]??null;
   const requirements=e.state==="draft"&&lifecycle?.predecessor_id?await reissueCodeRequirements(c,e):[];
-  return {...e,lifecycle,documents:docs,recipients:rs,events,outputs:outs,deliveries,
+  return {...e,lifecycle,documents:docs,recipients:rs,...activity,outputs:outs,deliveries,
     ...(requirements.length?{reissueCodeRequirements:requirements}:{})};
 }
 export const envelopeReadFilter = `e.company_id=$1
