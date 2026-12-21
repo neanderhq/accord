@@ -20,10 +20,11 @@ import { backupExport } from "../server/recovery";
 import { receiveWebhook } from "../server/webhook-receiver";
 import type { Principal, Access } from "../server/workflow";
 import type { Field } from "../lib/model";
+import type { ActivityPage, EnvelopeView } from "../lib/ui-types";
 import { GET as workspaceRoute } from "../app/api/workspace/route";
 import { GET as manageResourceRoute } from "../app/api/manage/[resource]/route";
 import { GET as envelopeRoute, PATCH as saveRoute } from "../app/api/envelopes/[id]/route";
-import { POST as envelopeAction } from "../app/api/envelopes/[id]/[action]/route";
+import { GET as envelopeResource, POST as envelopeAction } from "../app/api/envelopes/[id]/[action]/route";
 import { GET as signerRoute } from "../app/api/sign/[token]/route";
 import { GET as publicSigningRoute } from "../app/api/public-signing/[action]/[token]/route";
 import { POST as recipientAction } from "../app/api/sign/[token]/[action]/route";
@@ -742,6 +743,67 @@ test("parallel recipients and repeat/concurrent last submit create exactly one c
  const f=await sent("parallel");await Promise.all(f.access.map(a=>workflow.consent(a)));const p=f.rs.map(r=>payload(f,r.id));
  const results=await Promise.all([workflow.submit(f.access[0],p[0]),workflow.submit(f.access[1],p[1]),workflow.submit(f.access[1],p[1]),workflow.submit(f.access[0],p[0])]);assert.ok(results.some(r=>r.state==="completed"));assert.equal(results.filter(r=>r.idempotent).length,2);await assertComplete(f);
 });
+test("staff activity returns bounded pages in stable order and rechecks envelope access",async()=>{
+ const owner=sender(),reader=users["a:read-only"];
+ const draft=await workflow.createEnvelope(owner,"Synthetic paged activity");
+ const other=await workflow.createEnvelope(owner,"Synthetic separate activity");
+ const pool=getPool();
+ await pool.query(`
+  INSERT INTO audit_events(company_id,envelope_id,actor,event,created_at)
+  SELECT $1,$2,'Synthetic staff','fixture_activity',
+   '2025-01-01T00:00:00.123456Z'::timestamptz + (n / 71) * interval '1 microsecond'
+  FROM generate_series(1,120) AS n
+ `,[owner.companyId,draft.id]);
+ await workflow.shareEnvelope(owner,draft.id,reader.userId);
+ const {rows:all}=await pool.query<{id:string}>(
+  "SELECT id FROM audit_events WHERE envelope_id=$1 ORDER BY created_at,id",[draft.id],
+ );
+ const params=Promise.resolve({id:draft.id});
+ const path=origin+`/api/envelopes/${draft.id}`;
+ const ownerCookie=await signIn(owner),readerCookie=await signIn(reader);
+ const detail=(cookie:string)=>envelopeRoute(new Request(path,{headers:{cookie}}),{params});
+ const activity=(cookie:string,before?:string)=>envelopeResource(
+  new Request(path+"/activity"+(before===undefined?"":`?${new URLSearchParams({before})}`),{headers:{cookie}}),
+  {params:Promise.resolve({id:draft.id,action:"activity"})},
+ );
+ const ids=(page:ActivityPage)=>page.events.map(event=>event.id);
+ const initialResponse=await detail(readerCookie);
+ assert.equal(initialResponse.status,200);
+ const initial=await initialResponse.json() as EnvelopeView & ActivityPage;
+ assert.equal(initial.id,draft.id);
+ assert.equal(initial.events.length,50);
+ assert.deepEqual(ids(initial),all.slice(-50).map(event=>event.id));
+ assert.ok(initial.nextActivityCursor);
+ const newestResponse=await activity(ownerCookie);
+ assert.equal(newestResponse.status,200);
+ assert.deepEqual(await newestResponse.json(),{events:initial.events,nextActivityCursor:initial.nextActivityCursor});
+
+ const middleResponse=await activity(readerCookie,initial.nextActivityCursor);
+ assert.equal(middleResponse.status,200);
+ const middle=await middleResponse.json() as ActivityPage;
+ assert.equal(middle.events.length,50);
+ assert.ok(middle.nextActivityCursor);
+ const oldestResponse=await activity(readerCookie,middle.nextActivityCursor);
+ assert.equal(oldestResponse.status,200);
+ const oldest=await oldestResponse.json() as ActivityPage;
+ assert.equal(oldest.nextActivityCursor,null);
+ assert.deepEqual([...ids(oldest),...ids(middle),...ids(initial)],all.map(event=>event.id));
+ assert.equal((await activity(ownerCookie,"invalid")).status,400);
+ const foreignCursor=other.events[0].id;
+ const foreignResponse=await activity(ownerCookie,foreignCursor);
+ assert.equal(foreignResponse.status,200);
+ assert.deepEqual(await foreignResponse.json(),{events:[],nextActivityCursor:null});
+
+ await f.revokeShare(owner,draft.id,reader.userId);
+ const deniedResponses=await Promise.all([detail(readerCookie),activity(readerCookie,initial.nextActivityCursor)]);
+ for(const response of deniedResponses){
+  assert.equal(response.status,404);
+  const body=await response.json();
+  assert.equal(body.code,"NOT_FOUND");
+  assert.equal(body.events,undefined);
+ }
+});
+
 test("real role, owner/share, cross-company and removed-member denials cover records, private bytes, links, mutations and export scope",async()=>{
  const f=await makeDraft("parallel"),read=users["a:read-only"],other=users["a:other-sender"],cross=users["b:admin"];
  await denied(workflow.createEnvelope(read,"Denied draft"),"READ_ONLY");await denied(workflow.getEnvelope(read,f.e.id),"NOT_FOUND");await denied(workflow.getEnvelope(other,f.e.id),"NOT_FOUND");await denied(workflow.getEnvelope(cross,f.e.id),"NOT_FOUND");await denied(workflow.senderDocument(cross,f.e.id,f.e.documents[0].id),"NOT_FOUND");

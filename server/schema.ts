@@ -13,6 +13,7 @@ export const recipients=pgTable("recipients",{id:uuid().primaryKey(),envelopeId:
 export const outputs=pgTable("outputs",{id:uuid().primaryKey().defaultRandom(),envelopeId:uuid("envelope_id").notNull().references(()=>envelopes.id),documentId:uuid("document_id").references(()=>documents.id),kind:text().notNull(),name:text().notNull(),bytes:bytes().notNull(),sha256:text().notNull(),size:integer().notNull(),createdAt:created()},t=>[uniqueIndex("output_document").on(t.envelopeId,t.documentId)]);
 export const completionLinks=pgTable("completion_links",{id:uuid().primaryKey().defaultRandom(),recipientId:uuid("recipient_id").notNull().references(()=>recipients.id),tokenHash:text("token_hash").notNull().unique(),expiresAt:timestamp("expires_at",{withTimezone:true}).notNull(),createdAt:created()});
 export const audit=pgTable("audit_events",{id:uuid().primaryKey().defaultRandom(),companyId:uuid("company_id").notNull().references(()=>companies.id),envelopeId:uuid("envelope_id").references(()=>envelopes.id),actor:text().notNull(),event:text().notNull(),ip:text(),ua:text(),data:jsonb().notNull().default({}),createdAt:created()},t=>[
+  index("audit_envelope_activity").on(t.envelopeId,t.createdAt.desc(),t.id.desc()),
   index("audit_first_signer_evidence").on(t.envelopeId,t.event,t.actor,
     sql`(CASE WHEN ${t.event}='document_accessed' THEN lower(${t.data}->>'documentId') ELSE '' END)`,t.createdAt,t.id)
     .where(sql`${t.event} IN ('viewed','signing_accessed','document_accessed','consent','signed')`),

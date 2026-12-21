@@ -2,7 +2,7 @@ import { changeCompletionCopy, getCompletionCopy } from "@/server/completion-cop
 import { revokeShare, shareList } from "@/server/features";
 import { z } from "zod";
 import { handled,json,principal,body,sameOrigin,boundedBody,file } from "@/server/http";
-import { sendEnvelope,voidEnvelope,uploadDocument,verificationLinks,senderDocument,shareEnvelope } from "@/server/workflow";
+import { sendEnvelope,voidEnvelope,uploadDocument,verificationLinks,senderDocument,shareEnvelope,getEnvelopeActivity } from "@/server/workflow";
 export const dynamic="force-dynamic";
 type Context={params:Promise<{id:string;action:string}>};
 export async function POST(req:Request,ctx:Context){return handled(async()=>{
@@ -18,5 +18,6 @@ export async function POST(req:Request,ctx:Context){return handled(async()=>{
   return json({error:"Action not found"},404);
 });}
 export async function GET(req:Request,ctx:Context){return handled(async()=>{const p=await principal(req),{id,action}=await ctx.params,url=new URL(req.url);if(action==="shares")return json(await shareList(p,id));
+  if(action==="activity")return json(await getEnvelopeActivity(p,id,url.searchParams.get("before")));
   if(action==="completion-copy")return json(await getCompletionCopy(p,id));
   if(!["documents","outputs"].includes(action))return json({error:"Not found"},404);return file(await senderDocument(p,id,z.uuid().parse(url.searchParams.get("file")),action==="outputs"));});}
