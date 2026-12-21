@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import Link from "./workspace-link";
 import { Plus, Save, Upload, Trash2, FileCheck2, Layers, Archive, RotateCcw, CalendarClock, X, Info } from "lucide-react";
-import { api, useWorkspace, ErrorNotice, Choice, Status } from "./app-kit";
+import { api, ApiError, useWorkspace, ErrorNotice, Choice, Status } from "./app-kit";
 import { ContentLoader } from "./content-loader";
 import { useStandaloneNavigationGuard } from "./navigation-guard";
 import { Button } from "./ui/button";
@@ -18,7 +18,7 @@ import { Downloads } from "./downloads";
 import { CompletionCopy } from "./completion-copy";
 import { fieldTypes, fieldInside, DOCX_NOTICE, type Field } from "@/lib/model";
 import { Alert, AlertTitle, AlertDescription } from "./ui/alert";
-import type { EnvelopeView, RecipientView, WorkspaceView } from "@/lib/ui-types";
+import type { ActivityPage, EnvelopeView, RecipientView, WorkspaceView } from "@/lib/ui-types";
 import { envelopePermissions, envelopeStepError, envelopeSteps, envelopeDraftPayload, envelopeForStep, mergeSavedEnvelopeStep, type EnvelopeStep, type EnvelopeGuard } from "@/lib/envelope-wizard";
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "./ui/alert-dialog";
 
@@ -105,6 +105,53 @@ function EnvelopeCreation({workspace,...session}:{workspace:WorkspaceView}&Edito
 export function Composer({id}:{id:string}) {
   const w=useWorkspace();
   return <EnvelopeEditor key={id} id={id} workspace={w.workspace} onSaved={w.refresh}/>;
+}
+
+function EnvelopeActivity({id,initial}:{id:string;initial:ActivityPage}) {
+  const [activity,setActivity]=useState<ActivityPage|null>(initial);
+  const [loading,setLoading]=useState(false);
+  const [error,setError]=useState<Error|null>(null);
+  const [status,setStatus]=useState("");
+  const request=useRef<AbortController|null>(null);
+  const list=useRef<HTMLUListElement>(null);
+  useEffect(()=>()=>request.current?.abort(),[]);
+
+  async function loadOlder() {
+    if(!activity?.nextActivityCursor||request.current)return;
+    const controller=new AbortController();
+    request.current=controller;
+    setLoading(true);
+    setError(null);
+    setStatus("");
+    try {
+      const query=new URLSearchParams({before:activity.nextActivityCursor});
+      const older=await api<ActivityPage>(`/api/envelopes/${id}/activity?${query}`,{signal:controller.signal});
+      if(controller.signal.aborted)return;
+      if(!older.nextActivityCursor)list.current?.focus({preventScroll:true});
+      setActivity({events:[...older.events,...activity.events],nextActivityCursor:older.nextActivityCursor});
+      setStatus(`${older.events.length} older activity entries loaded.`);
+    } catch(err) {
+      if(controller.signal.aborted)return;
+      if(err instanceof ApiError&&[401,403,404].includes(err.status))setActivity(null);
+      setError(err as Error);
+    } finally {
+      request.current=null;
+      if(!controller.signal.aborted)setLoading(false);
+    }
+  }
+
+  return <Card>
+    <CardHeader><CardTitle>Activity · UTC</CardTitle></CardHeader>
+    <CardContent>
+      {activity?.nextActivityCursor&&<Button type="button" variant="outline" className="mb-4" aria-disabled={loading} onClick={loadOlder}>{loading?"Loading older activity…":"Load older activity"}</Button>}
+      <span className="sr-only" role="status">{loading?"Loading older activity":status}</span>
+      <ErrorNotice error={error}/>
+      {activity&&<>
+        <ul ref={list} tabIndex={-1} className="audit-list" aria-label="Envelope activity">{activity.events.map(v=><li key={v.id}><strong>{v.event.replaceAll("_"," ")}</strong><span>{v.actor}</span><time dateTime={v.created_at}>{new Date(v.created_at).toISOString()}</time></li>)}</ul>
+        {!activity.events.length&&<p>No recorded activity yet.</p>}
+      </>}
+    </CardContent>
+  </Card>;
 }
 
 export function EnvelopeEditor({id,workspace,initialEnvelope,creation=false,embedded=false,onSaved,onGuardChange,onConfirmationPresence,onDismiss}:{id:string;workspace:WorkspaceView;initialEnvelope?:EnvelopeView;creation?:boolean;embedded?:boolean}&EditorSession) {
@@ -201,7 +248,7 @@ export function EnvelopeEditor({id,workspace,initialEnvelope,creation=false,embe
     </fieldset>
     {wizard&&<div className="envelope-wizard-footer"><Button variant="outline" disabled={guardedBusy||step===0} onClick={()=>{setStep(value=>Math.max(0,value-1) as EnvelopeStep);setError(null);setPreview(false);}}>Back</Button><span>Step {step+1} of {envelopeSteps.length}</span>{step<4&&<Button disabled={guardedBusy} onClick={continueStep}>{busy?"Saving…":"Continue"}</Button>}</div>}
     </TabsContent>
-    {!wizard&&<TabsContent value="activity" forceMount className="envelope-panel envelope-activity"><Card><CardHeader><CardTitle>Activity · UTC</CardTitle></CardHeader><CardContent><ul className="audit-list">{e.events.map(v=><li key={v.id}><strong>{v.event.replaceAll("_"," ")}</strong><span>{v.actor}</span><time dateTime={v.created_at}>{new Date(v.created_at).toISOString()}</time></li>)}</ul>{!e.events.length&&<p>No recorded activity yet.</p>}</CardContent></Card></TabsContent>}
+    {!wizard&&<TabsContent value="activity" forceMount className="envelope-panel envelope-activity"><EnvelopeActivity key={`${e.id}:${e.events.at(-1)?.id}:${e.nextActivityCursor}`} id={e.id} initial={{events:e.events,nextActivityCursor:e.nextActivityCursor??null}}/></TabsContent>}
     <Dialog open={deleteOpen} onOpenChange={open=>{if(!guardedBusy)setDeleteOpen(open);}}><DialogContent className="envelope-confirmation" closeDisabled={guardedBusy} onCloseAutoFocus={releaseDelete}><DialogHeader><DialogTitle>Delete this envelope?</DialogTitle><DialogDescription>Admin-only deletion records a reason and preserves signed originals.</DialogDescription></DialogHeader><Label htmlFor="delete-reason">Reason (minimum 3 characters)</Label><Input id="delete-reason" disabled={guardedBusy} value={deleteReason} maxLength={500} onChange={v=>{setDeleteReason(v.target.value);markExtra("delete");}}/><ErrorNotice error={error}/><DialogFooter><Button variant="outline" disabled={guardedBusy} onClick={()=>setDeleteOpen(false)}>Cancel</Button><Button variant="destructive" disabled={busy||deleteReason.trim().length<3} onClick={()=>run(async()=>{await api("/api/manage/lifecycle",{method:"POST",body:JSON.stringify({envelopeId:id,action:"delete",reason:deleteReason})});markExtra("delete",false);setDeleteOpen(false);setNotice("Restricted deletion recorded.");})}>Delete envelope</Button></DialogFooter></DialogContent></Dialog>
     <Dialog open={confirm} onOpenChange={open=>{if(!guardedBusy)setConfirm(open);}}><DialogContent className="envelope-confirmation" closeDisabled={guardedBusy} onCloseAutoFocus={event=>{
       if(!releaseConfirmation()){event.preventDefault();return;}
