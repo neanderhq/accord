@@ -1,11 +1,11 @@
 contract_version: 1
 minimum_neander_release: "2026.12.1796554755"
 id: accord
-title: Accord
+title: E-Signatures
 description: |
   **Prepare, send and track documents for signature.**
 
-  Accord is a company e-signature workspace with PDF field placement, sequential or parallel routing, and signed PDFs with evidence receipts. Preview and send up to 25 separate envelopes from a single-signer template, share a signing link that verifies each visitor’s email, or send a PDF-only completion copy to a non-signer.
+  E-Signatures is a company e-signature workspace with PDF field placement, sequential or parallel routing, and signed PDFs with evidence receipts. Preview and send up to 25 separate envelopes from a single-signer template, share a signing link that verifies each visitor’s email, or send a PDF-only completion copy to a non-signer.
 
   Explore fictional agreements, contacts and an archived envelope. DOCX conversion supports basic text, table grids and explicit page breaks. Upload a PDF when exact document presentation is required. Neander provides managed staff identity, email delivery and scheduled jobs. Optional webhooks use your endpoint.
 category: Documents & E-signatures

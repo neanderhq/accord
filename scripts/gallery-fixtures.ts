@@ -95,7 +95,7 @@ export async function installGalleryFixtures(context: BrowserContext, origin: st
   };
   const signing = {
     id: "checkout-first", title: equipmentTitle, state: "viewed", expiresAt: "2026-12-10T16:48:25.000Z",
-    branding: { name: "Accord", color: "#2563eb", logo: null },
+    branding: { name: "E-Signatures", color: "#2563eb", logo: null },
     recipient: { ...signer, consented: false }, fields: [field], documents: [equipment.record],
   };
   const replies = new Map<string, unknown>([

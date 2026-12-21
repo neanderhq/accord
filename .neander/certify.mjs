@@ -113,7 +113,7 @@ try {
     method: 'POST', body: { email: inbox, role: 'admin' },
   })).json();
   assert.equal(invitation.queued, true);
-  messageId = await waitForMail(/^You are invited to Accord$/, '/invite/');
+  messageId = await waitForMail(/^You are invited to E-Signatures$/, '/invite/');
 } finally {
   await app('/api/auth/managed', { method: 'DELETE' });
 }

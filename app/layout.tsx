@@ -6,7 +6,7 @@ import "./globals.css";
 import "./style.css";
 import type { ReactNode } from "react";
 import { DocumentLoad } from "@/components/document-load";
-export const metadata = { title: "Accord", referrer: "no-referrer", icons: { icon: "/accord.png" } };
+export const metadata = { title: "E-Signatures", referrer: "no-referrer", icons: { icon: "/accord.png" } };
 export default function Layout({ children }: { children: ReactNode }) {
   return <html lang="en"><body><DocumentLoad>{children}</DocumentLoad></body></html>;
 }

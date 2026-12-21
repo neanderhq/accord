@@ -1,6 +1,6 @@
 // One layout for every transactional email: product header, clear heading, short details,
 // a prominent action button, a small footer, and a matching plain-text fallback.
-export const PRODUCT_NAME = "Accord";
+export const PRODUCT_NAME = "E-Signatures";
 
 const escapeHtml = (v: string) => v.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 

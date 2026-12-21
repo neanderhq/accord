@@ -31,7 +31,7 @@ export async function inviteStaff(p:Principal,input:unknown){
   const token=newToken();
   const t=(await c.query("INSERT INTO action_tokens(company_id,kind,email,user_id,role,token_hash,expires_at) VALUES($1,'invite',$2,$3,$4,$5,clock_timestamp()+interval '7 days') RETURNING id",[p.companyId,v.email,p.userId,v.role,hash(token)])).rows[0];
   const actionUrl=`${publicOrigin()}/invite/${token}`;
-  await queueMail(c,{companyId:p.companyId,kind:'staff_invite',key:`invite:${t.id}`,email:v.email,subject:'You are invited to Accord',
+  await queueMail(c,{companyId:p.companyId,kind:'staff_invite',key:`invite:${t.id}`,email:v.email,subject:'You are invited to E-Signatures',
     text:`You have been invited to send and manage documents for signature. Accept your invitation within 7 days: ${actionUrl}`,
     actionUrl,actionTokenId:t.id});
   await audit(c,{company_id:p.companyId},p,'staff_invited',{email:v.email,role:v.role});

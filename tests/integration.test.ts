@@ -1924,7 +1924,7 @@ test("an interrupted historical SES delivery cannot be resent or rewritten after
   const eventKey=`historical:${randomUUID()}`;
   const payload=automation.seal({
     companyId:admin().companyId,kind:"staff_invite",key:eventKey,email:address,
-    subject:"You are invited to Accord",text:"Accept your invitation within 7 days: https://accord.example.test/invite/fixture",
+    subject:"You are invited to E-Signatures",text:"Accept your invitation within 7 days: https://accord.example.test/invite/fixture",
   });
   const pool=getPool();
   try{
