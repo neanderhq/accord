@@ -239,7 +239,7 @@ async function main() {
     browser = await chromium.launch();
     const context = await browser.newContext({ viewport: { width: 1600, height: 1050 } }), page = await context.newPage();
     page.setDefaultTimeout(20000);
-    await page.goto(`${origin.origin}/login`); assert.match(await page.title(), /Accord/);
+    await page.goto(`${origin.origin}/login`); assert.match(await page.title(), /E-Signatures/);
     await page.getByLabel('Email address', { exact: true }).fill('admin@accord.test');
     await page.getByLabel('Password', { exact: true }).fill(password);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
