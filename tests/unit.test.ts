@@ -382,8 +382,8 @@ test("sidebar server render starts expanded with a named native toggle and label
 test("logo mark can decorate the expansion control without repeating a brand name",()=>{
  const mark=renderToStaticMarkup(createElement(AccordBrand,{markOnly:true}));
  assert.match(mark,/<span aria-hidden="true"/);assert.match(mark,/class="accord-brand-mark"/);assert.match(mark,/alt=""/);
- assert.doesNotMatch(mark,/accord-brand-name|>E-Signatures<|tabindex|<button|<a\b/);
- assert.match(renderToStaticMarkup(createElement(AccordBrand)),/class="accord-brand-name">E-Signatures<\/span>/);
+ assert.doesNotMatch(mark,/accord-brand-name|>Neander E-Signatures<|tabindex|<button|<a\b/);
+ assert.match(renderToStaticMarkup(createElement(AccordBrand)),/class="accord-brand-name">Neander E-Signatures<\/span>/);
 });
 
 test("all six Settings routes select their own page and the index redirects to Contacts",()=>{
@@ -836,7 +836,7 @@ test('transactional email template: product heading, action button and plain-tex
   assert.match(m.html, /<a href="https:\/\/example.com\/sign\/abc"[^>]*>Review and sign<\/a>/);
   assert.ok(m.html.includes('NDA &lt;draft&gt;') && !m.html.includes('<draft>'), 'subject is escaped');
   assert.match(m.html, /#123456/); assert.match(m.html, /on behalf of Acme Demo Ltd/);
-  assert.match(m.text, /^E-Signatures/); assert.match(m.text, /Review and sign: https:\/\/example.com\/sign\/abc/);
+  assert.match(m.text, /^Neander E-Signatures/); assert.match(m.text, /Review and sign: https:\/\/example.com\/sign\/abc/);
   assert.ok(!/<(a|html|table|p)[\s>]/.test(m.text), 'plain text has no HTML markup');
   assert.doesNotMatch(m.html + m.text, /Neander|Team eSignature|DocuSign/i);
   // A reminder preserves the original message body and uses its own heading.
