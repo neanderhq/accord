@@ -838,7 +838,7 @@ test('transactional email template: product heading, action button and plain-tex
   assert.match(m.html, /#123456/); assert.match(m.html, /on behalf of Acme Demo Ltd/);
   assert.match(m.text, /^Neander E-Signatures/); assert.match(m.text, /Review and sign: https:\/\/example.com\/sign\/abc/);
   assert.ok(!/<(a|html|table|p)[\s>]/.test(m.text), 'plain text has no HTML markup');
-  assert.doesNotMatch(m.html + m.text, /Neander|Team eSignature|DocuSign/i);
+  assert.doesNotMatch(m.html + m.text, /Neander(?! E-Signatures)|Team eSignature|DocuSign/i);
   // A reminder preserves the original message body and uses its own heading.
   const r = renderEmail({ kind: 'reminder', subject: 'Reminder: Signature requested: NDA', text: 'Review and sign NDA: https://example.com/sign/abc' });
   assert.equal((r.html.match(/NDA/g) ?? []).length, 2, 'title appears in <title> and once in the body');
