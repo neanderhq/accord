@@ -64,7 +64,7 @@ test("branded loading shows only the Accord mark and a screen-reader status",()=
  const markup=renderToStaticMarkup(createElement(WorkspaceLoader));
  assert.match(markup,/<div class="workspace-loading" role="status">/);
  assert.equal((markup.match(/<img\b/g)??[]).length,1);
- assert.ok(decodeURIComponent(markup).includes("/accord.png"));
+ assert.ok(decodeURIComponent(markup).includes("/product-mark.svg"));
  assert.match(markup,/<img[^>]*alt=""[^>]*aria-hidden="true"[^>]*width="84"[^>]*height="84"/);
  assert.match(markup,/<span class="sr-only">Loading your workspace<\/span>/);
  assert.equal(markupText(markup),"Loading your workspace");
