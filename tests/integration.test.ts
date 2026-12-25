@@ -1903,6 +1903,90 @@ test("configured delivery attempts record acceptance, definite failure, and retr
   }
 });
 
+test("signoff mail coalesces final status while preserving signer copies, evidence and access boundaries",async t=>{
+ for(const ownerSigner of [0,1,null])await t.test(ownerSigner===null?"owner separate":`owner is signer ${ownerSigner+1}`,async()=>{
+  const pool=getPool(),owner={...sender(),companyId:randomUUID()};
+  await transaction(async c=>{
+   await c.query("INSERT INTO companies(id,name) VALUES($1,'Synthetic signoff notifications')",[owner.companyId]);
+   await c.query("INSERT INTO memberships(company_id,user_id,role) VALUES($1,$2,'admin')",[owner.companyId,owner.userId]);
+   await c.query("INSERT INTO company_settings(company_id,webhook_url,webhook_secret) VALUES($1,'https://hooks.example.test/signoff','synthetic-signoff-secret')",[owner.companyId]);
+  });
+  const fixture=await makeDraft("parallel",true,owner);
+  const rs=fixture.rs.map((r,i)=>({...r,email:i===ownerSigner?owner.email.toUpperCase():r.email}));
+  // Exactly two initials and one signature per signer, independent of notification count.
+  const fields:Field[]=rs.flatMap((r,i)=>["initials","initials","signature"].map((type,j)=>({
+   id:randomUUID(),documentId:fixture.e.documents[j===2?1:0].id,recipientId:r.id,type:type as Field["type"],
+   page:0,x:60+i*250,y:80+j*60,width:180,height:40,required:true,
+  })));
+  const e=await workflow.saveDraft(owner,fixture.e.id,{version:fixture.e.version,title:fixture.e.title,routing:"parallel",recipients:rs,fields});
+  const copy=await changeCompletionCopy(owner,e.id,{action:"save",email:"archive@client.test",version:e.version});
+  await workflow.sendEnvelope(owner,e.id,{version:copy.version,confirmed:true,expiresInDays:7});
+  const links=await workflow.verificationLinks(owner,e.id);
+  const access=rs.map(r=>({token:links.links.find(l=>l.email.toLowerCase()===r.email.toLowerCase())!.path.split("/").at(-1)!,code:r.accessCode}));
+  const submissions=rs.map(r=>payload({...fixture,fields},r.id));
+  const jobs=async()=>(await pool.query("SELECT id,kind,event_key,payload FROM delivery_jobs WHERE envelope_id=$1 AND kind IN ('sender_notification','completion_copy','external_completion_copy') ORDER BY event_key",[e.id])).rows;
+  const events=async()=>(await pool.query("SELECT id,event,data FROM audit_events WHERE envelope_id=$1 AND event IN ('signed','completed') ORDER BY created_at,id",[e.id])).rows;
+  await Promise.all(access.map(a=>workflow.consent(a)));
+  const first=await workflow.submit(access[0],submissions[0]);
+  assert.deepEqual(first,{state:"part-signed",idempotent:false});
+  const interim=await jobs();assert.equal(interim.length,1);
+  assert.equal(interim[0].kind,"sender_notification");
+  const signed=automation.unseal(interim[0].payload);
+  assert.equal(signed.email,owner.email);assert.equal(signed.subject,`Envelope signed: ${e.title}`);
+  assert.ok(signed.text.includes('is now signed'));
+  assert.deepEqual(await workflow.submit(access[0],submissions[0]),{state:"part-signed",idempotent:true});
+  assert.deepEqual(await jobs(),interim);
+  const results=await Promise.all([workflow.submit(access[1],submissions[1]),workflow.submit(access[1],submissions[1])]);
+  assert.ok(results.every(r=>r.state==="completed"));assert.equal(results.filter(r=>r.idempotent).length,1);
+  const queued=await jobs(),messages=queued.map(j=>({...automation.unseal(j.payload),kind:j.kind}));
+  assert.equal(queued.length,ownerSigner===null?5:4);
+  const ownerMessages=messages.filter(m=>m.email.toLowerCase()===owner.email.toLowerCase());
+  assert.deepEqual(ownerMessages.map(m=>m.subject).sort(),[
+   `Envelope signed: ${e.title}`,ownerSigner===null?`Envelope completed: ${e.title}`:`Completed documents: ${e.title}`,
+  ].sort());
+  const copies=messages.filter(m=>m.kind==='completion_copy');assert.equal(copies.length,2);
+  for(const r of rs){
+   const message=copies.find(m=>m.recipientId===r.id)!;
+   assert.equal(message.email.toLowerCase(),r.email.toLowerCase());assert.equal(message.subject,`Completed documents: ${e.title}`);
+   assert.ok(message.text.includes('completed PDFs and receipt'));assert.ok(message.text.includes(message.actionUrl));
+   const a={token:new URL(message.actionUrl).pathname.split('/').at(-1)!,code:r.accessCode};
+   await denied(workflow.completionView({...a,code:undefined}),"CODE_REQUIRED");
+   assert.ok((await workflow.completionView(a)).outputs.some((o:{kind:string})=>o.kind==='receipt'));
+   await denied(workflow.submit(a,submissions[0]),"LINK_INVALID");
+  }
+  const external=messages.find(m=>m.kind==='external_completion_copy')!;
+  assert.equal(external.email,'archive@client.test');
+  const externalAccess={token:new URL(external.actionUrl).pathname.split('/').at(-1)!};
+  const externalView=await workflow.completionView(externalAccess);
+  assert.ok(externalView.outputs.every((o:{kind:string})=>o.kind==='signed_pdf'));
+  const completed=await workflow.getEnvelope(owner,e.id),receipt=completed.outputs.find(o=>o.kind==='receipt')!;
+  await denied(workflow.completionView(externalAccess,receipt.id),"NOT_FOUND");
+  await denied(workflow.getEnvelope(users['b:admin'],e.id),"NOT_FOUND");
+  const evidence=await events();assert.equal(evidence.filter(a=>a.event==='signed').length,2);assert.equal(evidence.filter(a=>a.event==='completed').length,1);
+  for(const a of evidence.filter(a=>a.event==='signed'))assert.equal(a.data.fields.length,3);
+  const receiptFile=await workflow.senderDocument(owner,e.id,receipt.id,true);
+  const receiptEvents=JSON.parse(receiptFile.bytes.toString()).events;
+  assert.equal(receiptEvents.filter((a:{event:string})=>a.event==='signed').length,2);
+  assert.equal(receiptEvents.filter((a:{event:string})=>a.event==='completed').length,1);
+  const webhookRows=async()=>(await pool.query("SELECT id,event,payload FROM webhook_events WHERE envelope_id=$1 AND event IN ('signed','completed') ORDER BY id",[e.id])).rows;
+  const hooks=await webhookRows();assert.equal(hooks.length,3);
+  assert.deepEqual(hooks.map(h=>h.id).sort(),evidence.map(a=>a.id).sort());
+  for(const h of hooks){const body=JSON.parse(h.payload);assert.equal(body.id,h.id);assert.equal(body.type,h.event);assert.equal(body.envelopeId,e.id);assert.equal(body.companyId,owner.companyId);}
+  const linkRows=async()=>(await pool.query("SELECT l.* FROM completion_links l JOIN recipients r ON r.id=l.recipient_id WHERE r.envelope_id=$1 ORDER BY l.id",[e.id])).rows;
+  const initialLinks=await linkRows();assert.equal(initialLinks.length,2);
+  const externalRows=async()=>(await pool.query("SELECT * FROM completion_copies WHERE envelope_id=$1",[e.id])).rows;
+  const initialExternal=await externalRows();assert.equal(initialExternal[0].generation,1);
+  const completion=evidence.find(a=>a.event==='completed')!;
+  // Re-queue concurrently through independent transactions, without relying on the caller's lock.
+  await Promise.all([0,1].map(()=>transaction(c=>automation.queueStatus(c,{...e,company_id:owner.companyId},'completed',completion.id))));
+  for(let i=0;i<2;i++)assert.deepEqual(await workflow.submit(access[i],submissions[i]),{state:"completed",idempotent:true});
+  await denied(workflow.submit({...access[1],code:undefined},submissions[1]),"SIGNING_CLOSED");
+  await denied(workflow.submit(access[1],{...submissions[1],idempotencyKey:randomUUID()}),"SIGNING_CLOSED");
+  assert.deepEqual(await jobs(),queued);assert.deepEqual(await linkRows(),initialLinks);assert.deepEqual(await externalRows(),initialExternal);
+  assert.deepEqual(await events(),evidence);assert.deepEqual(await webhookRows(),hooks);
+ });
+});
+
 test("sender notifications require an active owner and the current destination on delivery and retry",async()=>{
   const pool=getPool();
   const owner={companyId:admin().companyId,userId:randomUUID(),memberId:randomUUID(),email:`owner-${randomUUID()}@example.com`};

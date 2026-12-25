@@ -1,4 +1,4 @@
-import { queueStatus,queueSigning,mailConfigured } from "./automation";
+import { queueStatus,queueSigning,mailConfigured,type StatusNotificationOptions } from "./automation";
 import { convertDocx } from "./docx";
 import { createHmac, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
@@ -22,9 +22,9 @@ export async function member(c: PoolClient, p: Principal, write=false, lock=true
   if(write && !["admin","sender"].includes(m.role)) fail(403,"READ_ONLY","Your role can view envelopes but cannot change them.");
   return m;
 }
-export async function audit(c:PoolClient,e:{company_id:string;id?:string},p:{userId?:string;ip?:string;ua?:string},event:string,data:unknown={}) {
+export async function audit(c:PoolClient,e:{company_id:string;id?:string},p:{userId?:string;ip?:string;ua?:string},event:string,data:unknown={},notificationOptions:StatusNotificationOptions={}) {
   const {rows:[entry]}=await c.query<{id:string}>("INSERT INTO audit_events(company_id,envelope_id,actor,event,ip,ua,data) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id",[e.company_id,e.id??null,p.userId??"recipient",event,p.ip??null,p.ua?.slice(0,512)??null,JSON.stringify(data)]);
-  await queueStatus(c,e,event,entry.id);
+  await queueStatus(c,e,event,entry.id,notificationOptions);
   return entry.id;
 }
 export async function expire(c:PoolClient,e:Envelope,p:{ip?:string;ua?:string}) {
@@ -478,8 +478,9 @@ export async function submit(a:Access,input:unknown) {
     if(!r.consent_at) fail(409,"CONSENT_REQUIRED","Give explicit electronic consent before signing.");
     const assigned=e.fields.filter(f=>f.recipientId===r.id);try {validateValues(assigned,v.values);}catch(err){fail(400,"FIELDS_REQUIRED",(err as Error).message);}
     await c.query("UPDATE recipients SET status='signed',signed_at=clock_timestamp(),values=$2,submission_key=$3,submission_hash=$4 WHERE id=$1",[r.id,JSON.stringify(v.values),v.idempotencyKey,digest]);
-    await audit(c,e,{...a,userId:`recipient:${r.id}`},"signed",{fields:assigned.map(f=>f.id),idempotencyKey:v.idempotencyKey});
     const remaining=(await c.query("SELECT 1 FROM recipients WHERE envelope_id=$1 AND status<>'signed'",[e.id])).rowCount;
+    // The final signature and completion commit together; keep both events but send completion mail only.
+    await audit(c,e,{...a,userId:`recipient:${r.id}`},"signed",{fields:assigned.map(f=>f.id),idempotencyKey:v.idempotencyKey},{completionPending:!remaining});
     if(!remaining) {await complete(c,e,{...a,userId:`recipient:${r.id}`});return {state:"completed",idempotent:false};}
     await c.query("UPDATE envelopes SET state='part-signed',version=version+1 WHERE id=$1",[e.id]);return {state:"part-signed",idempotent:false};
   },{key:v.idempotencyKey,digest});
