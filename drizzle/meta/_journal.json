@@ -99,6 +99,13 @@
       "when": 1797370800003,
       "tag": "0013_envelope_activity",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797370800004,
+      "tag": "0014_session_instants",
+      "breakpoints": true
     }
   ]
 }

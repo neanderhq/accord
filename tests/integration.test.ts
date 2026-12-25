@@ -4,7 +4,7 @@ import { createHmac, randomUUID, randomBytes } from "node:crypto";
 import { PDFDocument, degrees, PDFName } from "pdf-lib";
 import { Client, type QueryResult } from "pg";
 import { getPool, transaction } from "../server/db";
-import { tenantAuth } from "../server/auth";
+import { getAuth, tenantAuth } from "../server/auth";
 import { nativeToken } from "../scripts/test-native-auth.mjs";
 import { POST as redeemInvitationRoute } from "../app/api/account/[action]/route";
 import { DELETE as signOutRoute, POST as staffSignInRoute } from "../app/api/auth/managed/route";
@@ -30,6 +30,7 @@ import { GET as publicSigningRoute } from "../app/api/public-signing/[action]/[t
 import { POST as recipientAction } from "../app/api/sign/[token]/[action]/route";
 import { POST as publicSigningAction } from "../app/api/public-signing/[action]/[token]/route";
 import { GET as completionRoute } from "../app/api/complete/[token]/route";
+import { signingPdfFixture, assertPdfMatchesScreen } from "./helpers/signing-pdf";
 
 // No schema reset, truncation, fake database or network server. Fixtures remain synthetic
 // and auditable in the explicitly approved development database after the test run.
@@ -472,6 +473,33 @@ test("native login preserves legacy owner ID and denies tampered, revoked and cr
  const signedOut=await signOutRoute(new Request(origin+"/api/auth/managed",{method:"DELETE",headers:{cookie,origin}}));
  assert.equal(signedOut.status,200);assert.equal((await workspace(cookie)).status,401);
 });
+test("managed session instants preserve login, expiry and Firebase revocation across timezones",async()=>{
+ const fixture=users["b:other-sender"],auth=getAuth().api;
+ const login=await signIn(fixture);
+ const headers=new Headers({cookie:login}),digest=hash(login.split("=")[1]);
+ const session=async()=>auth.getSession({headers});
+ const row=(await getPool().query("SELECT authenticated_at,valid_until FROM session WHERE id=$1",[digest])).rows[0];
+ assert.ok(Math.abs(row.authenticated_at.getTime()-Date.now())<300000);
+ assert.ok(Math.abs(row.valid_until.getTime()-Date.now()-8*60*60*1000)<10000);
+ assert.equal((await session())?.user.id,fixture.userId);
+ // Historical fields are retained but must never decide authentication or expiry.
+ await getPool().query("UPDATE session SET created_at=timestamp '2000-01-01',expires_at=timestamp '2000-01-01' WHERE id=$1",[digest]);
+ assert.equal((await session())?.user.id,fixture.userId);
+ await getPool().query("UPDATE session SET valid_until=clock_timestamp()-interval '1 second' WHERE id=$1",[digest]);
+ assert.equal(await session(),null);
+ await getPool().query("UPDATE session SET valid_until=clock_timestamp()+interval '8 hours',authenticated_at=NULL WHERE id=$1",[digest]);
+ assert.equal(await session(),null,"Ambiguous legacy sessions require a new login");
+ assert.equal((await getPool().query("SELECT user_id FROM session WHERE id=$1",[digest])).rows[0].user_id,fixture.userId);
+ const fresh=await signIn(fixture),freshHeaders=new Headers({cookie:fresh});
+ assert.equal((await auth.getSession({headers:freshHeaders}))?.user.id,fixture.userId);
+ const identity=await tenantAuth().getUserByEmail(fixture.email);
+ // Firebase revocation has one-second precision: advance beyond this login's auth_time.
+ await new Promise(resolve=>setTimeout(resolve,1100));
+ await tenantAuth().revokeRefreshTokens(identity.uid);
+ assert.equal(await auth.getSession({headers:freshHeaders}),null,"Firebase revocation must reject the previously valid session");
+ const renewed=await signIn(fixture);
+ assert.equal((await auth.getSession({headers:new Headers({cookie:renewed})}))?.user.id,fixture.userId);
+});
 test("two PDFs / two recipients: sequential turn, codes, explicit consent, required fields, immutable originals and real output hashes",async()=>{
  const f=await sent("sequential",true);
  const sharedWith=users["a:read-only"].userId;
@@ -573,6 +601,47 @@ test("two PDFs / two recipients: sequential turn, codes, explicit consent, requi
  assert.equal((await getPool().query("SELECT count FROM request_limits WHERE key=$1",[limitKey])).rows[0].count,121);
  await getPool().query("UPDATE completion_links SET expires_at=now()-interval '1 second' WHERE token_hash=$1",[hash(token)]);await denied(workflow.completionView(completeAccess),"COMPLETION_LINK_INVALID");
 });
+test("two sequential people retain distinct drawn signatures and initials in completed PDFs at every rotation",async()=>{
+ const owner=sender(),recipients=[{id:randomUUID(),name:"Avery Morgan",email:"avery@client.test",order:1},{id:randomUUID(),name:"Jordan Lee",email:"jordan@client.test",order:2}];
+ let e=await workflow.createEnvelope(owner,"Synthetic orientation regression #578");
+ const fixtures:(Awaited<ReturnType<typeof signingPdfFixture>>&{documentId:string})[]=[];
+ for(const rotations of [[0,90],[180,270]]) {
+  const fixture=await signingPdfFixture(rotations,randomUUID(),recipients.map(r=>r.id));
+  e=await workflow.uploadDocument(owner,e.id,e.version,`Fictional rotations ${rotations.join("-")}.pdf`,fixture.bytes);
+  const documentId=e.documents.find(d=>!fixtures.some(previous=>previous.documentId===d.id))!.id;
+  for(const field of fixture.fields)field.documentId=documentId;
+  fixtures.push({...fixture,documentId});
+ }
+ const fields=fixtures.flatMap(fixture=>fixture.fields),values=Object.assign({},...fixtures.map(fixture=>fixture.values)) as Record<string,string>;
+ e=await workflow.saveDraft(owner,e.id,{version:e.version,title:e.title,routing:"sequential",recipients,fields});
+ await workflow.sendEnvelope(owner,e.id,{version:e.version,confirmed:true,expiresInDays:7});
+ const links=await workflow.verificationLinks(owner,e.id);
+ const access=recipients.map(recipient=>({token:links.links.find(link=>link.email===recipient.email)!.path.split("/").at(-1)!}));
+ await denied(workflow.signingView(access[1]),"WAITING_FOR_RECIPIENT");
+ for(let person=0;person<recipients.length;person++) {
+  const view=await workflow.signingView(access[person]);
+  assert.deepEqual(new Set(view.fields.map(field=>field.id)),new Set(fields.filter(field=>field.recipientId===recipients[person].id).map(field=>field.id)));
+  // Exercise the same consent/submit route handlers as the browser, including validation.
+  for(const action of ["consent","submit"]) {
+   const body=action==="consent"?{accepted:true}:{idempotencyKey:randomUUID(),values:Object.fromEntries(view.fields.map(field=>[field.id,values[field.id]]))};
+   const response=await recipientAction(new Request(origin+`/api/sign/${access[person].token}/${action}`,{method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify(body)}),{params:Promise.resolve({token:access[person].token,action})});
+   assert.equal(response.status,200);
+   if(action==="submit")assert.equal((await response.json()).state,person===0?"part-signed":"completed");
+  }
+  if(person===0)assert.equal((await workflow.getEnvelope(owner,e.id)).outputs.length,0,"no completed PDF until both people sign");
+ }
+ e=await workflow.getEnvelope(owner,e.id);
+ assert.equal(e.state,"completed");assert.equal(e.recipients.filter(recipient=>recipient.status==="signed").length,2);assert.equal(e.outputs.length,3);
+ const completedLinks=await workflow.verificationLinks(owner,e.id,"complete"),token=completedLinks.links[0].path.split("/").at(-1)!;
+ for(const fixture of fixtures) {
+  const output=(await getPool().query("SELECT id,sha256 FROM outputs WHERE envelope_id=$1 AND document_id=$2",[e.id,fixture.documentId])).rows[0];
+  const downloaded=await workflow.completionView({token},output.id) as {bytes:Buffer;sha256:string};
+  assert.equal(hash(downloaded.bytes),output.sha256);assert.equal(downloaded.sha256,output.sha256);
+  await assertPdfMatchesScreen(downloaded.bytes,fixture.marks);
+  assert.deepEqual((await workflow.senderDocument(owner,e.id,fixture.documentId)).bytes,fixture.bytes,"original remains immutable");
+ }
+});
+
 test("completion bounds historical access evidence and preserves each signer's first access and transitions",async t=>{
  const f=await sent("parallel");
  const pool=getPool(),envelopeId=f.e.id;

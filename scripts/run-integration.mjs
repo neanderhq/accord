@@ -13,6 +13,8 @@ if(!process.env.DATABASE_URL||process.env.TEAM_ESIGN_DEV_DATABASE!=='1'||process
   await client.connect();
   const result=await client.query("SELECT EXISTS(SELECT 1 FROM pg_trigger WHERE tgname='completion_consistency' AND NOT tgisinternal) AND to_regclass('public.rate_limit') IS NOT NULL AS ready");
   ready=result.rows[0].ready;
+  const timezone=await client.query("SHOW TimeZone");
+  console.log(`Integration timezones: app=${Intl.DateTimeFormat().resolvedOptions().timeZone}; database=${timezone.rows[0].TimeZone}`);
   if(!ready)console.error('INTEGRATION_MIGRATIONS_REQUIRED: required migration guards are absent. Confirm this is the isolated Team eSignature development target, then run pnpm db:migrate. No workflow tests ran; no data was written.');
  }catch{console.error('INTEGRATION_DATABASE_UNAVAILABLE: check the isolated development connection through the environment card. No workflow tests ran.');}
  finally{await client.end();}

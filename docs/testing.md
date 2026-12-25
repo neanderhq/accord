@@ -52,3 +52,43 @@ product acceptance, physical-device/mobile coverage, managed Neon/Cloud Run
 deployment, real email delivery or the desktop Neander Publish path. Keep the
 README's product-specific limitations. Add regression tests for behavior changes;
 do not replace real app checks with boilerplate-only assertions.
+
+## Drawn signature orientation (#578)
+
+`pnpm test` renders PDFs with PDF.js and its locked optional `@napi-rs/canvas`
+dependency. The asymmetric fictional signatures and initials are compared with
+independent screen-coordinate SVG rasters, over whole pages and each field, at
+0/90/180/270 degrees with crop offsets. Comparisons allow one PDF point for
+anti-aliasing and require over 98% coverage in both directions. Negative controls
+reject mirrors, displaced/missing marks and swapped people; typed marks also
+retain their orientation and field bounds.
+
+`pnpm test:integration` additionally completes two sequential recipients through
+the consent/submit handlers across two PDFs and four pages, then checks both
+people's marks in the completion downloads. Use only the isolated database
+described above. These checks do not exercise browser pointer input or establish
+reproduction of the original reporter's browser/device incident.
+
+## Managed session timezone regressions
+
+New staff sessions store authentication and expiry instants as `timestamptz`.
+Migration `0014_session_instants` adds nullable columns without converting or
+rewriting historical timestamps, identities or evidence. Sessions without these
+instants require a fresh managed login after rollout; their ambiguous timestamps
+are never guessed. Apply migrations before deploying the updated app.
+
+Run the full integration entry point on a fresh disposable database for each
+app/database timezone pair, including `Asia/Kolkata`/`UTC`,
+`UTC`/`Asia/Kolkata` and `America/Los_Angeles`/`UTC`. Set the app's `TZ` and
+the disposable database's `TimeZone` independently; the runner prints both.
+The session regression covers fresh login, the eight-hour lifetime, expiry,
+legacy-session rejection, Firebase revocation and renewed login. Existing PDF
+orientation and placement checks still run in each full suite.
+
+The production smoke suite keeps browser/emulator configuration on loopback.
+Its mounted test transport maps only demo-project Firebase REST calls to the
+same official emulator host used by the Admin SDK, including Docker Desktop's
+host address on macOS. This does not relax the application's emulator guards.
+Setup failures report only HTTP status and a bounded public error code, never
+response bodies, sign-in links or cookies. Deliberate transport failures must
+return `503 AUTH_PROVIDER_UNAVAILABLE` without creating setup records.

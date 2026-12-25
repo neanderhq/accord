@@ -92,8 +92,9 @@ export async function issueStaffSession(identity:Identity,user?:AppUser){
     if(!(await c.query("SELECT 1 FROM memberships WHERE user_id=$1 AND active FOR SHARE",[profile.id])).rowCount){
       fail(403,"MEMBERSHIP_REQUIRED","An active company membership is required.");
     }
-    await c.query(`INSERT INTO session(id,token,user_id,created_at,updated_at,expires_at)
-      VALUES($1,$1,$2,to_timestamp($3),clock_timestamp(),clock_timestamp()+$4*interval '1 second')`,[digest,profile.id,identity.authTime,lifetime]);
+    await c.query(`INSERT INTO session(id,token,user_id,created_at,updated_at,expires_at,authenticated_at,valid_until)
+      VALUES($1,$1,$2,to_timestamp($3),clock_timestamp(),clock_timestamp()+$4*interval '1 second',
+        to_timestamp($3),clock_timestamp()+$4*interval '1 second')`,[digest,profile.id,identity.authTime,lifetime]);
   });
   return cookie(token,lifetime);
 }
@@ -109,9 +110,9 @@ async function getSession({headers}:{headers:Headers}){
   if(!token)return null;
   const {tenantId}=authConfiguration();
   const row=(await getPool().query<AppUser&{provider_uid:string;authenticated_at:Date}>(`
-    SELECT u.id,u.name,u.email,i.provider_uid,s.created_at AS authenticated_at FROM session s
+    SELECT u.id,u.name,u.email,i.provider_uid,s.authenticated_at FROM session s
     JOIN "user" u ON u.id=s.user_id JOIN staff_identities i ON i.user_id=u.id
-    WHERE s.id=$1 AND s.expires_at>clock_timestamp() AND i.tenant_id=$2`,[hash(token),tenantId])).rows[0];
+    WHERE s.id=$1 AND s.authenticated_at IS NOT NULL AND s.valid_until>clock_timestamp() AND i.tenant_id=$2`,[hash(token),tenantId])).rows[0];
   if(!row)return null;
   try{
     const identity=await tenantAuth().getUser(row.provider_uid);

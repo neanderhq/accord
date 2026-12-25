@@ -37,13 +37,27 @@ exports.requestPreviewOwner = async () =>
 `);
   await writeFile(preload, `
 const fetch = globalThis.fetch;
+const emulatorFetch = (input, init) => {
+  const url = input instanceof Request ? input.url : String(input);
+  const endpoint = new URL(url);
+  if (process.env.NEANDER_AUTH_PROJECT_ID?.startsWith('demo-') &&
+      endpoint.origin === process.env.ACCORD_TEST_AUTH_EMULATOR_URL &&
+      endpoint.pathname.startsWith('/identitytoolkit.googleapis.com/')) {
+    if (process.env.ACCORD_TEST_AUTH_TRANSPORT_FAILURE === '1') throw new TypeError('Synthetic emulator transport failure');
+    // Keep app/browser configuration loopback-only. Only this mounted test transport
+    // maps server REST requests to the same official emulator as the Admin SDK.
+    endpoint.host = process.env.FIREBASE_AUTH_EMULATOR_HOST;
+    return fetch(input instanceof Request ? new Request(endpoint, input) : endpoint, init);
+  }
+  return fetch(input, init);
+};
 globalThis.fetch = async (input, init) => {
   const url = input instanceof Request ? input.url : String(input);
   if (process.env.ACCORD_TEST_REJECT_PUBLISHER_IDENTITY === '1') {
     const endpoint = new URL(url);
     if (endpoint.origin === process.env.ACCORD_TEST_AUTH_EMULATOR_URL &&
         endpoint.pathname === '/identitytoolkit.googleapis.com/v1/accounts:signInWithEmailLink') {
-      const exchange = await fetch(input, init);
+      const exchange = await emulatorFetch(input, init);
       if (!exchange.ok) return exchange;
       const identity = await exchange.json();
       if (typeof identity.idToken !== 'string' || !identity.idToken) {
@@ -54,7 +68,7 @@ globalThis.fetch = async (input, init) => {
     }
   }
   if (url === ${JSON.stringify(publisherEndpoint)}) throw new Error('Unexpected direct publisher fetch');
-  return fetch(input, init);
+  return emulatorFetch(input, init);
 };
 `);
   let tokens = 0;
@@ -140,8 +154,11 @@ async function main() {
         method: 'POST', headers: { origin: origin.origin, 'content-type': 'application/json' },
         body: JSON.stringify(input),
       });
-      assert.equal(response.status, status, `Company setup ${input.action} returned the wrong status`);
-      return { body: await response.json(), cookie: response.headers.get('set-cookie') };
+      const body = await response.json().catch(() => ({ code: 'INVALID_JSON_RESPONSE' }));
+      // Only a bounded public error code is safe to report: never bodies, links or cookies.
+      const code = typeof body?.code === 'string' && /^[A-Z_]{1,64}$/.test(body.code) ? body.code : 'NO_ERROR_CODE';
+      assert.equal(response.status, status, `Company setup ${input.action}: HTTP ${response.status}, code ${code}`);
+      return { body, cookie: response.headers.get('set-cookie') };
     };
     const claim = (email, code, status) => checkSetup({ action: 'claim', company: 'Fixture Company',
       name: 'Fixture Owner', email, password, code }, status);
@@ -184,6 +201,14 @@ async function main() {
       console.log(`PASS: built image grants one administrator membership to the verified owner in ${context}`);
     };
     const publisherEmail = environment.ACCORD_TEST_PUBLISHER_EMAIL;
+    environment.ACCORD_TEST_AUTH_TRANSPORT_FAILURE = '1';
+    await restart();
+    assert.equal((await requestLink(publisherEmail, 503)).body.code, 'AUTH_PROVIDER_UNAVAILABLE');
+    assert.equal((await claim(publisherEmail, 'unused-fixture-code', 503)).body.code, 'AUTH_PROVIDER_UNAVAILABLE');
+    await checkNoSetupWrites(setupSchemas[0]);
+    delete environment.ACCORD_TEST_AUTH_TRANSPORT_FAILURE;
+    await restart();
+    console.log('PASS: built image reports emulator transport failures as HTTP 503 without setup writes');
     assert.equal((await claim('different@accord.test', 'unused-fixture-code', 403)).body.code, 'PUBLISHER_MISMATCH');
     environment.ACCORD_TEST_PUBLISHER_UNAVAILABLE = '1';
     await restart();

@@ -38,7 +38,8 @@ export async function flatten(bytes: Uint8Array, fields: Field[], values: Record
     const rotationValue=((page.getRotation().angle%360)+360)%360;
     if(typeof v==="string" && isDrawing(v)) {
       const placement=textPlacement(f,rotationValue);
-      for(const stroke of parseDrawing(v))for(let i=1;i<stroke.length;i++)page.drawLine({start:placement.point(stroke[i-1][0]*placement.width,(1-stroke[i-1][1])*placement.height),end:placement.point(stroke[i][0]*placement.width,(1-stroke[i][1])*placement.height),thickness:1.5,color:rgb(.08,.14,.23)});
+      // drawn:v1 already stores bottom-origin y, as required by textPlacement.
+      for(const stroke of parseDrawing(v))for(let i=1;i<stroke.length;i++)page.drawLine({start:placement.point(stroke[i-1][0]*placement.width,stroke[i-1][1]*placement.height),end:placement.point(stroke[i][0]*placement.width,stroke[i][1]*placement.height),thickness:1.5,color:rgb(.08,.14,.23)});
       continue;
     }
     const text=v === true ? "X" : String(v);

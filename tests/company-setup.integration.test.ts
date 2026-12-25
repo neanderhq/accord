@@ -42,6 +42,22 @@ test("empty company claim requires verified native identity and rolls back atomi
    assert.ok(code);
    return code;
   };
+  const originalFetch=globalThis.fetch;
+  try {
+   globalThis.fetch=async (input,init)=>{
+    const endpoint=new URL(input instanceof Request?input.url:String(input));
+    if(endpoint.pathname.startsWith("/identitytoolkit.googleapis.com/"))throw new TypeError("Synthetic transport failure");
+    return originalFetch(input,init);
+   };
+   for(const input of [{action:"request-link",email},claim("synthetic-unused-code")]){
+    const response=await POST(request(input));
+    assert.equal(response.status,503);
+    assert.equal((await response.json()).code,"AUTH_PROVIDER_UNAVAILABLE");
+   }
+   assert.equal((await admin.query(`SELECT count(*)::int AS n FROM "${schema}".companies`)).rows[0].n,0);
+  } finally {globalThis.fetch=originalFetch;}
+  // Start the existing throttle scenarios with fresh counters in this synthetic schema only.
+  await admin.query(`DELETE FROM "${schema}".request_limits`);
   assert.equal((await POST(request(claim("invalid"),"https://foreign.example"))).status,403);
   assert.equal((await POST(request({action:"request-link",email:"other@example.test"}))).status,200);
   assert.equal((await mailbox()).some(item=>item.email==="other@example.test"),false);

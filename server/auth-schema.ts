@@ -27,6 +27,8 @@ export const session = pgTable(
   {
     id: text("id").primaryKey(),
     expiresAt: timestamp("expires_at").notNull(),
+    authenticatedAt: timestamp("authenticated_at", { withTimezone: true }),
+    validUntil: timestamp("valid_until", { withTimezone: true }),
     token: text("token").notNull().unique(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")

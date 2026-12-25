@@ -21,11 +21,15 @@ const existingCompany = "SELECT 1 FROM companies WHERE id<>'aaca0000-0000-4000-8
 async function identityRequest(action: string, input: Record<string, unknown>) {
   const { apiKey, tenantId, emulatorUrl } = authConfiguration();
   const authority = emulatorUrl ? emulatorUrl + "/identitytoolkit.googleapis.com" : "https://identitytoolkit.googleapis.com";
-  return fetch(`${authority}/v1/accounts:${action}?key=${encodeURIComponent(apiKey)}`, {
-    method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ ...input, tenantId }), redirect: "error", cache: "no-store",
-    signal: AbortSignal.timeout(10000),
-  });
+  try {
+    return await fetch(`${authority}/v1/accounts:${action}?key=${encodeURIComponent(apiKey)}`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...input, tenantId }), redirect: "error", cache: "no-store",
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch {
+    fail(503, "AUTH_PROVIDER_UNAVAILABLE", "Managed sign-in is temporarily unavailable. Try again.");
+  }
 }
 
 async function verifiedToken(action: string, input: Record<string, unknown>) {
