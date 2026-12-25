@@ -104,26 +104,26 @@ test("branded loading yields immediately to content and usable workspace errors"
  assert.match(ready,/Private content/);assert.doesNotMatch(ready,/workspace-loading/);
  for(const loading of [true,false]){
   const signedOut=render(loading,new ApiError("Your session ended.","UNAUTHENTICATED",401));
-  assert.match(signedOut,/Welcome back/);assert.match(signedOut,/href="\/login"/);assert.doesNotMatch(signedOut,/Your session ended\.|Check again/);
+  assert.match(signedOut,/Welcome back/);assert.match(signedOut,/type="password"/);assert.doesNotMatch(signedOut,/Your session ended\.|Check again/);
   const unavailable=render(loading,new ApiError("The database is unavailable.","DATABASE_UNAVAILABLE",503));
   assert.match(unavailable,/The database is unavailable\./);assert.match(unavailable,/>Check again<\/button>/);
   for(const markup of [signedOut,unavailable])assert.doesNotMatch(markup,/workspace-loading|Private content/);
  }
 });
 
-test("signed-out workspace uses the compact login card without errors or private content",()=>{
+test("signed-out workspace opens the sign-in form in place without errors or private content",()=>{
  const workspace:WorkspaceView={company:{id:"fictional-company",name:"Northstar Studio"},role:"admin",userId:"fictional-owner",envelopes:[],verificationOnly:true,developmentLinks:false};
  for(const loading of [true,false])for(const message of ["Sign in to your workspace.","Your session ended."]){
   const markup=renderToStaticMarkup(createElement(PathnameContext.Provider,{value:"/envelopes"},createElement(Shell,{workspace,loading,error:new ApiError(message,"UNAUTHENTICATED",401),children:"Private agreement contents"})));
-  assert.match(markup,/<main class="login-page">/);assert.match(markup,/class="auth-content"/);
-  for(const slot of ["card","card-header","card-description","card-content"])assert.equal((markup.match(new RegExp(`data-slot="${slot}"`,"g"))??[]).length,1);
-  assert.match(markup,/<h1 data-slot="card-title">Welcome back<\/h1>/);assert.equal((markup.match(/<h1\b/g)??[]).length,1);
-  assert.match(markup,/>Sign in to your company workspace\.<\/div>/);
-  const link=markup.match(/<a\b[^>]*>Sign in<\/a>/g)??[];
-  assert.equal(link.length,1);assert.match(link[0],/href="\/login"/);assert.match(link[0],/class="[^"]*\bw-full\b/);
-  assert.match(markup,/class="brand-link auth-brand"/);assert.match(markup,/class="auth-footer"><span>Private documents\. Clear evidence\.<\/span>/);
+  assert.match(markup,/<main data-auth-page="">/);assert.equal((markup.match(/data-auth-card=""/g)??[]).length,1);
+  assert.match(markup,/<h1 id="auth-title" tabindex="-1">Welcome back<\/h1><p>Sign in to your company workspace\.<\/p>/);assert.equal((markup.match(/<h1\b/g)??[]).length,1);
+  assert.match(markup,/<label for="email">Email address<\/label><input id="email" type="email"/);assert.match(markup,/<label for="password">Password<\/label>/);
+  assert.match(markup,/<button type="button" data-auth-link="">Forgot password\?<\/button>/);
+  assert.match(markup,/<button data-action="primary" aria-busy="false">Sign in<\/button>/);
+  assert.match(markup,/<div data-auth-options=""><button type="button" data-action="secondary">Set up a new company<\/button><button type="button" data-action="secondary">Set up staff sign-in<\/button><\/div>/);
+  assert.match(markup,/<p data-auth-footer="">Private documents\. Clear evidence\.<\/p>/);
   assert.equal(markup.includes(message),false);
-  assert.doesNotMatch(markup,/role="alert"|data-slot="alert|<svg\b|eyebrow|SIGNED OUT|>Workspace setup<|setup-state|Action needed|Check again|administrator|Sign in to access|Sign in to your company<|Private agreement contents|Northstar Studio|app-layout|<aside\b|<nav\b|<button\b/);
+  assert.doesNotMatch(markup,/role="alert"|data-slot="alert|<svg\b|placeholder=|href="\/(?:login|settings)|>Workspace setup<|setup-state|Action needed|Check again|Private agreement contents|Northstar Studio|app-layout|<aside\b|<nav\b/);
  }
 });
 
@@ -136,7 +136,7 @@ test("non401 workspace errors retain diagnostics, setup guidance and recovery",(
   assert.match(markup,/role="alert"/);assert.match(markup,/>Action needed<\/div>/);assert.ok(markup.includes(message));
   assert.match(markup,/<a\b[^>]*href="\/settings"[^>]*>View setup steps<\/a>/);assert.match(markup,/>Check again<\/button>/);
   assert.match(markup,/Contact your workspace administrator if you need access or help with setup\./);
-  assert.doesNotMatch(markup,/Welcome back|login-page|href="\/login"|workspace-loading|Private agreement contents/);
+  assert.doesNotMatch(markup,/Welcome back|data-auth-page|href="\/login"|workspace-loading|Private agreement contents/);
  }
 });
 
@@ -332,7 +332,7 @@ test("signed-in empty previews and PDF surrounds match the card surface while th
  for(const selector of [".app-layout :is(.preview-empty,.pdf-frame)",".envelope-drawer :is(.preview-empty,.pdf-frame)"])assert.equal(surfaces.get(selector),"var(--card)");
  assert.equal(surfaces.get(".envelope-wizard-footer"),"var(--background)");
  assert.equal(surfaces.get(".recipient-pill"),"var(--muted)");
- assert.equal(surfaces.get(".login-page"),"var(--auth-background)");assert.equal(surfaces.get(".workspace-loading"),"var(--background)");
+ assert.equal(surfaces.get(".workspace-loading"),"var(--background)");
 });
 
 test("workspace identity is a static muted card with only its name and a rounded-square building icon",()=>{

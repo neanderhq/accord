@@ -1,20 +1,8 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { AuthFrame } from "./auth-frame";
 import { api, ApiError, ErrorNotice } from "./app-kit";
-import { Button } from "./ui/button";
-import { Card, CardContent, CardHeader } from "./ui/card";
-import { Input } from "./ui/input";
-import { Label } from "./ui/label";
-
-function StartFrame({title,children}:{title:string;children:ReactNode}) {
-  return <AuthFrame>
-    <Card><CardHeader><h1 data-slot="card-title">{title}</h1></CardHeader>
-      <CardContent className="form-stack">{children}</CardContent>
-    </Card>
-  </AuthFrame>;
-}
 
 const progress:Record<string,string>={
   pending:"Verification email queued. Check your inbox in a moment.",
@@ -61,41 +49,37 @@ export function PublicSigning({id,titleHint}:{id:string;titleHint?:string}) {
     catch(err){setError(err as Error);}finally{setBusy(false);}
   }
   const titleBusy=titleError instanceof ApiError&&titleError.code==="SIGNING_BUSY";
-  return <StartFrame title={title||"Start signing"}>
+  return <AuthFrame title={title||"Start signing"} description={title||titleBusy?"Enter your name and email. After you confirm your email, you’ll open your own copy for signing.":undefined}>
     {!title&&!titleError&&<p role="status">Opening signing link…</p>}
     {titleBusy&&<p role="status">The document title is temporarily unavailable. You can still request email verification.</p>}
     {!title&&!titleBusy&&titleError instanceof ApiError&&titleError.status===503&&
-      <Button variant="outline" onClick={()=>{setTitleError(null);setTitleAttempt((attempt)=>attempt+1);}}>
+      <button type="button" data-action="secondary" onClick={()=>{setTitleError(null);setTitleAttempt((attempt)=>attempt+1);}}>
         Try opening the link again
-      </Button>}
+      </button>}
     {(title||titleBusy)&&<>
-      <p className="text-muted-foreground">Enter your name and email. After you confirm your email, you’ll open your own copy for signing.</p>
-      <form className="form-stack" onSubmit={event=>{event.preventDefault();void request();}}>
-        <Label htmlFor="public-name">Full name</Label>
-        <Input id="public-name" autoComplete="name" required maxLength={100} value={name} onChange={event=>setName(event.target.value)}/>
-        <Label htmlFor="public-email">Email address</Label>
-        <Input id="public-email" type="email" autoComplete="email" required maxLength={200} value={email} onChange={event=>setEmail(event.target.value)}/>
-        <Button disabled={busy}>{status==="failed"?"Request another verification email":"Request verification email"}</Button>
+      <form data-auth-form="" onSubmit={event=>{event.preventDefault();void request();}}>
+        <div data-auth-field=""><label htmlFor="public-name">Full name</label><input id="public-name" autoComplete="name" required maxLength={100} value={name} onChange={event=>setName(event.target.value)}/></div>
+        <div data-auth-field=""><label htmlFor="public-email">Email address</label><input id="public-email" type="email" autoComplete="email" required maxLength={200} value={email} onChange={event=>setEmail(event.target.value)}/></div>
+        <button data-action="primary" disabled={busy} aria-busy={busy}>{status==="failed"?"Request another verification email":"Request verification email"}</button>
       </form>
       {status&&<p role="status">{progress[status]}</p>}
-      {receipt&&status!=="verification_only"&&<Button variant="outline" disabled={busy} onClick={()=>void refresh()}>Check delivery status</Button>}
+      {receipt&&status!=="verification_only"&&<button type="button" data-action="secondary" disabled={busy} onClick={()=>void refresh()}>Check delivery status</button>}
     </>}
     <ErrorNotice error={error??(titleBusy?null:titleError)}/>
-  </StartFrame>;
+  </AuthFrame>;
 }
 
 export function VerifySigning({token}:{token:string}) {
   const [error,setError]=useState<Error|null>(null);
   const [busy,setBusy]=useState(false);
-  return <StartFrame title="Confirm your email">
-    <p className="text-muted-foreground">Continue to create your private copy and open it for signing. This email link works once and expires after 15 minutes.</p>
-    <Button disabled={busy} onClick={async()=>{
+  return <AuthFrame title="Confirm your email" description="Continue to create your private copy and open it for signing. This email link works once and expires after 15 minutes.">
+    <button type="button" data-action="primary" disabled={busy} aria-busy={busy} onClick={async()=>{
       setBusy(true);setError(null);
       try {
         const result=await api<{path:string}>(`/api/public-signing/verify/${token}`,{method:"POST"});
         location.replace(result.path);
       }catch(err){setError(err as Error);setBusy(false);}
-    }}>{busy?"Opening document…":"Continue to signing"}</Button>
+    }}>{busy?"Opening document…":"Continue to signing"}</button>
     <ErrorNotice error={error}/>
-  </StartFrame>;
+  </AuthFrame>;
 }

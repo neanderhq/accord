@@ -4,6 +4,7 @@ import "@fontsource/inter/600.css";
 import "@fontsource/inter/700.css";
 import "./globals.css";
 import "./style.css";
+import "./auth.css";
 import type { ReactNode } from "react";
 import { DocumentLoad } from "@/components/document-load";
 export const metadata = { title: "Neander E-Signatures", referrer: "no-referrer", icons: { icon: "/product-mark.svg" } };

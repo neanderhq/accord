@@ -3,14 +3,13 @@ import { useEffect,useState,type ReactElement,type ReactNode } from "react";
 import Link from "./workspace-link";
 import { usePathname } from "next/navigation";
 import { settingsSections,settingsHref } from "@/app/settings/sections";
-import { LayoutDashboard,Files,Users,Settings,ArrowUpRight,Mail,Building2,Database,LogOut,Menu,TriangleAlert,PanelLeftClose,PanelLeftOpen } from "lucide-react";
+import { LayoutDashboard,Files,Users,Settings,ArrowUpRight,Mail,Building2,Database,LogOut,Menu,PanelLeftClose,PanelLeftOpen } from "lucide-react";
 import { AccordBrand } from "@/components/accord-brand";
 import { InitialsAvatar } from "@/components/initials-avatar";
-import { AuthFrame } from "@/components/auth-frame";
+import { SignIn } from "./sign-in";
+import { ErrorNotice } from "./error-notice";
 import { Button } from "@/components/ui/button";
-import { Card,CardHeader,CardDescription,CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Alert,AlertTitle,AlertDescription } from "@/components/ui/alert";
 import { Select,SelectContent,SelectItem,SelectTrigger,SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Tooltip,TooltipContent,TooltipProvider,TooltipTrigger } from "@/components/ui/tooltip";
@@ -20,8 +19,8 @@ import { emptyWorkspace,useWorkspaceNavigation } from "./workspace-context";
 import { ContentLoader } from "./content-loader";
 export { api,ApiError } from "@/lib/client-api";
 export { useWorkspace } from "./workspace-context";
+export { ErrorNotice } from "./error-notice";
 export function Choice({value,onChange,options,label,disabled=false}:{disabled?:boolean;value:string;onChange:(v:string)=>void;options:{value:string;label:string}[];label:string}){return <Select value={value} onValueChange={onChange} disabled={disabled}><SelectTrigger aria-label={label} className="w-full"><SelectValue placeholder={label}/></SelectTrigger><SelectContent>{options.map(o=><SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent></Select>;}
-export function ErrorNotice({error}:{error:Error|string|null}){return error?<Alert variant="destructive"><TriangleAlert/><AlertTitle>Action needed</AlertTitle><AlertDescription>{typeof error==="string"?error:error.message}</AlertDescription></Alert>:null;}
 export function Status({state}:{state:string}){return <Badge variant="outline" className={`status status-${state}`}><span className="status-dot"/>{({"part-signed":"Part signed",draft:"Draft",sent:"Awaiting signature",viewed:"Viewed",completed:"Completed",voided:"Voided",declined:"Declined",expired:"Expired"} as Record<string,string>)[state]??state}</Badge>;}
 const nav=[{label:"Overview",href:"/",icon:LayoutDashboard},{label:"Envelopes",href:"/envelopes",icon:Files},{label:"Team",href:"/team",icon:Users}];
 const sidebarPreference="accord:sidebar-collapsed";
@@ -51,7 +50,8 @@ export function Shell({children,workspace=emptyWorkspace,demo=false,loading=fals
  const settingsSection = settingsSections.find(section=>path===settingsHref(section.id));
  const companyName = workspace.company.name.replace(" (Synthetic)","");
  const roleLabel = ({admin:"Administrator",sender:"Sender","read-only":"Viewer"} as Record<string,string>)[workspace.role]??"Member";
- if(error?.status===401)return <AuthFrame><Card><CardHeader><h1 data-slot="card-title">Welcome back</h1><CardDescription>Sign in to your company workspace.</CardDescription></CardHeader><CardContent><Button asChild size="lg" className="w-full"><Link href="/login">Sign in</Link></Button></CardContent></Card></AuthFrame>;
+ // The URL never changes, so signing in returns to the page that was requested.
+ if(error?.status===401)return <SignIn onSignedIn={()=>location.reload()}/>;
  const sidebar = (mobileMenu=false) => {
  const compact=collapsed&&!mobileMenu;
  const workspaceLabel=`${companyName} · ${demo?"Synthetic preview · Display only":roleLabel}`;
