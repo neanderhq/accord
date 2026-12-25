@@ -4,7 +4,7 @@ import { createHmac, randomUUID, randomBytes } from "node:crypto";
 import { PDFDocument, degrees, PDFName } from "pdf-lib";
 import { Client, type QueryResult } from "pg";
 import { getPool, transaction } from "../server/db";
-import { tenantAuth } from "../server/auth";
+import { getAuth, tenantAuth } from "../server/auth";
 import { nativeToken } from "../scripts/test-native-auth.mjs";
 import { POST as redeemInvitationRoute } from "../app/api/account/[action]/route";
 import { DELETE as signOutRoute, POST as staffSignInRoute } from "../app/api/auth/managed/route";
@@ -472,6 +472,33 @@ test("native login preserves legacy owner ID and denies tampered, revoked and cr
  finally{await tenantAuth().updateUser(identity.uid,{disabled:false});}
  const signedOut=await signOutRoute(new Request(origin+"/api/auth/managed",{method:"DELETE",headers:{cookie,origin}}));
  assert.equal(signedOut.status,200);assert.equal((await workspace(cookie)).status,401);
+});
+test("managed session instants preserve login, expiry and Firebase revocation across timezones",async()=>{
+ const fixture=users["b:other-sender"],auth=getAuth().api;
+ const login=await signIn(fixture);
+ const headers=new Headers({cookie:login}),digest=hash(login.split("=")[1]);
+ const session=async()=>auth.getSession({headers});
+ const row=(await getPool().query("SELECT authenticated_at,valid_until FROM session WHERE id=$1",[digest])).rows[0];
+ assert.ok(Math.abs(row.authenticated_at.getTime()-Date.now())<300000);
+ assert.ok(Math.abs(row.valid_until.getTime()-Date.now()-8*60*60*1000)<10000);
+ assert.equal((await session())?.user.id,fixture.userId);
+ // Historical fields are retained but must never decide authentication or expiry.
+ await getPool().query("UPDATE session SET created_at=timestamp '2000-01-01',expires_at=timestamp '2000-01-01' WHERE id=$1",[digest]);
+ assert.equal((await session())?.user.id,fixture.userId);
+ await getPool().query("UPDATE session SET valid_until=clock_timestamp()-interval '1 second' WHERE id=$1",[digest]);
+ assert.equal(await session(),null);
+ await getPool().query("UPDATE session SET valid_until=clock_timestamp()+interval '8 hours',authenticated_at=NULL WHERE id=$1",[digest]);
+ assert.equal(await session(),null,"Ambiguous legacy sessions require a new login");
+ assert.equal((await getPool().query("SELECT user_id FROM session WHERE id=$1",[digest])).rows[0].user_id,fixture.userId);
+ const fresh=await signIn(fixture),freshHeaders=new Headers({cookie:fresh});
+ assert.equal((await auth.getSession({headers:freshHeaders}))?.user.id,fixture.userId);
+ const identity=await tenantAuth().getUserByEmail(fixture.email);
+ // Firebase revocation has one-second precision: advance beyond this login's auth_time.
+ await new Promise(resolve=>setTimeout(resolve,1100));
+ await tenantAuth().revokeRefreshTokens(identity.uid);
+ assert.equal(await auth.getSession({headers:freshHeaders}),null,"Firebase revocation must reject the previously valid session");
+ const renewed=await signIn(fixture);
+ assert.equal((await auth.getSession({headers:new Headers({cookie:renewed})}))?.user.id,fixture.userId);
 });
 test("two PDFs / two recipients: sequential turn, codes, explicit consent, required fields, immutable originals and real output hashes",async()=>{
  const f=await sent("sequential",true);
