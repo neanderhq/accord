@@ -1,20 +1,20 @@
-# Accord
+# Neander E-Signatures
 
 A DocuSign-inspired e-signature workspace built by Ibrahim Abdelrahman with [Neander](https://neander.ai).
 
-![Accord workspace](.neander/screenshots/cover.png)
+![Neander E-Signatures workspace](.neander/screenshots/cover.png)
 
-Upload PDFs, place signature/initial/name/text/checkbox/date fields, route to signers sequentially or in parallel, and track each envelope. Accord includes company roles, contacts, reusable document templates, archived/deleted views, CSV exports, signed PDFs and SHA-256 evidence receipts. Signers use a secure link without creating an account.
+Upload PDFs, place signature/initial/name/text/checkbox/date fields, route to signers sequentially or in parallel, and track each envelope. Neander E-Signatures includes company roles, contacts, reusable document templates, archived/deleted views, CSV exports, signed PDFs and SHA-256 evidence receipts. Signers use a secure link without creating an account.
 
 This is a Next.js e-signature template for Neander. Using it in Neander seeds a normal project from a registered source revision with fresh Git history. Normal Publish deploys the app, migrations and fictional sample data; subsequent code changes and republishing follow the regular project workflow. Template updates do not overwrite existing projects.
 
-Accord is not affiliated with DocuSign. [Source provenance](docs/source-provenance.md) identifies the delivered project/revision, including the archived-filter/export fix. No customer records, documents, private accounts, actual signing evidence or provider credentials are included.
+Neander E-Signatures is not affiliated with DocuSign. [Source provenance](docs/source-provenance.md) identifies the delivered project/revision, including the archived-filter/export fix. No customer records, documents, private accounts, actual signing evidence or provider credentials are included.
 
 ## Start a company in Neander
 
-From Accord sign-in, choose **Set up a new company**. Enter the email you used to publish in Neander. Open the sign-in link, name your company and create your admin password. The first verified administrator can send envelopes and invite staff. An intended signer opens the separate signing link and needs only the access assigned to that envelope.
+From Neander E-Signatures sign-in, choose **Set up a new company**. Enter the email you used to publish in Neander. Open the sign-in link, name your company and create your admin password. The first verified administrator can send envelopes and invite staff. An intended signer opens the separate signing link and needs only the access assigned to that envelope.
 
-Existing Accord staff can choose **Set up staff sign-in** with their current workspace email, verify it and sign in. Accord links their staff record and preserves company roles, documents and activity. Previous local passwords do not become managed credentials. Use **Forgot password?** thereafter.
+Existing Neander E-Signatures staff can choose **Set up staff sign-in** with their current workspace email, verify it and sign in. Neander E-Signatures links their staff record and preserves company roles, documents and activity. Previous local passwords do not become managed credentials. Use **Forgot password?** thereafter.
 
 ## Runtime and local verification
 
@@ -32,7 +32,7 @@ DOCX does **not** reproduce images/charts/shapes/text boxes; headers/footers/foo
 
 Unsupported non-Western scripts, unaccepted tracked deletions, embedded objects and files over **8 MB or 50 pages** are refused. Western European accented signing text is supported; other scripts are refused when the PDF fonts cannot render them. These limits are part of the delivered product, not full Word fidelity.
 
-Accord records consent, timestamps, signatures and digests, but has no certification against legal e-signature standards. The deployment owner is responsible for its use and compliance requirements.
+Neander E-Signatures records consent, timestamps, signatures and digests, but has no certification against legal e-signature standards. The deployment owner is responsible for its use and compliance requirements.
 
 ## Verify changes
 

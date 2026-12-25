@@ -140,14 +140,14 @@ try{
   assert.equal(await sidebar(page).isVisible(),false);assert.equal(await page.locator('.app-main').evaluate(node=>node.getBoundingClientRect().left),0);
   await page.getByRole('button',{name:'Toggle menu',exact:true}).click();const menu=page.getByRole('dialog',{name:'Workspace menu'});
   await menu.waitFor();assert.equal(await menu.locator('aside').getAttribute('data-collapsed'),'false');assert.equal(await menu.locator('.sidebar-toggle').count(),0);
-  for(const name of ['Accord overview','Overview','Envelopes','Team','Settings & integrations'])assert.equal(await menu.getByRole('link',name==='Envelopes'?{name:/^Envelopes \d+$/}:{name,exact:true}).isVisible(),true);
+  for(const name of ['Neander E-Signatures overview','Overview','Envelopes','Team','Settings & integrations'])assert.equal(await menu.getByRole('link',name==='Envelopes'?{name:/^Envelopes \d+$/}:{name,exact:true}).isVisible(),true);
   assert.ok((await menu.locator('.workspace-card').innerText()).includes('Northstar Studio'));assert.equal(await menu.getByRole('button',{name:'Sign out',exact:true}).isVisible(),true);
   assert.equal(await menu.locator('.sidebar-label').first().evaluate(node=>+getComputedStyle(node).opacity),1);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await menu.getByRole('link',{name:'Team',exact:true}).click();await menu.waitFor({state:'hidden'});await page.getByRole('heading',{name:'Team',exact:true}).waitFor();
  }
  await page.getByRole('button',{name:'Toggle menu',exact:true}).click();
- const reopenedMenu=page.getByRole('dialog',{name:'Workspace menu'});await reopenedMenu.getByRole('link',{name:'Accord overview',exact:true}).focus();
+ const reopenedMenu=page.getByRole('dialog',{name:'Workspace menu'});await reopenedMenu.getByRole('link',{name:'Neander E-Signatures overview',exact:true}).focus();
  await reopenedMenu.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
  await page.keyboard.press('Escape');await reopenedMenu.waitFor({state:'hidden'});
  await page.setViewportSize({width:1440,height:960});await layout(page,true);

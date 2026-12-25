@@ -382,8 +382,8 @@ test("sidebar server render starts expanded with a named native toggle and label
 test("logo mark can decorate the expansion control without repeating a brand name",()=>{
  const mark=renderToStaticMarkup(createElement(AccordBrand,{markOnly:true}));
  assert.match(mark,/<span aria-hidden="true"/);assert.match(mark,/class="accord-brand-mark"/);assert.match(mark,/alt=""/);
- assert.doesNotMatch(mark,/accord-brand-name|>Accord<|tabindex|<button|<a\b/);
- assert.match(renderToStaticMarkup(createElement(AccordBrand)),/class="accord-brand-name">Accord<\/span>/);
+ assert.doesNotMatch(mark,/accord-brand-name|>Neander E-Signatures<|tabindex|<button|<a\b/);
+ assert.match(renderToStaticMarkup(createElement(AccordBrand)),/class="accord-brand-name">Neander E-Signatures<\/span>/);
 });
 
 test("all six Settings routes select their own page and the index redirects to Contacts",()=>{
@@ -832,13 +832,13 @@ test('DOCX conversion keeps tables and explicit page breaks', async () => {
 test('transactional email template: product heading, action button and plain-text fallback', async () => {
   const { renderEmail } = await import('../server/email-template');
   const m = renderEmail({ kind: 'signing_request', subject: 'Signature requested: NDA <draft>', text: 'Review and sign NDA: https://example.com/sign/abc', company: 'Acme Demo Ltd', brandColor: '#123456' });
-  assert.match(m.html, /Accord/); assert.match(m.html, /Signature requested/);
+  assert.match(m.html, /E-Signatures/); assert.match(m.html, /Signature requested/);
   assert.match(m.html, /<a href="https:\/\/example.com\/sign\/abc"[^>]*>Review and sign<\/a>/);
   assert.ok(m.html.includes('NDA &lt;draft&gt;') && !m.html.includes('<draft>'), 'subject is escaped');
   assert.match(m.html, /#123456/); assert.match(m.html, /on behalf of Acme Demo Ltd/);
-  assert.match(m.text, /^Accord/); assert.match(m.text, /Review and sign: https:\/\/example.com\/sign\/abc/);
+  assert.match(m.text, /^Neander E-Signatures/); assert.match(m.text, /Review and sign: https:\/\/example.com\/sign\/abc/);
   assert.ok(!/<(a|html|table|p)[\s>]/.test(m.text), 'plain text has no HTML markup');
-  assert.doesNotMatch(m.html + m.text, /Neander|Team eSignature|DocuSign/i);
+  assert.doesNotMatch(m.html + m.text, /Neander(?! E-Signatures)|Team eSignature|DocuSign/i);
   // A reminder preserves the original message body and uses its own heading.
   const r = renderEmail({ kind: 'reminder', subject: 'Reminder: Signature requested: NDA', text: 'Review and sign NDA: https://example.com/sign/abc' });
   assert.equal((r.html.match(/NDA/g) ?? []).length, 2, 'title appears in <title> and once in the body');
