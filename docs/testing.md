@@ -28,6 +28,25 @@ is the executable setup reference; test credentials there are CI fixtures.
 The suite starts/stops its own local app container and writes synthetic records.
 Never copy these commands onto an existing customer database.
 
+## Gallery verification
+
+With the locked dependencies and Playwright Chromium already available, run
+`pnpm gallery` from a clean checkout on the Ubuntu capture runner. It builds
+and serves the standalone app on loopback. Playwright supplies fictional
+responses to the app's browser API calls and uses the app's own UI, PDF renderer,
+and download verification. It needs no PostgreSQL instance, sign-in credentials
+or email provider. It writes the cover and six ordered views to the paths in
+`.neander/template.yaml`.
+
+Run `pnpm gallery --verify` to compare decoded pixels in two fresh app and
+browser sessions without writing images. This also checks that each image is
+1600 × 1050, depicts the expected view and has distinct pixels. Project checks
+exports the verified PNGs as the `accord-gallery` artifact, then checks the
+capture order against the manifest and requires every declared file in the
+checkout. Review the hosted captures in manifest order and include all seven PNGs
+in the same application PR before approval. Verify the pinned release revision
+and its public assets before reporting staging or production success.
+
 Passing this CI establishes the assertions in the existing suites, not complete
 product acceptance, physical-device/mobile coverage, managed Neon/Cloud Run
 deployment, real email delivery or the desktop Neander Publish path. Keep the

@@ -16,14 +16,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
       - run: python3 -m pip install PyYAML==6.0.3
       - run: python3 scripts/check_repository.py
+      - run: python3 scripts/test_deployment_contract.py
   app:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -44,10 +45,10 @@ jobs:
       BETTER_AUTH_URL: http://localhost:3000
       BETTER_AUTH_SECRET: accord-ci-auth-key-at-least-32-characters
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.22.3
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
@@ -57,6 +58,20 @@ jobs:
       - run: pnpm db:migrate
       - run: pnpm test:integration
       - run: pnpm build
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Compare gallery pixels across two fresh app and browser sessions
+        run: pnpm exec tsx scripts/gallery.ts --verify --export "$RUNNER_TEMP/accord-gallery"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: accord-gallery
+          path: ${{ runner.temp }}/accord-gallery/*.png
+          if-no-files-found: error
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install PyYAML==6.0.3
+      - name: Check that every manifest PNG exists and capture order matches
+        run: python3 scripts/check_gallery.py "$RUNNER_TEMP/accord-gallery"
   production:
     name: Runtime security
     runs-on: ubuntu-24.04
@@ -79,13 +94,12 @@ jobs:
       NEANDER_TEMPLATE_TEST_ORIGIN: "http://127.0.0.1:8080"
       BETTER_AUTH_URL: "http://127.0.0.1:8080"
       BETTER_AUTH_SECRET: "template-ci-only-accord-BETTER_AUTH_SECRET-32-characters"
-      COMPANY_SETUP_KEY: "template-ci-only-accord-COMPANY_SETUP_KEY-32-characters"
       DEMO_PASSWORD: "template-ci-only-accord-DEMO_PASSWORD-32-characters"
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.22.3
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6

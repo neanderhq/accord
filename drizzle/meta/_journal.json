@@ -64,6 +64,41 @@
       "when": 1795602753466,
       "tag": "0008_public_signing_links",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796087493814,
+      "tag": "0009_managed_staff_identity",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797370800000,
+      "tag": "0010_request_limits_window_start",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797370800001,
+      "tag": "0011_public_verification_mail",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797370800002,
+      "tag": "0012_receipt_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797370800003,
+      "tag": "0013_envelope_activity",
+      "breakpoints": true
     }
   ]
 }

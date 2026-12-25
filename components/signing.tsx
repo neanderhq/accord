@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { PenLine, ShieldCheck } from "lucide-react";
+import { ShieldCheck } from "lucide-react";
+import { AccordBrand } from "./accord-brand";
 import { api, ApiError, Choice, ErrorNotice } from "./app-kit";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -18,7 +19,7 @@ import { parseDrawing } from "@/lib/drawing";
 import type { DocumentView, OutputView } from "@/lib/ui-types";
 type Branding={name:string;color:string;logo:string|null};
 type SigningView={branding:Branding;id:string;title:string;state:string;expiresAt:string;recipient:{id:string;name:string;email:string;consented:boolean};fields:Field[];documents:DocumentView[]};
-function SigningHeader({branding}:{branding?:Branding}){return <header className="signing-header" style={branding?{borderTop:`4px solid ${branding.color ?? "#2563eb"}`}:undefined}><Link href="/" className="brand">{branding?.logo?<img src={branding.logo} alt="" width="32" height="32"/>:<span className="brand-icon"><PenLine size={20}/></span>}<span>{branding?.name??"Accord"}</span></Link><span className="text-sm text-muted-foreground">Review and sign on any device</span></header>;}
+function SigningHeader({branding}:{branding?:Branding}){return <header className="signing-header" style={branding?{borderTop:`4px solid ${branding.color ?? "var(--brand-accent)"}`}:undefined}><Link href="/" className="brand-link">{branding?.logo?<span className="brand"><img src={branding.logo} alt="" width="32" height="32"/><span>{branding.name}</span></span>:<AccordBrand name={branding?.name??"Neander E-Signatures"}/>}</Link><span className="text-sm text-muted-foreground">Review and sign on any device</span></header>;}
 function DrawingPad({fieldId,disabled,value,onChange}:{fieldId:string;disabled:boolean;value:string|undefined;onChange:(value:string)=>void}) {
  const canvasRef=useRef<HTMLCanvasElement|null>(null),drawing=useRef(false),points=useRef<[number,number][][]>([]);
  function render(){const canvas=canvasRef.current;if(!canvas)return;const context=canvas.getContext("2d");if(!context)return;context.clearRect(0,0,canvas.width,canvas.height);context.strokeStyle=getComputedStyle(canvas).color||"#0f172a";context.lineWidth=3;context.lineCap="round";context.lineJoin="round";for(const stroke of points.current){if(stroke.length<2)continue;context.beginPath();stroke.forEach(([x,y],index)=>{const px=x*canvas.width,py=(1-y)*canvas.height;if(index)context.lineTo(px,py);else context.moveTo(px,py);});context.stroke();}}
@@ -84,9 +85,9 @@ export function Signing({token}:{token:string}) {
    }
  }
  return <div className="signing-layout"><SigningHeader branding={view?.branding}/><main className="signing-content">{loading?<p role="status">Checking your private signing link…</p>:done?<Card className="max-w-xl mx-auto"><CardHeader><ShieldCheck className="text-primary" size={32}/><CardTitle>{done==="declined"?"Envelope declined":"Your signature is recorded"}</CardTitle></CardHeader><CardContent><p>{done==="completed"?"All recipients have signed. The signed PDFs and completion receipt have been saved. Ask your sender for the separate read-only download link.":done==="declined"?"Signing is closed for this envelope. Your reason has been recorded.":"Your assigned fields have been saved. The remaining recipient can now continue. Completed files become available after everyone has signed."}</p><p className="mt-4 text-muted-foreground">You may close this page.</p></CardContent></Card>:<><ErrorNotice error={error}/>{!view&&error instanceof ApiError&&(error.code==="SIGNING_CLOSED"||error.status===404||error.status===410)?<Card className="max-w-lg mx-auto mt-6"><CardHeader><CardTitle>This signing link is no longer active</CardTitle></CardHeader><CardContent><p>The envelope was completed, declined, voided or has expired, or a newer link replaced this one. Contact the sender if you still need to sign.</p></CardContent></Card>:!view?<Card className="max-w-lg mx-auto mt-6"><CardHeader><CardTitle>{error instanceof ApiError&&error.code.startsWith("CODE_")?"Recipient access code":"Open your signing request"}</CardTitle></CardHeader><CardContent><form className="form-stack" onSubmit={v=>{v.preventDefault();void load(code);}}><p>Use the code provided separately by your sender, if required. Signing is available only while your link is active and your turn has arrived.</p><Label htmlFor="access-code">Access code</Label><Input id="access-code" type="password" maxLength={64} autoComplete="off" value={code} onChange={v=>setCode(v.target.value)}/><Button disabled={busy}>{busy?"Checking…":"Check access / retry"}</Button></form></CardContent></Card>:<>
- <div className="page-heading"><div><p className="eyebrow">REVIEW & SIGN</p><h1>{view.title}</h1><p>For {view.recipient.name} · {view.recipient.email}</p><p className="text-sm">{view.documents.length} documents · Expires {new Date(view.expiresAt).toLocaleString()}</p></div></div>
+ <div className="page-heading"><div><p className="eyebrow">Review and sign</p><h1>{view.title}</h1><p>For {view.recipient.name} · {view.recipient.email}</p><p className="text-sm">{view.documents.length} documents · Expires {new Date(view.expiresAt).toLocaleString()}</p></div></div>
  <div className="signing-grid"><section><div className="preview-toolbar"><Choice label="Review document" value={doc?.id??""} onChange={v=>{setDocId(v);setPage(0);}} options={view.documents.map(d=>({value:d.id,label:d.name}))}/>{doc&&<Choice label="Review page" value={String(page)} onChange={v=>setPage(Number(v))} options={doc.geometry.map((_,i)=>({value:String(i),label:`Page ${i+1}`}))}/>}</div>{doc&&<PdfPage url={`${base}/document?file=${doc.id}`} code={activeCode} page={page} fields={view.fields.filter(f=>f.documentId===doc.id)} selected={selected} onSelect={id=>{setSelected(id);document.getElementById(`value-${id}`)?.focus();}}/>}</section>
- <aside className="form-stack"><Card><CardHeader><CardTitle>Electronic consent</CardTitle></CardHeader><CardContent className="form-stack"><p>{CONSENT_TEXT}</p>{consented?<p className="text-success">Consent recorded. You can complete your fields.</p>:<><div className="flex items-start gap-3"><Checkbox id="electronic-consent" checked={accepted} disabled={busy} onCheckedChange={v=>setAccepted(v===true)}/><Label htmlFor="electronic-consent">I agree to the electronic consent above.</Label></div><Button disabled={!accepted||busy} onClick={()=>run(async()=>{await post("consent",{accepted:true});setView({...view,recipient:{...view.recipient,consented:true}});})}>Confirm consent</Button></>}</CardContent></Card>
+ <aside className="form-stack"><Card><CardHeader><CardTitle>Electronic consent</CardTitle></CardHeader><CardContent className="form-stack"><p>{CONSENT_TEXT}</p>{consented?<p>Consent recorded. You can complete your fields.</p>:<><div className="flex items-start gap-3"><Checkbox id="electronic-consent" checked={accepted} disabled={busy} onCheckedChange={v=>setAccepted(v===true)}/><Label htmlFor="electronic-consent">I agree to the electronic consent above.</Label></div><Button disabled={!accepted||busy} onClick={()=>run(async()=>{await post("consent",{accepted:true});setView({...view,recipient:{...view.recipient,consented:true}});})}>Confirm consent</Button></>}</CardContent></Card>
  <Card>
    <CardHeader><CardTitle>Your assigned fields</CardTitle></CardHeader>
    <CardContent className="form-stack">
@@ -118,7 +119,40 @@ export function Signing({token}:{token:string}) {
  </>}</>}</main></div>;
 }
 export function Completion({token}:{token:string}) {
- const [value,setValue]=useState<{title:string;outputs:OutputView[];pdfsOnly?:boolean}|null>(null),[error,setError]=useState<Error|null>(null);
- useEffect(()=>{api<{title:string;outputs:OutputView[];pdfsOnly?:boolean}>(`/api/complete/${token}`).then(setValue).catch(setError);},[token]);
- return <div className="signing-layout"><SigningHeader/><main className="signing-content max-w-3xl"><p className="eyebrow">COMPLETION RECORD</p><h1>{value?.title??"Completed documents"}</h1><p className="my-4">{value?.pdfsOnly?"Read-only access to the signed PDFs.":"Read-only access to the flattened PDFs and evidence receipt."} Every download is checked against its SHA-256 digest.</p><ErrorNotice error={error}/>{value?<Downloads outputs={value.outputs} url={o=>`/api/complete/${token}?file=${o.id}`}/>:!error&&<p role="status">Checking your download link…</p>}</main></div>;
+ return <CompletionAccess key={token} token={token}/>;
+}
+
+type CompletionView={title:string;outputs:OutputView[];pdfsOnly?:boolean};
+function CompletionAccess({token}:{token:string}) {
+ const [value,setValue]=useState<(CompletionView&{code:string})|null>(null);
+ const [error,setError]=useState<Error|null>(null),[busy,setBusy]=useState(true);
+ const base=`/api/complete/${token}`;
+ async function load(code:string,signal?:AbortSignal) {
+   setBusy(true);
+   try {
+     const next=await api<CompletionView>(base,{signal,headers:code?{"x-access-code":code}:{}});
+     if(!signal?.aborted){setValue({...next,code});setError(null);}
+   } catch(error) {
+     if(!signal?.aborted)setError(error as Error);
+   } finally {
+     if(!signal?.aborted)setBusy(false);
+   }
+ }
+ useEffect(()=>{
+   const controller=new AbortController();
+   void load("",controller.signal);
+   return ()=>controller.abort();
+ },[token]);
+ const needsCode=error instanceof ApiError&&(error.code==="CODE_REQUIRED"||error.code==="CODE_INVALID");
+ return <div className="signing-layout"><SigningHeader/><main className="signing-content max-w-3xl">
+   <p className="eyebrow">Completion record</p><h1>{value?.title??"Completed documents"}</h1>
+   <p className="my-4">{value?.pdfsOnly?"Read-only access to the signed PDFs.":"Read-only access to the flattened PDFs and evidence receipt."} Every download is checked against its SHA-256 digest.</p>
+   <ErrorNotice error={error}/>
+   {value?<Downloads outputs={value.outputs} url={o=>`${base}?file=${o.id}`} code={value.code}/>:needsCode?
+     <form className="form-stack" onSubmit={event=>{event.preventDefault();if(!busy)void load(String(new FormData(event.currentTarget).get("code")??""));}}>
+       <Label htmlFor="completion-code">Recipient access code</Label>
+       <Input id="completion-code" name="code" type="password" maxLength={64} autoComplete="off" required/>
+       <Button disabled={busy}>{busy?"Checking…":"Open completed documents"}</Button>
+     </form>:busy&&<p role="status">Checking your download link…</p>}
+ </main></div>;
 }

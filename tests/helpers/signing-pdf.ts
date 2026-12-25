@@ -44,7 +44,7 @@ export async function signingPdfFixture(rotations:number[], documentId:string, r
  }
  const bytes=Buffer.from(await pdf.save());
  const {pdfjs}=await renderer();
- const task=pdfjs.getDocument({data:new Uint8Array(bytes),isEvalSupported:false});
+ const task=pdfjs.getDocument({data:new Uint8Array(bytes)});
  const doc=await task.promise;
  const marks:ScreenMark[]=[];
  try {
@@ -86,7 +86,7 @@ function similarity(a:Mask,b:Mask) {return Math.min(coverage(a,b),coverage(b,a))
 
 export async function assertPdfMatchesScreen(bytes:Uint8Array,marks:ScreenMark[]) {
  const {canvas,pdfjs,standardFontDataUrl}=await renderer();
- const task=pdfjs.getDocument({data:new Uint8Array(bytes),isEvalSupported:false,standardFontDataUrl});
+ const task=pdfjs.getDocument({data:new Uint8Array(bytes),standardFontDataUrl});
  const doc=await task.promise;
  try {
   for(let index=0;index<doc.numPages;index++) {
@@ -120,7 +120,7 @@ export async function assertPdfMatchesScreen(bytes:Uint8Array,marks:ScreenMark[]
 
 export async function assertTypedPdfMatchesScreen(bytes:Uint8Array,marks:ScreenMark[],values:Record<string,string>) {
  const {pdfjs,standardFontDataUrl}=await renderer();
- const task=pdfjs.getDocument({data:new Uint8Array(bytes),isEvalSupported:false,standardFontDataUrl});
+ const task=pdfjs.getDocument({data:new Uint8Array(bytes),standardFontDataUrl});
  const doc=await task.promise;
  try {
   for(let index=0;index<doc.numPages;index++) {

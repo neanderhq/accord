@@ -6,8 +6,8 @@ import { mailConfigured } from "./automation";
 import { hash } from "./crypto";
 import { transaction } from "./db";
 import { fail } from "./errors";
-import { copyDraft, templateAccess } from "./features";
-import { audit, freezeDraft, member, type Principal } from "./workflow";
+import { copyTemplateDraft, templateAccess } from "./features";
+import { audit, envelopeReadFilter, freezeDraft, member, type Principal } from "./workflow";
 
 const maxCopies = 25;
 const maxCsvBytes = 64 * 1024;
@@ -24,8 +24,8 @@ const snapshotInput = z.object({
   fields: z.array(fieldInput).min(1).max(200),
 });
 
-export async function singleSignerTemplate(c: PoolClient, p: Principal, templateId: string) {
-  const template = await templateAccess(c, p, templateId);
+export async function singleSignerTemplate(c: PoolClient, p: Principal, templateId: string, lock = true) {
+  const template = await templateAccess(c, p, templateId, false, lock);
   const parsed = snapshotInput.safeParse(template.snapshot);
   if (!parsed.success) fail(409, "TEMPLATE_INVALID", "Choose a template with one signer, documents and assigned fields.");
   const snapshot = parsed.data;
@@ -36,7 +36,7 @@ export async function singleSignerTemplate(c: PoolClient, p: Principal, template
   }
   const source = (await c.query(
     `SELECT e.version FROM envelopes e LEFT JOIN envelope_lifecycle l ON l.envelope_id=e.id
-      WHERE e.id=$1 AND e.company_id=$2 AND l.deleted_at IS NULL FOR SHARE OF e`,
+      WHERE e.id=$1 AND e.company_id=$2 AND l.deleted_at IS NULL${lock ? " FOR SHARE OF e" : ""}`,
     [template.source_envelope_id, p.companyId],
   )).rows[0];
   if (!source) fail(409, "TEMPLATE_UNAVAILABLE", "The template source is unavailable.");
@@ -48,7 +48,8 @@ export async function singleSignerTemplate(c: PoolClient, p: Principal, template
   )).rows;
   if (documents.length !== snapshot.documents.length) fail(409, "TEMPLATE_UNAVAILABLE", "A template document is unavailable.");
   return {
-    id: template.id as string, name: template.name as string, snapshot, role,
+    id: template.id as string, name: template.name as string,
+    sourceEnvelopeId: template.source_envelope_id as string, snapshot, role,
     bytes: documents.reduce((sum, doc) => sum + Number(doc.bytes), 0),
     fingerprint: hash(JSON.stringify([template.id, template.name, snapshot, source.version, documents])),
   };
@@ -97,7 +98,6 @@ export async function bulkPreview(p: Principal, input: unknown) {
 export function deliveryStatus(status: string | null) {
   if (status && status !== "pending") return status;
   if (!mailConfigured()) return "not_configured";
-  if (process.env.NODE_ENV !== "production" || process.env.EMAIL_DISPATCH_ENABLED !== "1") return "disabled";
   return status ?? "pending";
 }
 
@@ -110,8 +110,10 @@ async function batchHistory(c: PoolClient, p: Principal, role: string, batchId?:
   const entries = (await c.query<{batch_id:string;row_number:number;envelope_id:string;state:string;name:string;email:string;delivery:string|null}>(
     `SELECT x.batch_id,x.row_number,e.id AS envelope_id,e.state,r.name,r.email,j.status AS delivery
       FROM bulk_send_entries x JOIN envelopes e ON e.id=x.envelope_id JOIN recipients r ON r.envelope_id=e.id
+      LEFT JOIN envelope_lifecycle l ON l.envelope_id=e.id
       LEFT JOIN delivery_jobs j ON j.event_key='signing_request:'||e.id||':'||r.id||':initial'
-      WHERE x.batch_id=ANY($1::uuid[]) ORDER BY x.row_number`, [batches.map(b=>b.id)],
+      WHERE ${envelopeReadFilter} AND x.batch_id=ANY($4::uuid[]) ORDER BY x.row_number`,
+    [p.companyId,p.userId,role,batches.map(b=>b.id)],
   )).rows;
   return batches.map(batch => ({
     ...batch, entries: entries.filter(row=>row.batch_id===batch.id).map(row=>({...row,delivery:deliveryStatus(row.delivery)})),
@@ -145,7 +147,7 @@ export async function bulkConfirm(p: Principal, input: unknown) {
     )).rows[0];
     for (const row of checked.rows) {
       if ("error" in row) fail(409,"BATCH_REVIEW_REQUIRED","Correct every row before confirming.");
-      const envelope = await copyDraft(c,p,template.name,template.snapshot,[{...row,roleId:template.role.recipientId,order:template.role.order}]);
+      const envelope = await copyTemplateDraft(c,p,template.sourceEnvelopeId,template.name,template.snapshot,[{...row,roleId:template.role.recipientId,order:template.role.order}]);
       await freezeDraft(c,p,envelope,7);
       await c.query("INSERT INTO bulk_send_entries(batch_id,row_number,envelope_id) VALUES($1,$2,$3)",[batch.id,row.row,envelope.id]);
     }

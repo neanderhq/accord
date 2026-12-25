@@ -15,10 +15,23 @@ secrets:
   neander_environment:
     file: /run/neander/secrets/neander_environment
 x-neander:
+  contract_version: 2
+  managed_services:
+    web: [auth, email, scheduling]
+  functions:
+    accord-jobs:
+      source: lambda
+      runtime: nodejs22.x
+      handler: accord-jobs.handler
+      managed_services: []
+      environment:
+        ACCORD_APP_ORIGIN:
+          binding: public_origin
   ingress:
     service: web
     port: 8080
     root_probe: /api/health
+    startup_probe: /ready
   environment:
   - service: web
     name: DATABASE_URL
@@ -38,42 +51,28 @@ x-neander:
     provider: null
     generator: opaque-random
   - service: web
-    name: COMPANY_SETUP_KEY
+    name: NEANDER_AUTH_FIRST_PUBLISHER_URL
+    required: false
+    source: provisioned
+    provider: IdentityPlatform
+  - service: web
+    name: NEANDER_AUTH_CREDENTIAL_MODE
+    required: false
+    source: provisioned
+    provider: IdentityPlatform
+  - service: web
+    name: ACCORD_JOB_SECRET
     required: true
     source: generated
     provider: null
     generator: opaque-random
   - service: web
-    name: DEMO_PASSWORD
+    name: ACCORD_JOB_FUNCTION_ARN
     required: true
-    source: generated
-    provider: null
-    generator: opaque-random
-  - service: web
-    name: BREVO_API_KEY
-    required: false
-    source: user
-    provider: null
-  - service: web
-    name: RESEND_API_KEY
-    required: false
-    source: user
-    provider: null
-  - service: web
-    name: EMAIL_FROM
-    required: false
-    source: user
-    provider: null
-  - service: web
-    name: EMAIL_DISPATCH_ENABLED
-    required: false
-    source: user
-    provider: null
-  - service: web
-    name: JOB_TICK_SECRET
-    required: false
-    source: user
-    provider: null
+    source: provisioned
+    provider: Neander
+    binding: function_arn
+    resource: accord-jobs
   - service: web
     name: WEBHOOK_DISPATCH_ENABLED
     required: false
@@ -81,6 +80,11 @@ x-neander:
     provider: null
   - service: web
     name: TRUST_PROXY_IP
+    required: false
+    source: user
+    provider: null
+  - service: web
+    name: ACCORD_PUBLIC_SIGNING_QUOTA_BYTES
     required: false
     source: user
     provider: null

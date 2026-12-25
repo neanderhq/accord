@@ -17,17 +17,34 @@ class DeploymentExamplesTests(unittest.TestCase):
         self.assertEqual(metadata['migration'], 'nextjs-drizzle')
         self.assertEqual(metadata['ingress']['root_probe'], '/api/health')
         requirements = {item['name']: item for item in metadata['environment']}
+        self.assertEqual(metadata['contract_version'], 2)
+        self.assertEqual(metadata['managed_services'], {'web': ['auth', 'email', 'scheduling']})
         self.assertEqual(set(requirements), {'DATABASE_URL', 'BETTER_AUTH_URL', 'BETTER_AUTH_SECRET',
-                                             'BREVO_API_KEY', 'EMAIL_FROM', 'EMAIL_DISPATCH_ENABLED',
-                                             'JOB_TICK_SECRET', 'WEBHOOK_DISPATCH_ENABLED', 'TRUST_PROXY_IP'})
+                                             'NEANDER_AUTH_FIRST_PUBLISHER_URL', 'NEANDER_AUTH_CREDENTIAL_MODE',
+                                             'ACCORD_JOB_SECRET', 'ACCORD_JOB_FUNCTION_ARN',
+                                             'WEBHOOK_DISPATCH_ENABLED', 'TRUST_PROXY_IP',
+                                             'ACCORD_PUBLIC_SIGNING_QUOTA_BYTES'})
+        self.assertEqual(requirements['NEANDER_AUTH_CREDENTIAL_MODE'], {
+            'service': 'web', 'name': 'NEANDER_AUTH_CREDENTIAL_MODE',
+            'required': False, 'source': 'provisioned', 'provider': 'IdentityPlatform',
+        })
+        self.assertEqual(requirements['ACCORD_PUBLIC_SIGNING_QUOTA_BYTES'], {
+            'service': 'web', 'name': 'ACCORD_PUBLIC_SIGNING_QUOTA_BYTES',
+            'required': False, 'source': 'user', 'provider': None,
+        })
         self.assertEqual(requirements['DATABASE_URL']['provider'], 'Neon')
         self.assertEqual(requirements['BETTER_AUTH_URL']['binding'], 'public_origin')
-        self.assertIsNone(requirements['BETTER_AUTH_SECRET']['provider'])
-        self.assertEqual(requirements['BETTER_AUTH_SECRET']['generator'], 'opaque-random')
-        for name in ('BREVO_API_KEY', 'EMAIL_FROM', 'EMAIL_DISPATCH_ENABLED', 'JOB_TICK_SECRET',
-                     'WEBHOOK_DISPATCH_ENABLED', 'TRUST_PROXY_IP'):
-            self.assertFalse(requirements[name]['required'])
+        self.assertEqual(requirements['ACCORD_JOB_FUNCTION_ARN']['resource'], 'accord-jobs')
+        self.assertEqual(requirements['ACCORD_JOB_FUNCTION_ARN']['binding'], 'function_arn')
+        self.assertEqual(requirements['NEANDER_AUTH_FIRST_PUBLISHER_URL']['provider'], 'IdentityPlatform')
+        self.assertEqual(requirements['NEANDER_AUTH_FIRST_PUBLISHER_URL']['source'], 'provisioned')
+        for name in ('BETTER_AUTH_SECRET', 'ACCORD_JOB_SECRET'):
             self.assertIsNone(requirements[name]['provider'])
+            self.assertEqual(requirements[name]['generator'], 'opaque-random')
+        job = metadata['functions']['accord-jobs']
+        self.assertEqual(job['handler'], 'accord-jobs.handler')
+        self.assertEqual(job['environment'], {'ACCORD_APP_ORIGIN': {'binding': 'public_origin'}})
+        self.assertTrue((ROOT / job['source'] / 'accord-jobs.mjs').is_file())
 
     def test_database_and_auth_recipes_declare_complete_requirements(self):
         examples = list((ROOT / '.neander/blocks').glob('*/.neander/compose.yaml.example'))

@@ -7,7 +7,7 @@ type Context={params:Promise<{action:string;token:string}>};
 export async function GET(req:Request,ctx:Context) {
   return handled(async()=>{
     const {action,token}=await ctx.params;
-    if(action==="start")return json(await publicSigningPage(token,metadata(req)));
+    if(action==="start")return json(await publicSigningPage(token,metadata(req),new URL(req.url).searchParams.get("hint")));
     if(action==="status")return json(await signingVerificationStatus(token,metadata(req)));
     return json({error:"Not found"},404);
   });

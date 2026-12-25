@@ -2,26 +2,37 @@ import { createCipheriv,createDecipheriv,createHash,createHmac,randomBytes,timin
 import { lookup } from "node:dns/promises";
 import { request } from "node:https";
 import ipaddr from "ipaddr.js";
-import { z } from "zod";
 import type { PoolClient } from "pg";
-import { transaction,getPool } from "./db";
+import { transaction } from "./db";
 import { hash,newToken } from "./crypto";
 import { fail } from "./errors";
-import { renderEmail, PRODUCT_NAME } from "./email-template";
+import { renderEmail } from "./email-template";
+import { authConfiguration } from "./auth";
+import { providerSend } from "./managed-mail";
+import { publicVerificationKind, publicVerificationPerTick } from "./public-verification-mail";
+export { mailConfigured, providerSend } from "./managed-mail";
 
 function key(){if(!process.env.BETTER_AUTH_SECRET||process.env.BETTER_AUTH_SECRET.length<32)fail(503,"SECRET_REQUIRED","Configure the stable authentication secret before queuing private links.");return createHash('sha256').update(process.env.BETTER_AUTH_SECRET).digest();}
 export function seal(value:unknown){const iv=randomBytes(12),c=createCipheriv('aes-256-gcm',key(),iv),bytes=Buffer.concat([c.update(JSON.stringify(value)),c.final()]);return 'v1.'+Buffer.concat([iv,c.getAuthTag(),bytes]).toString('base64');}
 export function unseal<T=any>(value:string):T{if(!value.startsWith('v1.'))throw new Error('Unsupported encrypted queue format');const b=Buffer.from(value.slice(3),'base64'),d=createDecipheriv('aes-256-gcm',key(),b.subarray(0,12));d.setAuthTag(b.subarray(12,28));return JSON.parse(Buffer.concat([d.update(b.subarray(28)),d.final()]).toString());}
 export const escapeHtml=(value:string)=>value.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
-export function publicOrigin(){const u=new URL(process.env.BETTER_AUTH_URL??'http://localhost:3000');if(process.env.NODE_ENV==='production'&&u.protocol!=='https:')fail(503,"ORIGIN_REQUIRED","Configure the HTTPS public application origin.");return u.origin;}
-export async function queueMail(c:PoolClient,v:{companyId:string;envelopeId?:string;recipientId?:string;kind:string;key:string;email:string;subject:string;text:string;tokenHash?:string;actionTokenId?:string;signingClaimId?:string}) {
+export function publicOrigin(){
+ const url=new URL(process.env.BETTER_AUTH_URL??"http://localhost:3000");
+ if(process.env.NODE_ENV==="production"&&url.protocol!=="https:"&&(!process.env.FIREBASE_AUTH_EMULATOR_HOST||!authConfiguration().emulatorUrl)){
+   fail(503,"ORIGIN_REQUIRED","Neander’s HTTPS application origin is unavailable.");
+ }
+ return url.origin;
+}
+export async function queueMail(c:PoolClient,v:{companyId:string;envelopeId?:string;recipientId?:string;senderUserId?:string;kind:string;key:string;email:string;subject:string;text:string;actionUrl?:string;tokenHash?:string;actionTokenId?:string;signingClaimId?:string}) {
  // Returns true only when a new job was queued (the event key dedupes repeats).
- return ((await c.query("INSERT INTO delivery_jobs(company_id,envelope_id,recipient_id,kind,event_key,payload) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(event_key) DO NOTHING",[v.companyId,v.envelopeId??null,v.recipientId??null,v.kind,v.key,seal(v)])).rowCount??0)>0;
+ return ((await c.query("INSERT INTO delivery_jobs(company_id,envelope_id,recipient_id,kind,event_key,payload,created_at) VALUES($1,$2,$3,$4,$5,$6,clock_timestamp()) ON CONFLICT(event_key) DO NOTHING",[v.companyId,v.envelopeId??null,v.recipientId??null,v.kind,v.key,seal(v)])).rowCount??0)>0;
 }
 export async function queueSigning(c:PoolClient,e:any,r:any,kind='signing_request',suffix='initial') {
  const token=newToken(),digest=hash(token);
  await c.query("UPDATE recipients SET token_hash=$2 WHERE id=$1",[r.id,digest]);
- await queueMail(c,{companyId:e.company_id,envelopeId:e.id,recipientId:r.id,kind,key:`${kind}:${e.id}:${r.id}:${suffix}`,email:r.email,subject:`Signature requested: ${e.title}`,text:`Review and sign ${e.title}: ${publicOrigin()}/sign/${token}`,tokenHash:digest});
+ const actionUrl=`${publicOrigin()}/sign/${token}`;
+ await queueMail(c,{companyId:e.company_id,envelopeId:e.id,recipientId:r.id,kind,key:`${kind}:${e.id}:${r.id}:${suffix}`,
+   email:r.email,subject:`Signature requested: ${e.title}`,text:`Review and sign ${e.title}: ${actionUrl}`,actionUrl,tokenHash:digest});
 }
 export async function queueCompletionCopy(c:PoolClient,e:{id:string;company_id:string;title:string},initial:boolean) {
  const token=newToken(),digest=hash(token);
@@ -32,10 +43,11 @@ export async function queueCompletionCopy(c:PoolClient,e:{id:string;company_id:s
    [e.id,digest,initial],
  )).rows[0];
  if(!copy)return;
+ const actionUrl=`${publicOrigin()}/complete/${token}`;
  await queueMail(c,{companyId:e.company_id,envelopeId:e.id,kind:'external_completion_copy',
    key:`external-copy:${e.id}:${copy.generation}`,email:copy.email,tokenHash:digest,
    subject:`Completed documents: ${e.title}`,
-   text:`The signed PDFs are ready. Download within 30 days: ${publicOrigin()}/complete/${token}`});
+   text:`The signed PDFs are ready. Download within 30 days: ${actionUrl}`,actionUrl});
 }
 const statusEvents=['sent','sent_verification_only','viewed','signed','completed','declined','voided','expired'];
 export async function queueStatus(c:PoolClient,e:any,event:string,eventId:string) {
@@ -43,16 +55,40 @@ export async function queueStatus(c:PoolClient,e:any,event:string,eventId:string
  const s=(await c.query('SELECT * FROM company_settings WHERE company_id=$1',[e.company_id])).rows[0];
  if(s?.webhook_url&&s.webhook_secret){const payload=JSON.stringify({id:eventId,type:event==='sent_verification_only'?'sent':event,envelopeId:e.id,companyId:e.company_id,occurredAt:new Date().toISOString()});await c.query('INSERT INTO webhook_events(id,company_id,envelope_id,event,payload,endpoint,secret) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING',[eventId,e.company_id,e.id,event,payload,s.webhook_url,s.webhook_secret]);}
  if(['signed','completed','declined','voided','expired'].includes(event)) {
-  const owner=(await c.query('SELECT u.email FROM envelopes e JOIN "user" u ON u.id=e.owner_id WHERE e.id=$1',[e.id])).rows[0];
-  if(owner)await queueMail(c,{companyId:e.company_id,envelopeId:e.id,kind:'sender_notification',key:`notify:${eventId}`,email:owner.email,subject:`Envelope ${event}: ${e.title}`,text:`"${e.title}" is now ${event}. The activity record keeps every step. View the envelope: ${publicOrigin()}/envelopes/${e.id}`});
+  const owner=(await c.query<{id:string;email:string}>(`SELECT u.id,u.email FROM envelopes e
+    JOIN memberships m ON m.company_id=e.company_id AND m.user_id=e.owner_id AND m.active
+    JOIN "user" u ON u.id=m.user_id WHERE e.id=$1 AND e.company_id=$2`,[e.id,e.company_id])).rows[0];
+  if(owner){
+   const actionUrl=`${publicOrigin()}/envelopes/${e.id}`;
+   await queueMail(c,{companyId:e.company_id,envelopeId:e.id,senderUserId:owner.id,kind:'sender_notification',key:`notify:${eventId}`,email:owner.email,
+     subject:`Envelope ${event}: ${e.title}`,
+     text:`"${e.title}" is now ${event}. The activity record keeps every step. View the envelope: ${actionUrl}`,actionUrl});
+  }
  }
- if(event==='completed')for(const r of (await c.query('SELECT id,email FROM recipients WHERE envelope_id=$1',[e.id])).rows){const token=newToken();await c.query("INSERT INTO completion_links(recipient_id,token_hash,expires_at) VALUES($1,$2,clock_timestamp()+interval '30 days')",[r.id,hash(token)]);await queueMail(c,{companyId:e.company_id,envelopeId:e.id,recipientId:r.id,kind:'completion_copy',key:`copy:${e.id}:${r.id}`,email:r.email,subject:`Completed documents: ${e.title}`,text:`Download your completed PDFs and receipt: ${publicOrigin()}/complete/${token}`});}
+ if(event==='completed')for(const r of (await c.query('SELECT id,email FROM recipients WHERE envelope_id=$1',[e.id])).rows){
+  const token=newToken(),actionUrl=`${publicOrigin()}/complete/${token}`;
+  await c.query("INSERT INTO completion_links(recipient_id,token_hash,expires_at) VALUES($1,$2,clock_timestamp()+interval '30 days')",[r.id,hash(token)]);
+  await queueMail(c,{companyId:e.company_id,envelopeId:e.id,recipientId:r.id,kind:'completion_copy',key:`copy:${e.id}:${r.id}`,email:r.email,
+    subject:`Completed documents: ${e.title}`,text:`Download your completed PDFs and receipt: ${actionUrl}`,actionUrl});
+ }
  if(event==='completed')await queueCompletionCopy(c,e,true);
 }
 // Check immediately before every transport call while holding the envelope lock.
 // The same check runs for automatic and manual retries.
 export async function deliveryEligibility(c:PoolClient,job:any,payload:any):Promise<'eligible'|'cancelled'|'waiting'> {
+ if(job.kind==='sender_notification'){
+  if(!job.envelope_id||typeof payload.senderUserId!=='string'||!payload.senderUserId)return 'cancelled';
+  // Use the same membership-before-envelope lock order as team reassignment.
+  const membership=await c.query('SELECT 1 FROM memberships WHERE company_id=$1 AND user_id=$2 AND active FOR SHARE',
+    [job.company_id,payload.senderUserId]);
+  if(!membership.rowCount)return 'cancelled';
+ }
  if(job.envelope_id){const e=(await c.query('SELECT e.*,l.deleted_at FROM envelopes e LEFT JOIN envelope_lifecycle l ON l.envelope_id=e.id WHERE e.id=$1 FOR UPDATE OF e',[job.envelope_id])).rows[0];if(!e||e.deleted_at)return 'cancelled';
+  if(job.kind==='sender_notification'){
+   if(e.company_id!==job.company_id||e.owner_id!==payload.senderUserId)return 'cancelled';
+   const owner=(await c.query<{email:string}>('SELECT email FROM "user" WHERE id=$1 FOR SHARE',[e.owner_id])).rows[0];
+   if(!owner||owner.email!==payload.email)return 'cancelled';
+  }
   if(['signing_request','reminder','link_reissue'].includes(job.kind)){
    const r=(await c.query('SELECT * FROM recipients WHERE id=$1 AND envelope_id=$2 FOR UPDATE',[job.recipient_id,e.id])).rows[0];
    const expired=e.expires_at&&new Date(e.expires_at).getTime()<=Date.now();
@@ -67,7 +103,7 @@ export async function deliveryEligibility(c:PoolClient,job:any,payload:any):Prom
    if(!active.rowCount)return 'cancelled';
   }
  }
- if(job.kind==='signing_start_verification'){
+ if(job.kind===publicVerificationKind){
   const link=(await c.query(`SELECT l.id,l.owner_id FROM published_signing_links l
     JOIN signing_link_claims a ON a.link_id=l.id
     WHERE a.id=$1 AND a.token_hash=$2 AND l.company_id=$3 AND l.active
@@ -77,26 +113,6 @@ export async function deliveryEligibility(c:PoolClient,job:any,payload:any):Prom
  }
  if(payload.actionTokenId){const t=(await c.query('SELECT * FROM action_tokens WHERE id=$1 FOR UPDATE',[payload.actionTokenId])).rows[0];if(!t||t.used_at||new Date(t.expires_at).getTime()<=Date.now())return 'cancelled';if(t.kind==='invite'&&!(await c.query("SELECT 1 FROM memberships WHERE company_id=$1 AND user_id=$2 AND active=true AND role='admin'",[t.company_id,t.user_id])).rowCount)return 'cancelled';}
  return 'eligible';
-}
-export function mailProvider(){return process.env.RESEND_API_KEY?'resend':process.env.BREVO_API_KEY?'brevo':null;}
-export function mailConfigured(){return !!(mailProvider()&&process.env.EMAIL_FROM);}
-export async function providerSend(v:{email:string;subject:string;text:string;html:string;key:string;attachments?:any[]},transport:typeof fetch=fetch) {
- if(!mailConfigured())return {status:'not_configured',detail:'not delivered / provider not configured'};
- if(process.env.NODE_ENV!=='production'||process.env.EMAIL_DISPATCH_ENABLED!=='1')return {status:'disabled',detail:'not delivered / dispatch disabled'};
- // Synthetic QA addresses can never leave the app, even when production dispatch is enabled.
- if(v.email.toLowerCase().endsWith('.test'))return {status:'qa_blocked',detail:'not sent / .test test address'};
- const from=z.email().parse(process.env.EMAIL_FROM);
- try {
-  if(mailProvider()==='resend'){
-   // Resend keeps the Idempotency-Key for 24 h, so a retried job cannot send the same email twice.
-   const r=await transport('https://api.resend.com/emails',{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{authorization:`Bearer ${process.env.RESEND_API_KEY}`,'content-type':'application/json','idempotency-key':createHash('sha256').update(String(v.key)).digest('hex')},body:JSON.stringify({from:`${PRODUCT_NAME} <${from}>`,to:[v.email],subject:v.subject,text:v.text,html:v.html,...(v.attachments?{attachments:v.attachments.map((a:any)=>({filename:a.name,content:a.content}))}:{})})});
-   if(r.ok){const value=await r.json();if(!value?.id)return {status:'uncertain',detail:'Provider accepted without a message id; reconcile before resend'};return {status:'provider_accepted',detail:'Accepted by provider; inbox delivery unverified',providerId:String(value.id)};}
-   return {status:[409,429,500,503].includes(r.status)?'retry':'failed',detail:`Provider HTTP ${r.status}`};
-  }
-  const r=await transport('https://api.brevo.com/v3/smtp/email',{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{'api-key':process.env.BREVO_API_KEY!,'content-type':'application/json'},body:JSON.stringify({sender:{email:from},to:[{email:v.email}],subject:v.subject,textContent:v.text,htmlContent:v.html,headers:{idempotencyKey:createHash('sha256').update(String(v.key)).digest('hex').slice(0,32)},...(v.attachments?{attachment:v.attachments}:{})})});
-  if(r.ok){const value=await r.json();return {status:'provider_accepted',detail:'Accepted by provider; inbox delivery unverified',providerId:String(value.messageId??'')};}
-  return {status:r.status===429?'retry':'failed',detail:`Provider HTTP ${r.status}`};
- }catch{return {status:'uncertain',detail:'Provider outcome unknown; automatic retry stopped to prevent duplicate email'};}
 }
 export function signature(secret:string,timestamp:string,payload:string){return createHmac('sha256',secret).update(`${timestamp}.${payload}`).digest('hex');}
 export function verifyWebhook(secret:string,timestamp:string,payload:string,digest:string,now=Date.now()) {
@@ -121,9 +137,13 @@ async function scheduleJobs(c:PoolClient){
  // Store encrypted links when issuing them; reminder jobs reuse the current link, never rotate it.
  const candidates=(await c.query("SELECT j.*,l.reminder_days FROM delivery_jobs j JOIN envelopes e ON e.id=j.envelope_id LEFT JOIN envelope_lifecycle l ON l.envelope_id=e.id WHERE j.kind IN ('signing_request','link_reissue') AND e.state IN ('sent','viewed','part-signed') AND e.expires_at>clock_timestamp() AND j.created_at<clock_timestamp()-coalesce(l.reminder_days,3)*interval '1 day' ORDER BY j.created_at DESC LIMIT 100")).rows;
  for(const j of candidates){if(j.reminder_days===0)continue;const p=unseal(j.payload);if(await queueMail(c,{...p,subject:`Reminder: ${String(p.subject).replace(/^Reminder: /,'')}`,kind:'reminder',key:`scheduled:${j.recipient_id}:${new Date().toISOString().slice(0,10)}`}))result.reminders++;}
+ await c.query(`DELETE FROM request_limits WHERE key IN (
+   SELECT key FROM request_limits WHERE window_start<statement_timestamp()-interval '1 minute'
+   ORDER BY window_start LIMIT 1000 FOR UPDATE SKIP LOCKED
+ )`);
  return result;
 }
-export async function runJobs(transport:typeof fetch=fetch){
+export async function runJobs(transport?:Parameters<typeof providerSend>[1]){
  {
   // No session-level lock: with a transaction-pooling proxy (Neon pooler) a session advisory lock can stay held
   // on a pooled backend and block every later run. The periodic step takes a transaction-scoped lock (released
@@ -132,16 +152,29 @@ export async function runJobs(transport:typeof fetch=fetch){
   // into pending. Stale processing mail requires operator reconciliation.
   await transaction(async c=>{await c.query("UPDATE delivery_jobs SET status='uncertain',last_error='Worker interrupted; reconcile with provider before any resend' WHERE status='processing' AND next_at<clock_timestamp()");await c.query("UPDATE webhook_events SET status=CASE WHEN attempts>=5 THEN 'failed' ELSE 'retry' END WHERE status='processing' AND next_at<clock_timestamp()");});
   const result=await transaction(async c=>(await c.query("SELECT pg_try_advisory_xact_lock(hashtext('team-esign-durable-tick')) AS locked")).rows[0].locked?scheduleJobs(c):{expired:0,archived:0,reminders:0,mail:0,webhooks:0});
-  for(let i=0;i<20;i++){
-   const j=await transaction(async c=>(await c.query("UPDATE delivery_jobs SET status='processing',next_at=clock_timestamp()+interval '10 minutes' WHERE id=(SELECT id FROM delivery_jobs WHERE status IN ('pending','retry','not_configured','disabled','waiting') AND attempts<5 AND next_at<=clock_timestamp() ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *")).rows[0]);
+  const mailClaimsPerTick=20;
+  const privateMailSlots=mailClaimsPerTick-publicVerificationPerTick;
+  let publicClaims=0;
+  for(let i=0;i<mailClaimsPerTick;i++){
+   // Give private mail its reserved slots first, then take the oldest due work within the public cap.
+   const j=await transaction(async c=>(await c.query(
+    `UPDATE delivery_jobs SET status='processing',next_at=clock_timestamp()+interval '10 minutes'
+     WHERE id=(SELECT id FROM delivery_jobs
+       WHERE status IN ('pending','retry','not_configured','disabled','waiting')
+         AND attempts<5 AND next_at<=clock_timestamp() AND ($2 OR kind<>$1)
+       ORDER BY ($3 AND kind=$1),created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED)
+     RETURNING *`,
+    [publicVerificationKind,publicClaims<publicVerificationPerTick,i-publicClaims<privateMailSlots],
+   )).rows[0]);
    if(!j)break;
+   if(j.kind===publicVerificationKind)publicClaims++;
    try{await transaction(async c=>{
     const p=unseal(j.payload),eligible=await deliveryEligibility(c,j,p);let r:{status:string;detail:string;providerId?:string};
     if(eligible!=='eligible')r={status:eligible,detail:eligible==='waiting'?'Waiting for earlier recipient':'Request no longer eligible'};
     else {
      const s=(await c.query('SELECT * FROM company_settings WHERE company_id=$1',[j.company_id])).rows[0],company=(await c.query('SELECT name FROM companies WHERE id=$1',[j.company_id])).rows[0];
      const name=s?.brand_name||company.name,color=/^#[a-fA-F0-9]{6}$/.test(s?.brand_color??'')?s.brand_color:'#2563eb';
-     const m=renderEmail({kind:j.kind,subject:p.subject,text:p.text,company:name,brandColor:color,logo:s?.logo});
+     const m=renderEmail({kind:j.kind,subject:p.subject,text:p.text,actionUrl:p.actionUrl,company:name,brandColor:color,logo:s?.logo});
      r=await providerSend({...p,text:m.text,html:m.html,key:j.event_key},transport);result.mail++;
     }
     const count=['retry','failed','uncertain','provider_accepted'].includes(r.status)?1:0;
@@ -158,4 +191,4 @@ export async function runJobs(transport:typeof fetch=fetch){
   await transaction(c=>c.query('INSERT INTO job_runs(result) VALUES($1)',[JSON.stringify(result)]));return result;
  }
 }
-export function authenticateTick(req:Request){const secret=process.env.JOB_TICK_SECRET;if(!secret||secret.length<32)fail(503,'SCHEDULER_NOT_CONFIGURED','Configure a private JOB_TICK_SECRET before enabling the external scheduler.');const value=req.headers.get('authorization')??'',expected=`Bearer ${secret}`;if(value.length!==expected.length||!timingSafeEqual(Buffer.from(value),Buffer.from(expected)))fail(401,'JOB_UNAUTHORIZED','Scheduler authentication failed.');}
+export function authenticateTick(req:Request){const secret=process.env.ACCORD_JOB_SECRET;if(!secret||secret.length<32)fail(503,'SCHEDULER_NOT_CONFIGURED','Neander managed job authentication is unavailable.');const value=req.headers.get('authorization')??'',expected=`Bearer ${secret}`;if(value.length!==expected.length||!timingSafeEqual(Buffer.from(value),Buffer.from(expected)))fail(401,'JOB_UNAUTHORIZED','Scheduler authentication failed.');}

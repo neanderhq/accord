@@ -1,19 +1,19 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { api, ErrorNotice } from "./app-kit";
+import { AuthFrame } from "./auth-frame";
+import { api, ApiError, ErrorNotice } from "./app-kit";
 import { Button } from "./ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
+import { Card, CardContent, CardHeader } from "./ui/card";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 
 function StartFrame({title,children}:{title:string;children:ReactNode}) {
-  return <main className="mx-auto flex min-h-svh max-w-xl flex-col justify-center gap-5 px-4 py-10">
-    <p className="text-sm font-semibold uppercase tracking-wider text-primary">Accord</p>
-    <Card><CardHeader><CardTitle><h1 className="text-2xl font-semibold leading-tight break-words">{title}</h1></CardTitle></CardHeader>
+  return <AuthFrame>
+    <Card><CardHeader><h1 data-slot="card-title">{title}</h1></CardHeader>
       <CardContent className="form-stack">{children}</CardContent>
     </Card>
-  </main>;
+  </AuthFrame>;
 }
 
 const progress:Record<string,string>={
@@ -31,7 +31,7 @@ const progress:Record<string,string>={
   used:"Email verified. Continue in the browser where you opened the verification link.",
 };
 
-export function PublicSigning({id}:{id:string}) {
+export function PublicSigning({id,titleHint}:{id:string;titleHint?:string}) {
   const [title,setTitle]=useState("");
   const [name,setName]=useState("");
   const [email,setEmail]=useState("");
@@ -39,12 +39,15 @@ export function PublicSigning({id}:{id:string}) {
   const [receipt,setReceipt]=useState("");
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState<Error|null>(null);
+  const [titleError,setTitleError]=useState<Error|null>(null);
+  const [titleAttempt,setTitleAttempt]=useState(0);
   const url=`/api/public-signing/start/${id}`;
+  const titleUrl=titleHint?`${url}?hint=${titleHint}`:url;
   useEffect(()=>{
     let active=true;
-    api<{title:string}>(url).then(result=>{if(active)setTitle(result.title);}).catch(err=>{if(active)setError(err);});
+    api<{title:string}>(titleUrl).then(result=>{if(active)setTitle(result.title);}).catch(err=>{if(active)setTitleError(err);});
     return()=>{active=false;};
-  },[url]);
+  },[titleUrl,titleAttempt]);
   async function request() {
     setBusy(true);setError(null);
     try{
@@ -57,9 +60,15 @@ export function PublicSigning({id}:{id:string}) {
     try{setStatus((await api<{status:string}>(`/api/public-signing/status/${receipt}`)).status);}
     catch(err){setError(err as Error);}finally{setBusy(false);}
   }
+  const titleBusy=titleError instanceof ApiError&&titleError.code==="SIGNING_BUSY";
   return <StartFrame title={title||"Start signing"}>
-    {!title&&!error&&<p role="status">Opening signing link…</p>}
-    {title&&<>
+    {!title&&!titleError&&<p role="status">Opening signing link…</p>}
+    {titleBusy&&<p role="status">The document title is temporarily unavailable. You can still request email verification.</p>}
+    {!title&&!titleBusy&&titleError instanceof ApiError&&titleError.status===503&&
+      <Button variant="outline" onClick={()=>{setTitleError(null);setTitleAttempt((attempt)=>attempt+1);}}>
+        Try opening the link again
+      </Button>}
+    {(title||titleBusy)&&<>
       <p className="text-muted-foreground">Enter your name and email. After you confirm your email, you’ll open your own copy for signing.</p>
       <form className="form-stack" onSubmit={event=>{event.preventDefault();void request();}}>
         <Label htmlFor="public-name">Full name</Label>
@@ -71,7 +80,7 @@ export function PublicSigning({id}:{id:string}) {
       {status&&<p role="status">{progress[status]}</p>}
       {receipt&&status!=="verification_only"&&<Button variant="outline" disabled={busy} onClick={()=>void refresh()}>Check delivery status</Button>}
     </>}
-    <ErrorNotice error={error}/>
+    <ErrorNotice error={error??(titleBusy?null:titleError)}/>
   </StartFrame>;
 }
 
