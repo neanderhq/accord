@@ -49,27 +49,31 @@ export async function queueCompletionCopy(c:PoolClient,e:{id:string;company_id:s
    subject:`Completed documents: ${e.title}`,
    text:`The signed PDFs are ready. Download within 30 days: ${actionUrl}`,actionUrl});
 }
+export type StatusNotificationOptions={completionPending?:boolean};
 const statusEvents=['sent','sent_verification_only','viewed','signed','completed','declined','voided','expired'];
-export async function queueStatus(c:PoolClient,e:any,event:string,eventId:string) {
+export async function queueStatus(c:PoolClient,e:any,event:string,eventId:string,options:StatusNotificationOptions={}) {
  if(!e.id||!statusEvents.includes(event))return;
+ // Serialize repeated completion queuing with signing and link management.
+ if(event==='completed')await c.query('SELECT id FROM envelopes WHERE id=$1 AND company_id=$2 FOR UPDATE',[e.id,e.company_id]);
+ const recipients=event==='completed'?(await c.query('SELECT id,email FROM recipients WHERE envelope_id=$1',[e.id])).rows:[];
  const s=(await c.query('SELECT * FROM company_settings WHERE company_id=$1',[e.company_id])).rows[0];
  if(s?.webhook_url&&s.webhook_secret){const payload=JSON.stringify({id:eventId,type:event==='sent_verification_only'?'sent':event,envelopeId:e.id,companyId:e.company_id,occurredAt:new Date().toISOString()});await c.query('INSERT INTO webhook_events(id,company_id,envelope_id,event,payload,endpoint,secret) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING',[eventId,e.company_id,e.id,event,payload,s.webhook_url,s.webhook_secret]);}
- if(['signed','completed','declined','voided','expired'].includes(event)) {
+ if(['signed','completed','declined','voided','expired'].includes(event)&&!(event==='signed'&&options.completionPending)) {
   const owner=(await c.query<{id:string;email:string}>(`SELECT u.id,u.email FROM envelopes e
     JOIN memberships m ON m.company_id=e.company_id AND m.user_id=e.owner_id AND m.active
     JOIN "user" u ON u.id=m.user_id WHERE e.id=$1 AND e.company_id=$2`,[e.id,e.company_id])).rows[0];
-  if(owner){
+  if(owner&&!(event==='completed'&&recipients.some(r=>r.email.trim().toLowerCase()===owner.email.trim().toLowerCase()))){
    const actionUrl=`${publicOrigin()}/envelopes/${e.id}`;
    await queueMail(c,{companyId:e.company_id,envelopeId:e.id,senderUserId:owner.id,kind:'sender_notification',key:`notify:${eventId}`,email:owner.email,
      subject:`Envelope ${event}: ${e.title}`,
      text:`"${e.title}" is now ${event}. The activity record keeps every step. View the envelope: ${actionUrl}`,actionUrl});
   }
  }
- if(event==='completed')for(const r of (await c.query('SELECT id,email FROM recipients WHERE envelope_id=$1',[e.id])).rows){
+ if(event==='completed')for(const r of recipients){
   const token=newToken(),actionUrl=`${publicOrigin()}/complete/${token}`;
-  await c.query("INSERT INTO completion_links(recipient_id,token_hash,expires_at) VALUES($1,$2,clock_timestamp()+interval '30 days')",[r.id,hash(token)]);
-  await queueMail(c,{companyId:e.company_id,envelopeId:e.id,recipientId:r.id,kind:'completion_copy',key:`copy:${e.id}:${r.id}`,email:r.email,
+  const queued=await queueMail(c,{companyId:e.company_id,envelopeId:e.id,recipientId:r.id,kind:'completion_copy',key:`copy:${e.id}:${r.id}`,email:r.email,
     subject:`Completed documents: ${e.title}`,text:`Download your completed PDFs and receipt: ${actionUrl}`,actionUrl});
+  if(queued)await c.query("INSERT INTO completion_links(recipient_id,token_hash,expires_at) VALUES($1,$2,clock_timestamp()+interval '30 days')",[r.id,hash(token)]);
  }
  if(event==='completed')await queueCompletionCopy(c,e,true);
 }
