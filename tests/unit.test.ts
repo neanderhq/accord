@@ -11,6 +11,44 @@ import { AppError } from "../server/errors";
 import { accountMessage, ORIGIN_MESSAGE, recoveryMessage, RequestTimeout, signInMessage, withLoginTimeout } from "../lib/login-feedback";
 import { originTrusted, trustedOrigins } from "../server/origins";
 import { matchesFilters } from "../lib/filters";
+import { signingPdfFixture, assertPdfMatchesScreen, assertTypedPdfMatchesScreen, drawnValue } from "./helpers/signing-pdf";
+
+test("drawn signatures and initials retain screen orientation and placement at all page rotations and crop offsets",async t=>{
+ for(const rotation of [0,90,180,270])await t.test(`${rotation} degrees`,async()=>{
+  const fixture=await signingPdfFixture([rotation],"fictional-agreement",["avery","jordan"]);
+  const original=Buffer.from(fixture.bytes);
+  const result=await flatten(fixture.bytes,fixture.fields,fixture.values);
+  assert.deepEqual(fixture.bytes,original,"flattening preserves original document bytes");
+  await assertPdfMatchesScreen(result,fixture.marks);
+ });
+});
+test("raster regression rejects mirrors, rotated, displaced, missing and swapped drawn marks",async t=>{
+ const fixture=await signingPdfFixture([0],"fictional-agreement",["avery","jordan"]);
+ for(const [name,flipX,flipY] of [["horizontal",true,false],["vertical",false,true],["180 degrees",true,true]] as const)await t.test(name,async()=>{
+  const values=Object.fromEntries(fixture.marks.map(mark=>[
+   mark.field.id,drawnValue(mark.strokes.map(stroke=>stroke.map(([x,y])=>[flipX?1-x:x,flipY?1-y:y])))
+  ]));
+  await assert.rejects(assertPdfMatchesScreen(await flatten(fixture.bytes,fixture.fields,values),fixture.marks),/orientation AND absolute placement/);
+ });
+ await t.test("displaced inside original field",async()=>{
+  const fields=fixture.fields.map(field=>({...field,x:field.x+7}));
+  await assert.rejects(assertPdfMatchesScreen(await flatten(fixture.bytes,fields,fixture.values),fixture.marks),/orientation AND absolute placement/);
+ });
+ await t.test("missing initials",async()=>{
+  const values={...fixture.values};delete values[fixture.fields[1].id];
+  await assert.rejects(assertPdfMatchesScreen(await flatten(fixture.bytes,fixture.fields,values),fixture.marks),/orientation AND absolute placement/);
+ });
+ await t.test("swapped people",async()=>{
+  const values={...fixture.values};
+  [values[fixture.fields[0].id],values[fixture.fields[2].id]]=[values[fixture.fields[2].id],values[fixture.fields[0].id]];
+  await assert.rejects(assertPdfMatchesScreen(await flatten(fixture.bytes,fixture.fields,values),fixture.marks),/orientation AND absolute placement/);
+ });
+});
+test("typed signatures and initials stay upright and inside their fields at every rotation",async()=>{
+ const fixture=await signingPdfFixture([0,90,180,270],"fictional-agreement",["avery","jordan"]);
+ const values=Object.fromEntries(fixture.marks.map(mark=>[mark.field.id,mark.field.recipientId==="avery"?(mark.field.type==="signature"?"Avery Morgan":"AM"):(mark.field.type==="signature"?"Jordan Lee":"JL")]));
+ await assertTypedPdfMatchesScreen(await flatten(fixture.bytes,fixture.fields,values),fixture.marks,values);
+});
 test("sign-in distinguishes incorrect credentials from service errors without exposing details",()=>{
  assert.match(signInMessage("INVALID_EMAIL_OR_PASSWORD"),/Email or password is incorrect/);
  assert.match(signInMessage("TOO_MANY_REQUESTS"),/Too many attempts/);

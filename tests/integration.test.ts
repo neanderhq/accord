@@ -20,6 +20,7 @@ import type { Field } from "../lib/model";
 import { GET as workspaceRoute } from "../app/api/workspace/route";
 import { GET as envelopeRoute, PATCH as saveRoute } from "../app/api/envelopes/[id]/route";
 import { POST as recipientAction } from "../app/api/sign/[token]/[action]/route";
+import { signingPdfFixture, assertPdfMatchesScreen } from "./helpers/signing-pdf";
 
 // No schema reset, truncation, fake database or network server. Fixtures remain synthetic
 // and auditable in the explicitly approved development database after the test run.
@@ -144,6 +145,46 @@ test("two PDFs / two recipients: sequential turn, codes, explicit consent, requi
  const events=(await getPool().query("SELECT count(*)::int n FROM audit_events WHERE envelope_id=$1 AND event='consent'",[e.id])).rows[0];assert.equal(events.n,2);
  const links=await workflow.verificationLinks(f.owner,e.id,"complete"),token=links.links[0].path.split("/").at(-1)!;const completeAccess={token,ip:"127.0.0.1"};const result=await workflow.completionView(completeAccess) as {outputs:{id:string}[]};assert.equal(result.outputs.length,3);await denied(workflow.completionView(completeAccess,randomUUID()),"NOT_FOUND");await denied(workflow.signingView(completeAccess),"LINK_INVALID");const downloaded=await workflow.completionView(completeAccess,e.outputs[0].id) as {bytes:Buffer;sha256:string};assert.equal(hash(downloaded.bytes),downloaded.sha256);
  await getPool().query("UPDATE completion_links SET expires_at=now()-interval '1 second' WHERE token_hash=$1",[hash(token)]);await denied(workflow.completionView(completeAccess),"COMPLETION_LINK_INVALID");
+});
+test("two sequential people retain distinct drawn signatures and initials in completed PDFs at every rotation",async()=>{
+ const owner=sender(),recipients=[{id:randomUUID(),name:"Avery Morgan",email:"avery@client.test",order:1},{id:randomUUID(),name:"Jordan Lee",email:"jordan@client.test",order:2}];
+ let e=await workflow.createEnvelope(owner,"Synthetic orientation regression #578");
+ const fixtures:(Awaited<ReturnType<typeof signingPdfFixture>>&{documentId:string})[]=[];
+ for(const rotations of [[0,90],[180,270]]) {
+  const fixture=await signingPdfFixture(rotations,randomUUID(),recipients.map(r=>r.id));
+  e=await workflow.uploadDocument(owner,e.id,e.version,`Fictional rotations ${rotations.join("-")}.pdf`,fixture.bytes);
+  const documentId=e.documents.find(d=>!fixtures.some(previous=>previous.documentId===d.id))!.id;
+  for(const field of fixture.fields)field.documentId=documentId;
+  fixtures.push({...fixture,documentId});
+ }
+ const fields=fixtures.flatMap(fixture=>fixture.fields),values=Object.assign({},...fixtures.map(fixture=>fixture.values)) as Record<string,string>;
+ e=await workflow.saveDraft(owner,e.id,{version:e.version,title:e.title,routing:"sequential",recipients,fields});
+ await workflow.sendEnvelope(owner,e.id,{version:e.version,confirmed:true,expiresInDays:7});
+ const links=await workflow.verificationLinks(owner,e.id);
+ const access=recipients.map(recipient=>({token:links.links.find(link=>link.email===recipient.email)!.path.split("/").at(-1)!}));
+ await denied(workflow.signingView(access[1]),"WAITING_FOR_RECIPIENT");
+ for(let person=0;person<recipients.length;person++) {
+  const view=await workflow.signingView(access[person]);
+  assert.deepEqual(new Set(view.fields.map(field=>field.id)),new Set(fields.filter(field=>field.recipientId===recipients[person].id).map(field=>field.id)));
+  // Exercise the same consent/submit route handlers as the browser, including validation.
+  for(const action of ["consent","submit"]) {
+   const body=action==="consent"?{accepted:true}:{idempotencyKey:randomUUID(),values:Object.fromEntries(view.fields.map(field=>[field.id,values[field.id]]))};
+   const response=await recipientAction(new Request(origin+`/api/sign/${access[person].token}/${action}`,{method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify(body)}),{params:Promise.resolve({token:access[person].token,action})});
+   assert.equal(response.status,200);
+   if(action==="submit")assert.equal((await response.json()).state,person===0?"part-signed":"completed");
+  }
+  if(person===0)assert.equal((await workflow.getEnvelope(owner,e.id)).outputs.length,0,"no completed PDF until both people sign");
+ }
+ e=await workflow.getEnvelope(owner,e.id);
+ assert.equal(e.state,"completed");assert.equal(e.recipients.filter(recipient=>recipient.status==="signed").length,2);assert.equal(e.outputs.length,3);
+ const completedLinks=await workflow.verificationLinks(owner,e.id,"complete"),token=completedLinks.links[0].path.split("/").at(-1)!;
+ for(const fixture of fixtures) {
+  const output=(await getPool().query("SELECT id,sha256 FROM outputs WHERE envelope_id=$1 AND document_id=$2",[e.id,fixture.documentId])).rows[0];
+  const downloaded=await workflow.completionView({token},output.id) as {bytes:Buffer;sha256:string};
+  assert.equal(hash(downloaded.bytes),output.sha256);assert.equal(downloaded.sha256,output.sha256);
+  await assertPdfMatchesScreen(downloaded.bytes,fixture.marks);
+  assert.deepEqual((await workflow.senderDocument(owner,e.id,fixture.documentId)).bytes,fixture.bytes,"original remains immutable");
+ }
 });
 test("parallel recipients and repeat/concurrent last submit create exactly one completion and one output per PDF",async()=>{
  const f=await sent("parallel");await Promise.all(f.access.map(a=>workflow.consent(a)));const p=f.rs.map(r=>payload(f,r.id));
