@@ -2,7 +2,6 @@
 
 import { useEffect,useRef,useState } from "react";
 import { AuthFrame } from "./auth-frame";
-import { ErrorNotice } from "./error-notice";
 import { api } from "@/lib/client-api";
 import { managedSignInError,recoverStaff,staffProof } from "@/lib/managed-auth-client";
 import { withLoginTimeout } from "@/lib/login-feedback";
@@ -14,7 +13,7 @@ export function SignIn({onSignedIn}:{onSignedIn:()=>void}){
   const [busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null),[status,setStatus]=useState("");
   const emailRef=useRef<HTMLInputElement>(null);
   const titleRef=useRef<HTMLHeadingElement>(null);
-  const errorRef=useRef<HTMLDivElement>(null);
+  const errorRef=useRef<HTMLParagraphElement>(null);
   const restoreFocus=useRef(false);
   const setup=mode==="setup";
   useEffect(()=>{
@@ -73,20 +72,18 @@ export function SignIn({onSignedIn}:{onSignedIn:()=>void}){
       </>}
       <div data-auth-field=""><label htmlFor="email">Email address</label><input ref={emailRef} id="email" type="email" autoComplete="username" required value={email} onChange={e=>setEmail(e.target.value)}/></div>
       {(!setup||code)&&<div data-auth-field="">
-        <div data-auth-label-row="">
-          <label htmlFor="password">Password</label>
-          {!setup&&<button type="button" data-auth-link="" disabled={busy} onClick={async()=>{
-            setError(null);setStatus("");
-            if(!email||!emailRef.current?.validity.valid){setError("Enter a valid email address before requesting password recovery.");emailRef.current?.focus();return;}
-            setBusy(true);
-            try{await recoverStaff(email);setStatus("If this address has a managed account, check its inbox for recovery instructions.");}
-            catch(error){setError(managedSignInError(error));}finally{setBusy(false);}
-          }}>Forgot password?</button>}
-        </div>
+        <label htmlFor="password">Password</label>
         <input id="password" type="password" autoComplete={mode==="login"?"current-password":"new-password"} minLength={mode==="login"?undefined:12} maxLength={128} required value={password} onChange={e=>setPassword(e.target.value)}/>
+        {!setup&&<button type="button" data-auth-link="" disabled={busy} onClick={async()=>{
+          setError(null);setStatus("");
+          if(!email||!emailRef.current?.validity.valid){setError("Enter a valid email address before requesting password recovery.");emailRef.current?.focus();return;}
+          setBusy(true);
+          try{await recoverStaff(email);setStatus("If this address has a managed account, check its inbox for recovery instructions.");}
+          catch(error){setError(managedSignInError(error));}finally{setBusy(false);}
+        }}>Forgot password?</button>}
       </div>}
-      {error&&<div ref={errorRef} tabIndex={-1}><ErrorNotice error={error}/></div>}
-      {status&&<p role="status">{status}</p>}
+      {error&&<p ref={errorRef} tabIndex={-1} data-auth-message="error" role="alert">{error}</p>}
+      {status&&<p data-auth-message="notice" role="status">{status}</p>}
       <button data-action="primary" disabled={busy} aria-busy={busy}>{busy?"Checking…":setup?(code?"Create company and admin":"Send sign-in link"):mode==="staff"?"Continue with work email":"Sign in"}</button>
     </form>
   </AuthFrame>;

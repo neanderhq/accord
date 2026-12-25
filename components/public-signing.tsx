@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { AuthFrame } from "./auth-frame";
-import { api, ApiError, ErrorNotice } from "./app-kit";
+import { api, ApiError } from "@/lib/client-api";
 
 const progress:Record<string,string>={
   pending:"Verification email queued. Check your inbox in a moment.",
@@ -50,8 +50,9 @@ export function PublicSigning({id,titleHint}:{id:string;titleHint?:string}) {
   }
   const titleBusy=titleError instanceof ApiError&&titleError.code==="SIGNING_BUSY";
   return <AuthFrame title={title||"Start signing"} description={title||titleBusy?"Enter your name and email. After you confirm your email, you’ll open your own copy for signing.":undefined}>
-    {!title&&!titleError&&<p role="status">Opening signing link…</p>}
-    {titleBusy&&<p role="status">The document title is temporarily unavailable. You can still request email verification.</p>}
+    {!title&&!titleError&&<p data-auth-message="notice" role="status">Opening signing link…</p>}
+    {titleBusy&&<p data-auth-message="notice" role="status">The document title is temporarily unavailable. You can still request email verification.</p>}
+    {titleError&&!titleBusy&&<p data-auth-message="error" role="alert">{titleError.message}</p>}
     {!title&&!titleBusy&&titleError instanceof ApiError&&titleError.status===503&&
       <button type="button" data-action="secondary" onClick={()=>{setTitleError(null);setTitleAttempt((attempt)=>attempt+1);}}>
         Try opening the link again
@@ -60,12 +61,12 @@ export function PublicSigning({id,titleHint}:{id:string;titleHint?:string}) {
       <form data-auth-form="" onSubmit={event=>{event.preventDefault();void request();}}>
         <div data-auth-field=""><label htmlFor="public-name">Full name</label><input id="public-name" autoComplete="name" required maxLength={100} value={name} onChange={event=>setName(event.target.value)}/></div>
         <div data-auth-field=""><label htmlFor="public-email">Email address</label><input id="public-email" type="email" autoComplete="email" required maxLength={200} value={email} onChange={event=>setEmail(event.target.value)}/></div>
+        {status&&<p data-auth-message="notice" role="status">{progress[status]}</p>}
+        {error&&<p data-auth-message="error" role="alert">{error.message}</p>}
         <button data-action="primary" disabled={busy} aria-busy={busy}>{status==="failed"?"Request another verification email":"Request verification email"}</button>
       </form>
-      {status&&<p role="status">{progress[status]}</p>}
       {receipt&&status!=="verification_only"&&<button type="button" data-action="secondary" disabled={busy} onClick={()=>void refresh()}>Check delivery status</button>}
     </>}
-    <ErrorNotice error={error??(titleBusy?null:titleError)}/>
   </AuthFrame>;
 }
 
@@ -73,6 +74,7 @@ export function VerifySigning({token}:{token:string}) {
   const [error,setError]=useState<Error|null>(null);
   const [busy,setBusy]=useState(false);
   return <AuthFrame title="Confirm your email" description="Continue to create your private copy and open it for signing. This email link works once and expires after 15 minutes.">
+    {error&&<p data-auth-message="error" role="alert">{error.message}</p>}
     <button type="button" data-action="primary" disabled={busy} aria-busy={busy} onClick={async()=>{
       setBusy(true);setError(null);
       try {
@@ -80,6 +82,5 @@ export function VerifySigning({token}:{token:string}) {
         location.replace(result.path);
       }catch(err){setError(err as Error);setBusy(false);}
     }}>{busy?"Opening document…":"Continue to signing"}</button>
-    <ErrorNotice error={error}/>
   </AuthFrame>;
 }

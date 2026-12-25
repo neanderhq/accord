@@ -2,7 +2,7 @@
 
 import { use,useState } from "react";
 import { AuthFrame } from "@/components/auth-frame";
-import { api,ErrorNotice } from "@/components/app-kit";
+import { api } from "@/lib/client-api";
 import { managedSignInError,staffProof } from "@/lib/managed-auth-client";
 
 export default function Page({params}:{params:Promise<{token:string}>}){
@@ -22,8 +22,8 @@ export default function Page({params}:{params:Promise<{token:string}>}){
       <div data-auth-field=""><label htmlFor="name">Your name</label><input id="name" autoComplete="name" maxLength={100} required value={name} onChange={e=>setName(e.target.value)}/></div>
       <div data-auth-field=""><label htmlFor="invite-email">Invited email address</label><input id="invite-email" autoComplete="username" type="email" required value={email} onChange={e=>setEmail(e.target.value)}/></div>
       <div data-auth-field=""><label htmlFor="password">Password</label><input id="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={password} onChange={e=>setPassword(e.target.value)}/></div>
-      <ErrorNotice error={error}/>
-      {status&&<p role="status">{status}</p>}
+      {error&&<p data-auth-message="error" role="alert">{error}</p>}
+      {status&&<p data-auth-message="notice" role="status">{status}</p>}
       <button data-action="primary" disabled={busy} aria-busy={busy}>{busy?"Checking…":"Continue to workspace"}</button>
     </form>
   </AuthFrame>;
