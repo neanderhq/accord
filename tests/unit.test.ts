@@ -63,7 +63,7 @@ test("markup text inspection follows nested nodes without treating attribute val
 
 test("branded loading shows only the Accord mark and a screen-reader status",()=>{
  const markup=renderToStaticMarkup(createElement(WorkspaceLoader));
- assert.match(markup,/<div class="workspace-loading" role="status">/);
+ assert.match(markup,/<div class="workspace-loading" data-app-loader="" role="status">/);
  assert.equal((markup.match(/<img\b/g)??[]).length,1);
  assert.ok(decodeURIComponent(markup).includes("/product-mark.svg"));
  assert.match(markup,/<img[^>]*alt=""[^>]*aria-hidden="true"[^>]*width="84"[^>]*height="84"/);
@@ -84,6 +84,14 @@ test("only initial workspace bootstrap uses the logo; route and resource waits u
  }
  const section=renderToStaticMarkup(createElement(SettingsPage,{section:"contacts",workspace:{company:{id:"northstar",name:"Northstar Studio"},role:"admin",userId:"fixture-user",envelopes:[],verificationOnly:true,developmentLinks:false}}));
  assert.match(section,/aria-label="Settings navigation"/);assert.match(section,/<h1>Contacts/);assert.match(section,/Loading Contacts/);assert.match(section,/data-slot="skeleton"/);assert.doesNotMatch(section,/workspace-loading/);
+});
+
+test("the workspace marks one page arrival and one highlight per navigation",()=>{
+ const render=(path:string)=>renderToStaticMarkup(createElement(PathnameContext.Provider,{value:path},createElement(Shell,{children:"Page content"})));
+ for(const path of ["/","/envelopes","/team","/settings/contacts"]){
+  const markup=render(path);assert.equal((markup.match(/data-page-enter=""/g)??[]).length,1);assert.match(markup,/data-page-enter="">Page content/);
+  assert.equal((markup.match(/data-slide-mark=""/g)??[]).length,1);assert.equal((markup.match(/<a\b[^>]*aria-current="page"/g)??[]).length,1);
+ }
 });
 
 test("content placeholders shimmer subtly and stop moving for reduced motion",()=>{

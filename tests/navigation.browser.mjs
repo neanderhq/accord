@@ -77,11 +77,20 @@ try{
  await f.remember();const initial=await f.identity(),documentCount=state.documents;
  const slow=gate();state.gates.set("/api/team",slow);state.gates.set("route:/team",slow);
  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("link",{name:"Team",exact:true}).click();
+ // The highlight answers the click while the route itself is still held back.
+ await page.locator('.app-sidebar nav a[aria-label="Team"][aria-current="page"]').waitFor();assert.equal(await page.locator('.app-sidebar [aria-current="page"]').count(),1);assert.ok(page.url().endsWith("/envelopes"));
  await page.locator('main .content-loading [data-slot="skeleton"]').first().waitFor();await f.stable();assert.equal(await page.locator('main [role="status"][aria-busy="true"]').count()>0,true);
  await page.screenshot({path:`${evidence}/desktop-soft-loading.png`});slow.release();state.gates.clear();await page.getByRole("heading",{name:"Team",exact:true}).waitFor();await page.getByText("Team members",{exact:true}).waitFor();await f.stable();
  await page.goBack();await page.getByRole("heading",{name:"Envelopes",exact:true}).waitFor();await f.stable();await page.goForward();await page.getByRole("heading",{name:"Team",exact:true}).waitFor();await f.stable();
  assert.deepEqual(await f.identity(),initial);assert.equal(state.documents,documentCount);assert.ok(state.workspaceReads>=3);assert.equal(state.maxActive,1);
  pass("slow soft routes and back/forward retain shell DOM identity with zero document reloads");
+ const again=gate();await page.goBack();await page.getByRole("heading",{name:"Envelopes",exact:true}).waitFor();state.gates.set("/api/team",again);await page.goForward();
+ await page.getByText("Team members",{exact:true}).waitFor();assert.equal(await page.locator("main .content-loading:not(.content-loading-compact)").count(),0);again.release();state.gates.clear();
+ await page.evaluate(()=>{window.arrivals=0;document.addEventListener("animationstart",event=>{if(event.animationName==="ui-rise")window.arrivals++;},true);});
+ await page.getByRole("navigation",{name:"Main navigation"}).getByRole("link",{name:/Envelopes/}).click();await f.waitReady();await page.waitForFunction(()=>window.arrivals>0&&!document.querySelector("[data-page-enter]").getAnimations({subtree:true}).length);
+ const arrivals=await page.evaluate(()=>window.arrivals);await page.getByLabel("Search envelopes",{exact:true}).fill("Fictional");await page.evaluate(()=>window.dispatchEvent(new Event("focus")));await page.waitForTimeout(300);await f.waitReady();
+ assert.equal(await page.evaluate(()=>window.arrivals),arrivals);
+ pass("known data returns without a loader; pages arrive once and searches or refreshes do not replay it");
  await page.locator(".settings-link").click();await page.getByRole("heading",{name:"Contacts",exact:true}).waitFor();await page.locator(".contacts-panel").waitFor();
  await page.locator(".settings-nav").evaluate(node=>{window.retainedSettingsNav=node;});
  const settingsGate=gate();state.gates.set("/api/manage/settings",settingsGate);

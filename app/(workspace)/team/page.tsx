@@ -3,6 +3,7 @@ import { MoreHorizontal,Send,UserCheck,UserMinus,UserPlus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, useWorkspace, Choice, ErrorNotice } from "@/components/app-kit";
 import { ContentLoader } from "@/components/content-loader";
+import { useKnown } from "@/components/workspace-context";
 import { InitialsAvatar } from "@/components/initials-avatar";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -16,16 +17,16 @@ type InviteResult={queued:boolean; message:string; path?:string};
 const roleLabel:Record<string,string>={admin:"Admin",sender:"Sender","read-only":"Read-only"};
 const roleOptions=["admin","sender","read-only"].map(v=>({value:v,label:roleLabel[v]??v}));
 export default function Page(){
- const w=useWorkspace(),[members,setMembers]=useState<Member[]>([]),[error,setError]=useState<Error|null>(null),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true);
+ const w=useWorkspace(),{known,remember}=useKnown<Member[]>("team"),[members,setMembers]=useState<Member[]>(known??[]),[error,setError]=useState<Error|null>(null),[busy,setBusy]=useState(false),[loading,setLoading]=useState(!known);
  const [filter,setFilter]=useState("all"),[inviteOpen,setInviteOpen]=useState(false),[invite,setInvite]=useState({email:"",role:"sender"}),[inviteResult,setInviteResult]=useState<InviteResult|null>(null);
  const [removing,setRemoving]=useState<Member|null>(null),[reassign,setReassign]=useState("none");
- async function load(){try{setMembers(await api<Member[]>("/api/team"));}finally{setLoading(false);}}
- useEffect(()=>{if(w.workspace.role!=="admin"){setLoading(false);return;}let active=true;api<Member[]>("/api/team").then(next=>{if(active)setMembers(next);}).catch(e=>{if(active)setError(e);}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[w.workspace.role]);
+ async function load(){try{const next=await api<Member[]>("/api/team");setMembers(next);remember(next);}finally{setLoading(false);}}
+ useEffect(()=>{if(w.workspace.role!=="admin"){setLoading(false);return;}let active=true;api<Member[]>("/api/team").then(next=>{if(active){setMembers(next);remember(next);}}).catch(e=>{if(active)setError(e);}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[w.workspace.role,remember]);
  async function change(m:Member,active:boolean,role=m.role,reassignTo="none"){setBusy(true);setError(null);try{await api("/api/team",{method:"PATCH",body:JSON.stringify({memberId:m.id,active,role,...(reassignTo!=="none"?{reassignTo}:{})})});await load();await w.refresh();return true;}catch(e){setError(e as Error);return false;}finally{setBusy(false);}}
  async function sendInvite(){setBusy(true);setError(null);try{setInviteResult(await api<InviteResult>("/api/manage/invite",{method:"POST",body:JSON.stringify(invite)}));await load();await w.refresh();}catch(e){setError(e as Error);}finally{setBusy(false);}}
  const shown=members.filter(m=>filter==="all"||(filter==="active"?m.active:!m.active));
  return <><h1 className="sr-only">Team</h1><ErrorNotice error={error}/>
- {w.workspace.role!=="admin"?<p role="alert">Only company administrators can manage the team.</p>:loading&&!error?<ContentLoader label="Loading team"/>:<>
+ {w.workspace.role!=="admin"?<p role="alert">Only company administrators can manage the team.</p>:loading&&!error?<ContentLoader page label="Loading team"/>:<>
  {error&&<Button variant="outline" onClick={()=>{setError(null);setLoading(true);void load().catch(setError);}}>Try again</Button>}
  <Card className="team-section">
   <div className="team-toolbar"><div><h2>Team members</h2><p>{members.length} {members.length===1?"person":"people"} with access to this workspace.</p></div>

@@ -9,7 +9,7 @@ export function AccordBrand({name="Neander E-Signatures",className,markOnly=fals
 }
 
 export function WorkspaceLoader() {
- return <div className="workspace-loading" role="status">
+ return <div className="workspace-loading" data-app-loader="" role="status">
   <Image className="workspace-loading-mark" src="/product-mark.svg" alt="" aria-hidden="true" width={84} height={84} sizes="48px" loading="eager"/>
   <span className="sr-only">Loading your workspace</span>
  </div>;

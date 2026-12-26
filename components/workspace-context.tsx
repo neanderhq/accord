@@ -11,6 +11,18 @@ export function useWorkspace(){return useContext(WorkspaceContext);}
 const NavigationContext=createContext({pendingHref:null as string|null,report:(_id:symbol,_href:string,_pending:boolean)=>{}});
 export function useWorkspaceNavigation(){return useContext(NavigationContext);}
 
+// The last answer each workspace page showed, so returning to it does not start blank.
+const KnownContext=createContext<Map<string,unknown>|null>(null);
+export function useKnown<T>(key:string){
+ const known=useContext(KnownContext);
+ return {known:known?.get(key) as T|undefined,remember:useCallback((value:T)=>{known?.set(key,value);},[known,key])};
+}
+// Remounted for each access scope, which also discards everything it remembers.
+function AccessScope({children}:{children:ReactNode}){
+ const [known]=useState(()=>new Map<string,unknown>());
+ return <KnownContext.Provider value={known}><div className="workspace-scope">{children}</div></KnownContext.Provider>;
+}
+
 export function WorkspaceProvider({children}:{children:ReactNode}){
  const [state,setState]=useState(initialState),path=usePathname(),lastPath=useRef(path);
  const [navigation,setNavigation]=useState<{id:symbol;href:string}|null>(null);
@@ -53,5 +65,5 @@ export function WorkspaceProvider({children}:{children:ReactNode}){
  // Changing identity, company or permissions discards all page-owned records
  // and unsaved editor state from the previous access scope.
  const scope=`${state.workspace.company.id}:${state.workspace.userId}:${state.workspace.role}`;
- return <NavigationContext.Provider value={{pendingHref:navigation?.href??null,report}}><WorkspaceContext.Provider value={{...state,refresh,retry,demo:false}}><div key={scope} className="workspace-scope">{children}</div></WorkspaceContext.Provider></NavigationContext.Provider>;
+ return <NavigationContext.Provider value={{pendingHref:navigation?.href??null,report}}><WorkspaceContext.Provider value={{...state,refresh,retry,demo:false}}><AccessScope key={scope}>{children}</AccessScope></WorkspaceContext.Provider></NavigationContext.Provider>;
 }

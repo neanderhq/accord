@@ -112,12 +112,15 @@
 @keyframes workspace-loading-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.workspace-loading-mark{animation:none}}
 .workspace-scope{display:contents}
-.app-main{position:relative}
+/* Content sliding in never widens the page; clip keeps the sticky header working. */
+.app-main{position:relative;overflow-x:clip}
 .workspace-updating{position:absolute;top:0;left:0;right:0;pointer-events:none}
 .workspace-updating .content-loading{padding:0}
 .workspace-updating .content-loading-shapes>[data-slot="skeleton"]{height:3px;width:100%;border-radius:0}
 .workspace-updating .content-loading-shapes>[data-slot="skeleton"]:not(:first-child){display:none}
 .content-loading{width:100%;padding:24px 0}
+/* The previous page already covered the wait, so this placeholder fades in at once. */
+.route-waiting [data-page-loader]{animation-delay:0s}
 .content-loading-shapes{display:flex;flex-direction:column;gap:20px}
 .content-loading-compact{padding:0 0 16px}
 .content-loading-compact .content-loading-shapes{gap:8px}
@@ -137,6 +140,8 @@
 .app-sidebar nav{display:grid;gap:4px}
 .app-sidebar nav a,.settings-link{display:flex;align-items:center;gap:10px;min-height:36px;padding:8px 12px;color:var(--muted-foreground);font-weight:500;font-size:14px;border-radius:8px;text-decoration:none;transition:background .15s,color .15s}
 .app-sidebar nav a:hover,.settings-link:hover{background:var(--secondary);color:var(--foreground)}
+.nav-mark{border-radius:8px;background:var(--sidebar-accent)}
+.app-sidebar[data-resizing] .nav-mark{transition:none}
 .app-sidebar nav a.active,.settings-link.active{background:var(--sidebar-accent);color:var(--sidebar-accent-foreground)}
 .nav-count{margin-left:auto;font-size:12px;font-variant-numeric:tabular-nums}
 .sidebar-bottom{margin-top:auto;padding-top:24px}
@@ -284,6 +289,7 @@
 .settings-nav{display:flex;flex-direction:column;gap:4px;align-self:start;min-width:0}
 .settings-nav a{display:flex;align-items:center;min-height:36px;padding:8px 12px;border-radius:8px;color:var(--muted-foreground);font-size:14px;font-weight:500;text-decoration:none;line-height:1.5}
 .settings-nav a:hover{background:var(--secondary);color:var(--foreground)}
+.settings-nav-mark{border-radius:8px;background:var(--muted)}
 .settings-nav a[aria-current=page]{background:var(--muted);color:var(--foreground)}
 .settings-nav a:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
 .settings-content,.settings-section{min-width:0}
@@ -431,7 +437,7 @@
  .stat-card:last-child .stat-label{min-height:0}
  .advanced-filters{grid-template-columns:minmax(0,1fr)}
 }
-.mobile-workspace-menu .app-sidebar{display:flex;position:static;z-index:auto;width:100%;min-height:100%;border:0}
+.mobile-workspace-menu .app-sidebar{display:flex;position:relative;z-index:auto;width:100%;min-height:100%;border:0}
 
 /* Envelope drawers share the existing editor without mounting a second workspace. */
 [data-slot=dialog-content].envelope-drawer{inset:0 0 0 auto;display:flex;flex-direction:column;width:90vw;max-width:none;height:100dvh;max-height:100dvh;min-width:0;gap:0;padding:0;border-radius:0;transform:none;translate:none;overflow:hidden;--shell-border:color-mix(in srgb,var(--border) 55%,var(--card))}
@@ -450,7 +456,8 @@
 .envelope-heading .envelope-close{flex:0 0 44px;min-width:44px;min-height:44px;color:var(--muted-foreground)}
 .envelope-tabs[data-slot=tabs-list]{height:44px;padding:0;margin-top:16px;gap:20px;justify-content:start}
 .envelope-tabs [data-slot=tabs-trigger]{height:44px;flex:none;padding:10px 2px;border-radius:0}
-.envelope-tabs [data-slot=tabs-trigger]::after{bottom:-1px}
+.envelope-tabs :is([data-slot=tabs-trigger],[data-slide-mark])::after{bottom:-1px}
+[data-slide-ready]>[data-slot=tabs-trigger]::after{opacity:0}
 .envelope-drawer .envelope-heading{flex-shrink:0;margin:0;padding:24px 28px 20px}
 .envelope-drawer .envelope-heading:has(.envelope-tabs){padding-bottom:0}
 .envelope-drawer :is(.envelope-panel,.envelope-create-body,.envelope-loading){flex:1;min-height:0;padding:24px 28px 32px;overflow-y:auto;overscroll-behavior:contain}
@@ -523,9 +530,9 @@
 /* Transitions reverse from their current position on rapid toggles. The named
    CSS animations give Radix Presence the same duration before portal removal. */
 :is([data-slot=select-content],[data-slot=dropdown-menu-content],[data-slot=dropdown-menu-sub-content],[data-slot=popover-content],[data-slot=tooltip-content],[data-slot=dialog-content],[data-slot=alert-dialog-content]){opacity:1;transform:translateY(0) scale(1);transition:opacity var(--motion-popup) var(--motion-ease),transform var(--motion-popup) var(--motion-ease);animation:accord-presence-in var(--motion-popup) var(--motion-ease)}
-:is([data-slot=select-content],[data-slot=dropdown-menu-content],[data-slot=dropdown-menu-sub-content],[data-slot=popover-content],[data-slot=tooltip-content],[data-slot=dialog-content],[data-slot=alert-dialog-content])[data-state=closed]{opacity:0;transform:translateY(4px) scale(.98);animation-name:accord-presence-out;pointer-events:none}
+:is([data-slot=select-content],[data-slot=dropdown-menu-content],[data-slot=dropdown-menu-sub-content],[data-slot=popover-content],[data-slot=tooltip-content],[data-slot=dialog-content],[data-slot=alert-dialog-content])[data-state=closed]{opacity:0;transform:translateY(4px) scale(.98);animation:accord-presence-out var(--motion-popup) var(--motion-ease);pointer-events:none}
 :is([data-slot=dialog-overlay],[data-slot=alert-dialog-overlay]){opacity:1;transition:opacity var(--motion-popup) var(--motion-ease);animation:accord-presence-in var(--motion-popup) var(--motion-ease)}
-:is([data-slot=dialog-overlay],[data-slot=alert-dialog-overlay])[data-state=closed]{opacity:0;animation-name:accord-presence-out}
+:is([data-slot=dialog-overlay],[data-slot=alert-dialog-overlay])[data-state=closed]{opacity:0;animation:accord-presence-out var(--motion-popup) var(--motion-ease)}
 [data-slot=dialog-overlay]:is([data-motion=drawer],[data-motion=menu]){animation-duration:var(--motion-panel);transition-duration:var(--motion-panel)}
 [data-slot=dialog-content]:is([data-motion=drawer],[data-motion=menu]){transform:translateX(0);opacity:1;animation-duration:var(--motion-panel);transition-duration:var(--motion-panel);--motion-drawer-start:100%}
 [data-slot=dialog-content][data-motion=menu]{--motion-drawer-start:-100%}

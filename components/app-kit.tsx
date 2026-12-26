@@ -17,6 +17,7 @@ import type { WorkspaceView } from "@/lib/ui-types";
 import { api,ApiError } from "@/lib/client-api";
 import { emptyWorkspace,useWorkspaceNavigation } from "./workspace-context";
 import { ContentLoader } from "./content-loader";
+import { PageEnter,SlideMark,useSlow } from "./motion";
 export { api,ApiError } from "@/lib/client-api";
 export { useWorkspace } from "./workspace-context";
 export function Choice({value,onChange,options,label,disabled=false}:{disabled?:boolean;value:string;onChange:(v:string)=>void;options:{value:string;label:string}[];label:string}){return <Select value={value} onValueChange={onChange} disabled={disabled}><SelectTrigger aria-label={label} className="w-full"><SelectValue placeholder={label}/></SelectTrigger><SelectContent>{options.map(o=><SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent></Select>;}
@@ -37,8 +38,13 @@ export function Shell({children,workspace=emptyWorkspace,demo=false,loading=fals
    const next=!collapsed;setCollapsed(next);
    try{localStorage.setItem(sidebarPreference,String(next));}catch{/* Keep the in-memory preference. */}
  };
- const {pendingHref}=useWorkspaceNavigation(),routePending=!!pendingHref;
+ const {pendingHref}=useWorkspaceNavigation(),routePending=!!pendingHref&&pendingHref!==path;
+ // The highlight answers the click; the content follows when it is ready.
+ const target=routePending?pendingHref:path;
  const settingsPending=routePending&&path.startsWith("/settings")&&pendingHref.startsWith("/settings");
+ const waiting=useSlow(routePending&&!settingsPending);
+ // Settings sections share one page; every other address is its own.
+ const page=path.startsWith("/settings/")?"/settings":path;
  useEffect(() => {
    const desktop = window.matchMedia("(min-width: 901px)");
    const closeOnDesktop = () => { if (desktop.matches) setMobile(false); };
@@ -46,7 +52,8 @@ export function Shell({children,workspace=emptyWorkspace,demo=false,loading=fals
    return () => desktop.removeEventListener("change", closeOnDesktop);
  }, []);
  const closeMenu = () => setMobile(false);
- const settingsActive = path==="/settings"||path.startsWith("/settings/");
+ const inSettings=(href:string)=>href==="/settings"||href.startsWith("/settings/");
+ const settingsActive = inSettings(path),settingsTarget = inSettings(target);
  const settingsSection = settingsSections.find(section=>path===settingsHref(section.id));
  const companyName = workspace.company.name.replace(" (Synthetic)","");
  const roleLabel = ({admin:"Administrator",sender:"Sender","read-only":"Viewer"} as Record<string,string>)[workspace.role]??"Member";
@@ -55,12 +62,15 @@ export function Shell({children,workspace=emptyWorkspace,demo=false,loading=fals
  const sidebar = (mobileMenu=false) => {
  const compact=collapsed&&!mobileMenu;
  const workspaceLabel=`${companyName} · ${demo?"Synthetic preview · Display only":roleLabel}`;
- return <aside id={mobileMenu?undefined:"desktop-workspace-navigation"} aria-label={mobileMenu?"Workspace menu":"Workspace sidebar"} data-collapsed={compact} className={`app-sidebar${mobileMenu?" mobile-open":""}`}>
+ return <aside id={mobileMenu?undefined:"desktop-workspace-navigation"} aria-label={mobileMenu?"Workspace menu":"Workspace sidebar"} data-collapsed={compact} className={`app-sidebar${mobileMenu?" mobile-open":""}`} data-slide-track=""
+  // While the rail resizes, the highlight follows its item exactly.
+  onTransitionRun={event=>{if(event.target===event.currentTarget)event.currentTarget.dataset.resizing="";}} onTransitionEnd={event=>{if(event.target===event.currentTarget)delete event.currentTarget.dataset.resizing;}}>
+ <SlideMark className="nav-mark"/>
  <div className="sidebar-header"><Link href="/" className="brand-link" onClick={closeMenu} aria-label="Neander E-Signatures overview" aria-hidden={compact||undefined} inert={compact} tabIndex={compact?-1:undefined}><AccordBrand/></Link>
  {!mobileMenu&&<SidebarHint label={compact?"Expand sidebar":"Collapse sidebar"}><Button variant="ghost" size="icon" className="sidebar-toggle" data-slot="button" aria-label={compact?"Expand sidebar":"Collapse sidebar"} aria-expanded={!compact} aria-controls="desktop-workspace-navigation" onClick={toggleSidebar}><AccordBrand markOnly className="sidebar-toggle-mark"/><PanelLeftOpen className="sidebar-expand-icon" aria-hidden="true"/><PanelLeftClose className="sidebar-collapse-icon" aria-hidden="true"/></Button></SidebarHint>}</div>
  <SidebarHint enabled={compact} label={workspaceLabel}><div className="workspace-card" role={compact?"group":undefined} tabIndex={compact?0:undefined} aria-label={compact?workspaceLabel:undefined}><span className="workspace-icon" aria-hidden="true"><Building2 size={16}/></span><span className="workspace-identity"><strong>{companyName}</strong></span></div></SidebarHint>
- <p className="nav-caption" aria-hidden={compact||undefined}>Workspace</p><nav aria-label="Main navigation">{nav.map(n=>{const active=path===n.href||(n.href==="/envelopes"&&path.startsWith("/envelopes/"));return <SidebarHint key={n.href} enabled={compact} label={n.label==="Envelopes"?`Envelopes · ${workspace.envelopes.length}`:n.label}><Link onClick={closeMenu} href={n.href} aria-label={n.label==="Envelopes"&&!compact?`Envelopes ${workspace.envelopes.length}`:n.label} aria-current={active?"page":undefined} className={active?"active":""}><n.icon size={18} aria-hidden="true"/><span className="sidebar-label">{n.label}</span>{" "}{n.label==="Envelopes"&&<span className="nav-count" aria-hidden={compact||undefined}>{workspace.envelopes.length}</span>}</Link></SidebarHint>;})}</nav>
- <div className="sidebar-bottom"><p className="nav-caption" aria-hidden={compact||undefined}>Manage</p><SidebarHint enabled={compact} label="Settings & integrations"><Link href="/settings" aria-label="Settings & integrations" aria-current={settingsActive?"page":undefined} className={`settings-link${settingsActive?" active":""}`} onClick={closeMenu}><Settings size={18} aria-hidden="true"/><span className="sidebar-label">Settings & integrations</span></Link></SidebarHint><div className={`user-block${demo?" user-block-demo":""}`}><InitialsAvatar id={workspace.userId} fallback={demo?"SY":"ME"}/><div className="sidebar-user-copy" aria-hidden={compact||undefined}><strong>{demo?"Synthetic preview":"Your workspace"}</strong><small>{demo?"Display only":roleLabel}</small></div>{!demo&&<SidebarHint label="Sign out"><Button variant="ghost" size="icon" data-slot="button" aria-label="Sign out" onClick={async()=>{await api("/api/auth/managed",{method:"DELETE"});location.href="/login";}}><LogOut aria-hidden="true"/></Button></SidebarHint>}</div></div></aside>;
+ <p className="nav-caption" aria-hidden={compact||undefined}>Workspace</p><nav aria-label="Main navigation">{nav.map(n=>{const active=target===n.href||(n.href==="/envelopes"&&target.startsWith("/envelopes/"));return <SidebarHint key={n.href} enabled={compact} label={n.label==="Envelopes"?`Envelopes · ${workspace.envelopes.length}`:n.label}><Link onClick={closeMenu} href={n.href} aria-label={n.label==="Envelopes"&&!compact?`Envelopes ${workspace.envelopes.length}`:n.label} aria-current={active?"page":undefined} className={active?"active":""}><n.icon size={18} aria-hidden="true"/><span className="sidebar-label">{n.label}</span>{" "}{n.label==="Envelopes"&&<span className="nav-count" aria-hidden={compact||undefined}>{workspace.envelopes.length}</span>}</Link></SidebarHint>;})}</nav>
+ <div className="sidebar-bottom"><p className="nav-caption" aria-hidden={compact||undefined}>Manage</p><SidebarHint enabled={compact} label="Settings & integrations"><Link href="/settings" aria-label="Settings & integrations" aria-current={settingsTarget?"page":undefined} className={`settings-link${settingsTarget?" active":""}`} onClick={closeMenu}><Settings size={18} aria-hidden="true"/><span className="sidebar-label">Settings & integrations</span></Link></SidebarHint><div className={`user-block${demo?" user-block-demo":""}`}><InitialsAvatar id={workspace.userId} fallback={demo?"SY":"ME"}/><div className="sidebar-user-copy" aria-hidden={compact||undefined}><strong>{demo?"Synthetic preview":"Your workspace"}</strong><small>{demo?"Display only":roleLabel}</small></div>{!demo&&<SidebarHint label="Sign out"><Button variant="ghost" size="icon" data-slot="button" aria-label="Sign out" onClick={async()=>{await api("/api/auth/managed",{method:"DELETE"});location.href="/login";}}><LogOut aria-hidden="true"/></Button></SidebarHint>}</div></div></aside>;
  };
  return <TooltipProvider delayDuration={150}><div className="app-layout" data-sidebar-collapsed={collapsed} data-sidebar-ready={preferenceReady}>{sidebar()}
  <div className="app-main"><header className="topbar"><Dialog open={mobile} onOpenChange={setMobile}>
@@ -73,7 +83,7 @@ export function Shell({children,workspace=emptyWorkspace,demo=false,loading=fals
  </Dialog><span className="breadcrumb">Workspace <span>/</span> {settingsActive?<><Link href="/settings">Settings</Link>{settingsSection&&<><span>/</span><strong>{settingsSection.title}</strong></>}</>:(path.startsWith("/envelopes/")?<><Link href="/envelopes">Envelopes</Link><span>/</span><strong>{path==="/envelopes/new"?"New envelope":"Envelope details"}</strong></>:<strong>{path.startsWith("/envelopes")?"Envelopes":path==="/"?"Overview":path==="/team"?"Team":path.slice(1)}</strong>)}</span><div className="topbar-right"><Button asChild variant="ghost" size="icon"><Link href="/settings" aria-label="Workspace setup"><Settings size={18}/></Link></Button></div></header>
  <main className="content-area" aria-busy={loading||refreshing||routePending}>
  {workspace.verificationOnly&&<div className="email-setup-note" role="status"><Mail size={16} aria-hidden="true"/><p><strong>Email delivery is off.</strong> Signing emails aren’t delivered in this test or email-disabled mode.</p>{workspace.role==="admin"?<Link href="/settings/email-jobs" aria-label="Email setup guide">Setup Guide <ArrowUpRight size={12} aria-hidden="true"/></Link>:<p className="email-setup-hint">Ask your administrator to configure delivery.</p>}</div>}
- {error?<CardSetup error={error} onRetry={refresh}/>:loading?<ContentLoader/>:<>{refreshing&&<div className="workspace-updating"><ContentLoader compact label="Updating workspace"/></div>}{refreshError&&<div className="workspace-refresh-error"><ErrorNotice error={refreshError}/><Button variant="outline" onClick={()=>void refresh?.()}>Try again</Button></div>}<div hidden={routePending&&!settingsPending}>{children}</div>{routePending&&!settingsPending&&<ContentLoader/>}</>}</main><footer className="app-footer"><span>Neander E-Signatures</span><span>Private documents. Clear evidence.</span></footer></div></div></TooltipProvider>;
+ {error?<CardSetup error={error} onRetry={refresh}/>:loading?<ContentLoader page/>:<>{refreshing&&<div className="workspace-updating"><ContentLoader page compact label="Updating workspace"/></div>}{refreshError&&<div className="workspace-refresh-error"><ErrorNotice error={refreshError}/><Button variant="outline" onClick={()=>void refresh?.()}>Try again</Button></div>}<div hidden={waiting}><PageEnter page={page}>{children}</PageEnter></div>{waiting&&<div className="route-waiting"><ContentLoader page/></div>}</>}</main><footer className="app-footer"><span>Neander E-Signatures</span><span>Private documents. Clear evidence.</span></footer></div></div></TooltipProvider>;
 }
 export function PageHeading({eyebrow,title,description,action}:{eyebrow?:string;title:string;description:string;action?:ReactNode}){return <div className="page-heading"><div>{eyebrow&&<p className="eyebrow">{eyebrow}</p>}<h1>{title}</h1><p>{description}</p></div>{action}</div>;}
 export function Empty({title,children}:{title:string;children:ReactNode}){return <div className="empty-state"><Files/><h3>{title}</h3><p>{children}</p></div>;}

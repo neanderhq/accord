@@ -3,6 +3,7 @@
 import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "../../lib/utils"
+import { SlideMark } from "../motion"
 import { Tabs as TabsPrimitive } from "radix-ui"
 
 function Tabs({
@@ -42,6 +43,7 @@ const tabsListVariants = cva(
 function TabsList({
   className,
   variant = "default",
+  children,
   ...props
 }: React.ComponentProps<typeof TabsPrimitive.List> &
   VariantProps<typeof tabsListVariants>) {
@@ -49,9 +51,15 @@ function TabsList({
     <TabsPrimitive.List
       data-slot="tabs-list"
       data-variant={variant}
+      data-slide-track=""
       className={cn(tabsListVariants({ variant }), className)}
       {...props}
-    />
+    >
+      <SlideMark
+        className={variant === "line" ? "after:absolute after:inset-x-0 after:bottom-[-5px] after:h-0.5 after:bg-foreground" : "rounded-md bg-background shadow-sm"}
+      />
+      {children}
+    </TabsPrimitive.List>
   )
 }
 
