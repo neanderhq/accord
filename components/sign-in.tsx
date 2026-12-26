@@ -46,7 +46,7 @@ export function SignIn({onSignedIn}:{onSignedIn:()=>void}){
       <button type="button" data-action="secondary" disabled={busy} onClick={()=>toggle("setup")}>{setup?"Back to sign in":"Set up a new company"}</button>
       {!setup&&<button type="button" data-action="secondary" disabled={busy} onClick={()=>toggle("staff")}>{mode==="staff"?"Back to sign in":"Set up staff sign-in"}</button>}
     </>}>
-    <form data-auth-form="" onSubmit={async event=>{
+    <form method="post" data-auth-form="" onSubmit={async event=>{
       event.preventDefault();setBusy(true);setError(null);setStatus("");
       try{
         if(setup){

@@ -11,7 +11,7 @@ export default function Page({params}:{params:Promise<{token:string}>}){
   const [email,setEmail]=useState(""),[name,setName]=useState(""),[password,setPassword]=useState("");
   const [error,setError]=useState<string|null>(null),[status,setStatus]=useState(""),[busy,setBusy]=useState(false);
   return <AuthFrame title="Accept your invitation" description="Use the email address that received the invitation. If you already have a managed sign-in, use your existing password.">
-    <form data-auth-form="" onSubmit={async event=>{
+    <form method="post" data-auth-form="" onSubmit={async event=>{
       event.preventDefault();setBusy(true);setError(null);setStatus("");
       try{
         const proof=await staffProof(email,password,true);

@@ -125,6 +125,7 @@ test("signed-out workspace opens the sign-in form in place without errors or pri
   const markup=renderToStaticMarkup(createElement(PathnameContext.Provider,{value:"/envelopes"},createElement(Shell,{workspace,loading,error:new ApiError(message,"UNAUTHENTICATED",401),children:"Private agreement contents"})));
   assert.match(markup,/<main data-auth-page="">/);assert.equal((markup.match(/data-auth-card=""/g)??[]).length,1);
   assert.match(markup,/<h1 id="auth-title" tabindex="-1">Welcome back<\/h1><p>Sign in to your company workspace\.<\/p>/);assert.equal((markup.match(/<h1\b/g)??[]).length,1);
+  assert.match(markup,/<form method="post" data-auth-form="">/);
   assert.match(markup,/<label for="email">Email address<\/label><input id="email" type="email"/);assert.match(markup,/<label for="password">Password<\/label>/);
   assert.match(markup,/<input\b[^>]*id="password" type="password"[^>]*><button type="button" data-auth-reveal="" aria-controls="password" aria-label="Show password"><svg\b/);assert.equal((markup.match(/<svg\b/g)??[]).length,1);
   assert.match(markup,/<button type="button" data-auth-link="">Forgot password\?<\/button>/);

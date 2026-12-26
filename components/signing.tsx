@@ -149,7 +149,7 @@ function CompletionAccess({token}:{token:string}) {
    <p className="my-4">{value?.pdfsOnly?"Read-only access to the signed PDFs.":"Read-only access to the flattened PDFs and evidence receipt."} Every download is checked against its SHA-256 digest.</p>
    <ErrorNotice error={error}/>
    {value?<Downloads outputs={value.outputs} url={o=>`${base}?file=${o.id}`} code={value.code}/>:needsCode?
-     <form className="form-stack" onSubmit={event=>{event.preventDefault();if(!busy)void load(String(new FormData(event.currentTarget).get("code")??""));}}>
+     <form method="post" className="form-stack" onSubmit={event=>{event.preventDefault();if(!busy)void load(String(new FormData(event.currentTarget).get("code")??""));}}>
        <Label htmlFor="completion-code">Recipient access code</Label>
        <Input id="completion-code" name="code" type="password" maxLength={64} autoComplete="off" required/>
        <Button disabled={busy}>{busy?"Checking…":"Open completed documents"}</Button>
