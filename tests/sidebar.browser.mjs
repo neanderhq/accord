@@ -18,7 +18,7 @@ const toggle=page=>sidebar(page).locator('.sidebar-toggle');
 async function settled(page,collapsed){
  await page.waitForFunction(collapsed=>{
   const side=document.querySelector('#desktop-workspace-navigation'),main=document.querySelector('.app-main');
-  const width=collapsed?76:240;
+  const width=collapsed?76:256;
   return side?.dataset.collapsed===String(collapsed)&&Math.abs(side.getBoundingClientRect().width-width)<.01&&Math.abs(main.getBoundingClientRect().left-width)<.01;
  },collapsed);
 }
@@ -28,7 +28,7 @@ async function layout(page,collapsed){
   const rect=selector=>{const {x,width}=document.querySelector(selector).getBoundingClientRect();return {x,width};};
   return {side:rect('#desktop-workspace-navigation'),main:rect('.app-main'),content:rect('main'),viewport:innerWidth,scroll:document.documentElement.scrollWidth};
  });
- assert.equal(boxes.side.width,collapsed?76:240);assert.ok(Math.abs(boxes.main.width-(boxes.viewport-boxes.side.width))<1);
+ assert.equal(boxes.side.width,collapsed?76:256);assert.ok(Math.abs(boxes.main.width-(boxes.viewport-boxes.side.width))<1);
  assert.ok(boxes.content.width<=boxes.main.width);assert.ok(boxes.scroll<=boxes.viewport);
  return boxes;
 }
@@ -53,11 +53,11 @@ try{
  await page.screenshot({path:`${evidence}/expanded.png`});
  await hint(page,toggle(page),'Collapse sidebar',true);
  await toggle(page).click();const compact=await layout(page,true);
- assert.ok(Math.abs(compact.main.width-expanded.main.width-164)<.1);assert.ok(Math.abs(compact.content.width-expanded.content.width-164)<.1);
+ assert.ok(Math.abs(compact.main.width-expanded.main.width-180)<.1);assert.ok(Math.abs(compact.content.width-expanded.content.width-180)<.1);
  assert.deepEqual(await sidebar(page).getByRole('navigation',{name:'Main navigation'}).getByRole('link').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),['Overview','Envelopes','Team']);
  assert.equal(await sidebar(page).getByRole('link',{name:/^Envelopes( \d+)?$/}).getAttribute('aria-current'),'page');
  await f.stable();assert.deepEqual(await f.identity(),identity);assert.equal(state.documents,documents);
- pass('expanded 240px and compact 76px widths resize main content together and keep shell, icon order and active state');
+ pass('expanded 256px and compact 76px widths resize main content together and keep shell, icon order and active state');
 
  await page.mouse.move(700,60);await toggle(page).evaluate(node=>node.blur());
  await page.waitForFunction(()=>+getComputedStyle(document.querySelector('.sidebar-toggle-mark')).opacity>.99);
@@ -115,7 +115,7 @@ try{
   button.click();await new Promise(resolve=>setTimeout(resolve,500));recording=false;
   return {collapsing,afterExpand,expanding,afterCollapse,recollapsing,samples};
  });
- assert.ok(reversals.collapsing>76&&reversals.collapsing<240);assert.ok(Math.abs(reversals.afterExpand-reversals.collapsing)<1);
+ assert.ok(reversals.collapsing>76&&reversals.collapsing<256);assert.ok(Math.abs(reversals.afterExpand-reversals.collapsing)<1);
  assert.ok(reversals.expanding>reversals.collapsing);assert.ok(Math.abs(reversals.afterCollapse-reversals.expanding)<1);assert.ok(reversals.recollapsing<reversals.expanding);
  assert.ok(reversals.samples.length>10);for(const s of reversals.samples){assert.ok(Math.abs(s.width-s.left)<1);assert.equal(s.overflow,false);}
  await layout(page,false);await f.stable();

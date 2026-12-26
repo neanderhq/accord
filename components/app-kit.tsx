@@ -62,9 +62,7 @@ export function Shell({children,workspace=emptyWorkspace,demo=false,loading=fals
  const sidebar = (mobileMenu=false) => {
  const compact=collapsed&&!mobileMenu;
  const workspaceLabel=`${companyName} · ${demo?"Synthetic preview · Display only":roleLabel}`;
- return <aside id={mobileMenu?undefined:"desktop-workspace-navigation"} aria-label={mobileMenu?"Workspace menu":"Workspace sidebar"} data-collapsed={compact} className={`app-sidebar${mobileMenu?" mobile-open":""}`} data-slide-track=""
-  // While the rail resizes, the highlight follows its item exactly.
-  onTransitionRun={event=>{if(event.target===event.currentTarget)event.currentTarget.dataset.resizing="";}} onTransitionEnd={event=>{if(event.target===event.currentTarget)delete event.currentTarget.dataset.resizing;}}>
+ return <aside id={mobileMenu?undefined:"desktop-workspace-navigation"} aria-label={mobileMenu?"Workspace menu":"Workspace sidebar"} data-collapsed={compact} className={`app-sidebar${mobileMenu?" mobile-open":""}`} data-slide-track="">
  <SlideMark className="nav-mark"/>
  <div className="sidebar-header"><Link href="/" className="brand-link" onClick={closeMenu} aria-label="Neander E-Signatures overview" aria-hidden={compact||undefined} inert={compact} tabIndex={compact?-1:undefined}><AccordBrand/></Link>
  {!mobileMenu&&<SidebarHint label={compact?"Expand sidebar":"Collapse sidebar"}><Button variant="ghost" size="icon" className="sidebar-toggle" data-slot="button" aria-label={compact?"Expand sidebar":"Collapse sidebar"} aria-expanded={!compact} aria-controls="desktop-workspace-navigation" onClick={toggleSidebar}><AccordBrand markOnly className="sidebar-toggle-mark"/><PanelLeftOpen className="sidebar-expand-icon" aria-hidden="true"/><PanelLeftClose className="sidebar-collapse-icon" aria-hidden="true"/></Button></SidebarHint>}</div>

@@ -84,12 +84,12 @@
 }
 :root{--motion-popup:200ms;--motion-panel:300ms;--motion-ease:cubic-bezier(.22,.61,.36,1)}
 .app-layout,.mobile-workspace-menu{--background:var(--card);--shell-border:color-mix(in srgb,var(--border) 55%,var(--card))}
-.app-layout{--sidebar-width:240px;--sidebar-duration:420ms;--sidebar-ease:cubic-bezier(.22,.61,.36,1);display:flex;min-height:100vh;background:var(--background)}
+.app-layout{--sidebar-width:256px;--sidebar-duration:420ms;--sidebar-ease:cubic-bezier(.22,.61,.36,1);display:flex;min-height:100vh;background:var(--background)}
 .app-layout[data-sidebar-collapsed=true]{--sidebar-width:76px}
-.app-sidebar{width:var(--sidebar-width,240px);flex-shrink:0;background:var(--background);border-right:1px solid var(--shell-border);padding:0 16px 16px;display:flex;flex-direction:column;position:fixed;inset:0 auto 0 0;z-index:30;overflow-y:auto;overflow-x:hidden;transition:width var(--sidebar-duration) var(--sidebar-ease)}
+.app-sidebar{width:var(--sidebar-width,256px);flex-shrink:0;background:var(--background);border-right:1px solid var(--shell-border);padding:0 16px 16px;display:flex;flex-direction:column;position:fixed;inset:0 auto 0 0;z-index:30;overflow-y:auto;overflow-x:hidden;transition:width var(--sidebar-duration) var(--sidebar-ease)}
 .sidebar-header{position:relative;display:flex;align-items:center;min-height:56px;flex-shrink:0}
-.sidebar-header>.brand-link{margin-left:8px;max-width:max(0px,calc(100% - 44px));overflow:hidden;transition:opacity var(--sidebar-duration) var(--sidebar-ease)}
-.sidebar-header .accord-brand-name{white-space:nowrap}
+.sidebar-header>.brand-link{max-width:max(0px,calc(100% - 36px));overflow:hidden;transition:opacity var(--sidebar-duration) var(--sidebar-ease)}
+.sidebar-header .accord-brand-name{white-space:nowrap;font-size:14px;line-height:20px}
 .sidebar-toggle{position:absolute;right:0;width:32px;height:36px;color:var(--muted-foreground);flex-shrink:0}
 .sidebar-toggle>svg,.sidebar-toggle-mark{position:absolute;inset:0;margin:auto;transition:opacity 220ms var(--sidebar-ease),transform 300ms var(--sidebar-ease)}
 .sidebar-toggle>svg{width:18px;height:18px}
@@ -141,7 +141,6 @@
 .app-sidebar nav a,.settings-link{display:flex;align-items:center;gap:10px;min-height:36px;padding:8px 12px;color:var(--muted-foreground);font-weight:500;font-size:14px;border-radius:8px;text-decoration:none;transition:background .15s,color .15s}
 .app-sidebar nav a:hover,.settings-link:hover{background:var(--secondary);color:var(--foreground)}
 .nav-mark{border-radius:8px;background:var(--sidebar-accent)}
-.app-sidebar[data-resizing] .nav-mark{transition:none}
 .app-sidebar nav a.active,.settings-link.active{background:var(--sidebar-accent);color:var(--sidebar-accent-foreground)}
 .nav-count{margin-left:auto;font-size:12px;font-variant-numeric:tabular-nums}
 .sidebar-bottom{margin-top:auto;padding-top:24px}
@@ -705,6 +704,8 @@ input[type=file]::file-selector-button:hover{background:var(--muted)}
 .content-area>.email-setup-note{margin:0 0 12px;border:1px solid #fde68a;border-radius:8px;min-height:37px;flex-wrap:wrap}
 .content-area>.email-setup-note p{flex:1 1 300px;overflow-wrap:anywhere}
 .content-area:has(>.email-setup-note){padding-top:12px}
+/* The list starts below the notice, and a short list does not scroll it out of view. */
+.content-area:has(>.email-setup-note) .envelopes-card.envelopes-card-flush{margin-top:0;min-height:0}
 .app-main>.topbar{position:sticky;top:0;z-index:30}
 
 @media(max-width:720px){.content-area>.email-setup-note{flex-wrap:nowrap}.content-area>.email-setup-note a,.content-area>.email-setup-note .email-setup-hint{margin-left:auto}}

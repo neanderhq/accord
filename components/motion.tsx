@@ -35,7 +35,15 @@ export function SlideMark({className}:{className:string}){
   place();
   // The first placement does not glide in from the corner.
   const frame=requestAnimationFrame(()=>{track.dataset.slideReady="";});
-  const changes=new MutationObserver(place),size=new ResizeObserver(place);
+  // While the container resizes, the mark follows its item exactly. A glide already under way continues.
+  const follow=()=>{
+   if(mark.getAnimations().length)return place();
+   mark.style.transition="none";
+   place();
+   void mark.offsetWidth;
+   mark.style.transition="";
+  };
+  const changes=new MutationObserver(place),size=new ResizeObserver(follow);
   changes.observe(track,{subtree:true,childList:true,attributeFilter:["aria-current","aria-selected","aria-pressed"]});
   size.observe(track);
   return()=>{cancelAnimationFrame(frame);changes.disconnect();size.disconnect();delete track.dataset.slideReady;};

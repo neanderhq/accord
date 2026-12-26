@@ -72,7 +72,11 @@ function pass(name){checks.push(name);console.log(`PASS ${name}`);}
 try{
  const f=await fixture(),{page,state}=f;
  const boot=gate();state.gates.set("/api/workspace",boot);
- await page.goto(`${origin}/envelopes`,{waitUntil:"domcontentloaded"});await page.locator(".workspace-loading").waitFor();assert.equal(await page.locator(".app-sidebar").count(),0);boot.release();state.gates.delete("/api/workspace");await f.waitReady();
+ await page.goto(`${origin}/envelopes`,{waitUntil:"domcontentloaded"});await page.locator(".workspace-loading").waitFor();
+ // The logo stays until the workspace is known; the shell never shows placeholder names or counts.
+ await page.waitForTimeout(500);assert.equal(await page.locator(".workspace-loading").count(),1);assert.equal(await page.locator(".app-sidebar").count(),0);
+ // React mounts twice in development and aborts the first read, so count from here.
+ state.maxActive=0;boot.release();state.gates.delete("/api/workspace");await f.waitReady();
  pass("initial document load shows the Accord star until workspace bootstrap finishes");
  await f.remember();const initial=await f.identity(),documentCount=state.documents;
  const slow=gate();state.gates.set("/api/team",slow);state.gates.set("route:/team",slow);
