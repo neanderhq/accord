@@ -18,6 +18,7 @@ import { hash, verifier, verifyCode, newToken } from "../server/crypto";
 import { inspectPdf, flatten, syntheticPdf, textPlacement, MAX_BYTES } from "../server/pdf";
 import { boundedBody, body, sameOrigin, file, handled } from "../server/http";
 import { AppError } from "../server/errors";
+import { returnPath,signedInDestination } from "../lib/login-return";
 import { accountMessage, ORIGIN_MESSAGE, recoveryMessage, RequestTimeout, signInMessage, withLoginTimeout } from "../lib/login-feedback";
 import { originTrusted, trustedOrigins } from "../server/origins";
 import { matchesFilters } from "../lib/filters";
@@ -135,6 +136,15 @@ test("signed-out workspace opens the sign-in form in place without errors or pri
   assert.equal(markup.includes(message),false);
   assert.doesNotMatch(markup,/role="alert"|data-slot="alert|placeholder=|href="\/(?:login|settings)|>Workspace setup<|setup-state|Action needed|Check again|Private agreement contents|Northstar Studio|app-layout|<aside\b|<nav\b/);
  }
+});
+
+test("the sign-in page sends signed-in people on to a safe address and leaves links and ended sessions alone",async()=>{
+ const active=async()=>({userId:"fixture-user"}),ended=async()=>{throw new Error("Sign in to your workspace.");};
+ assert.equal(await signedInDestination({},active),"/");
+ assert.equal(await signedInDestination({returnTo:"/team?view=active#people"},active),"/team?view=active#people");
+ assert.equal(await signedInDestination({returnTo:"/team"},ended),null);
+ for(const link of [{oobCode:"fictional",entry:"setup"},{entry:"setup"},{mode:"verifyEmail",oobCode:"fictional",returnTo:"/team"}])assert.equal(await signedInDestination(link,()=>assert.fail("Links must not check the session")),null);
+ for(const outside of [undefined,"","team",["/team","/settings"],"//example.test","/\\example.test","/.//example.test","/\t/example.test","https://example.test/","javascript:alert(1)","/login","/login/?returnTo=/login","/%2e/login","/api/me"])assert.equal(returnPath(outside),"/",String(outside));
 });
 
 test("non401 workspace errors retain diagnostics, setup guidance and recovery",()=>{
