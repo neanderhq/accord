@@ -118,12 +118,13 @@ test("signed-out workspace opens the sign-in form in place without errors or pri
   assert.match(markup,/<main data-auth-page="">/);assert.equal((markup.match(/data-auth-card=""/g)??[]).length,1);
   assert.match(markup,/<h1 id="auth-title" tabindex="-1">Welcome back<\/h1><p>Sign in to your company workspace\.<\/p>/);assert.equal((markup.match(/<h1\b/g)??[]).length,1);
   assert.match(markup,/<label for="email">Email address<\/label><input id="email" type="email"/);assert.match(markup,/<label for="password">Password<\/label>/);
+  assert.match(markup,/<input\b[^>]*id="password" type="password"[^>]*><button type="button" data-auth-reveal="" aria-controls="password" aria-label="Show password"><svg\b/);assert.equal((markup.match(/<svg\b/g)??[]).length,1);
   assert.match(markup,/<button type="button" data-auth-link="">Forgot password\?<\/button>/);
   assert.match(markup,/<button data-action="primary" aria-busy="false">Sign in<\/button>/);
   assert.match(markup,/<div data-auth-options=""><button type="button" data-action="secondary">Set up a new company<\/button><button type="button" data-action="secondary">Set up staff sign-in<\/button><\/div>/);
   assert.match(markup,/<p data-auth-footer="">Private documents\. Clear evidence\.<\/p>/);
   assert.equal(markup.includes(message),false);
-  assert.doesNotMatch(markup,/role="alert"|data-slot="alert|<svg\b|placeholder=|href="\/(?:login|settings)|>Workspace setup<|setup-state|Action needed|Check again|Private agreement contents|Northstar Studio|app-layout|<aside\b|<nav\b/);
+  assert.doesNotMatch(markup,/role="alert"|data-slot="alert|placeholder=|href="\/(?:login|settings)|>Workspace setup<|setup-state|Action needed|Check again|Private agreement contents|Northstar Studio|app-layout|<aside\b|<nav\b/);
  }
 });
 
