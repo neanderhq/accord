@@ -86,6 +86,8 @@ async function fixtureContext({role="admin",width=1440,height=960,previewDocumen
   return {context,page,state,envelopes,existing};
 }
 
+const step=(drawer,name)=>drawer.getByRole("list",{name:"Envelope steps"}).getByRole("button",{name,exact:true}).click();
+
 async function layout(drawer){
   const result=await drawer.evaluate(el=>{
     const rect=node=>node.getBoundingClientRect(),visible=node=>rect(node).width>0&&rect(node).height>0;
@@ -98,7 +100,7 @@ async function layout(drawer){
   });
   assert.equal(result.headingCount,1);assert.equal(result.closeBesideSave,true);assert.equal(result.overflow,false);
   assert.equal(result.heading,"lab(100 0 0)");assert.equal(result.preview,result.heading);assert.equal(result.form,result.heading);assert.equal(result.stroke,"1px");
-  assert.ok(result.labels.length>5);assert.deepEqual(result.labels.filter(label=>label.height>label.lineHeight+1||label.overflow),[]);
+  assert.ok(result.labels.length>=4);assert.deepEqual(result.labels.filter(label=>label.height>label.lineHeight+1||label.overflow),[]);
   assert.ok(result.gaps.every(gap=>gap>=24),JSON.stringify(result.gaps));assert.ok(result.insets.every(inset=>inset===result.insets[0]));
   assert.equal(await drawer.getByRole("button",{name:"Sender preview",exact:true}).getAttribute("data-variant"),"ghost");
   assert.equal(await drawer.getByRole("button",{name:"Choose files",exact:true}).getAttribute("data-variant"),"default");
@@ -147,15 +149,16 @@ try {
   const headerBox=await details.locator(".envelope-heading").boundingBox();
   await details.getByRole("tabpanel",{name:"Details",exact:true}).evaluate(el=>{el.scrollTop=600;});
   assert.deepEqual(await details.locator(".envelope-heading").boundingBox(),headerBox);
-  assert.ok((await details.locator(".preview-toolbar").boundingBox()).y>=headerBox.y+headerBox.height);
   await details.getByRole("tabpanel",{name:"Details",exact:true}).evaluate(el=>{el.scrollTop=0;});
+  assert.ok((await details.locator(".preview-toolbar").boundingBox()).y>=headerBox.y+headerBox.height);
   assert.equal(await details.getByRole("tab",{name:"Details",exact:true}).getAttribute("aria-selected"),"true");
   await details.getByRole("combobox",{name:"Preview page",exact:true}).click();await page.getByRole("option",{name:"Page 2",exact:true}).click();
   await details.getByLabel("PDF page 2",{exact:true}).waitFor();
   await details.locator("canvas").evaluate(el=>{window.retainedDrawerCanvas=el;});
-  await details.getByLabel("Name",{exact:true}).fill("Avery retained edit");
-  await details.getByLabel("Completion copy email",{exact:true}).fill("copy@client.test");
-  await details.getByLabel("Template name",{exact:true}).fill("Retained template");
+  await step(details,"Recipients & routing");await details.getByLabel("Name",{exact:true}).fill("Avery retained edit");
+  assert.equal(await details.getByLabel("Title",{exact:true}).isVisible(),false);
+  await step(details,"Review");await details.getByLabel("Completion copy email",{exact:true}).fill("copy@client.test");
+  await step(details,"Sharing & template");await details.getByLabel("Template name",{exact:true}).fill("Retained template");
   await details.getByRole("button",{name:"Sender preview",exact:true}).click();
   await details.getByRole("tab",{name:"Activity",exact:true}).click();
   assert.equal(await details.getByRole("tabpanel",{name:"Details",exact:true}).isVisible(),false);
@@ -166,7 +169,7 @@ try {
   const discard=page.getByRole("alertdialog",{name:"Discard unsaved changes?"});await discard.waitFor();await discard.getByRole("button",{name:"Keep editing"}).click();
   await details.getByRole("tab",{name:"Details",exact:true}).focus();await page.keyboard.press("ArrowRight");
   assert.equal(await details.getByRole("tab",{name:"Activity",exact:true}).getAttribute("aria-selected"),"true");
-  await page.keyboard.press("ArrowLeft");await details.getByLabel("Title",{exact:true}).waitFor();
+  await page.keyboard.press("ArrowLeft");await details.getByLabel("Template name",{exact:true}).waitFor();
   assert.equal(await details.getByLabel("Name",{exact:true}).inputValue(),"Avery retained edit");
   assert.equal(await details.getByLabel("Completion copy email",{exact:true}).inputValue(),"copy@client.test");
   assert.equal(await details.getByLabel("Template name",{exact:true}).inputValue(),"Retained template");
@@ -174,6 +177,7 @@ try {
   assert.equal(await details.locator("canvas").evaluate(el=>window.retainedDrawerCanvas===el),true);
   assert.equal(await details.getByRole("button",{name:"Edit fields",exact:true}).count(),1);
   await details.getByRole("button",{name:"Edit fields",exact:true}).click();
+  assert.equal(await details.getByRole("button",{name:"Signing fields",exact:true}).getAttribute("aria-current"),"step");await step(details,"Documents & details");
   check("single real-title header, adjacent guarded Close, white preview, bordered card form, aligned labels and spaced widgets; keyboard tabs retain PDF, preview, copy and template edits with exact activity timestamps");
   await details.getByLabel("Title",{exact:true}).fill("Fixture unsaved title");await page.keyboard.press("Escape");
   await discard.waitFor();await discard.getByRole("button",{name:"Keep editing"}).click();
@@ -187,7 +191,7 @@ try {
 
   await page.getByRole("link",{name:"Create envelope",exact:true}).click();await drawer.getByLabel("Envelope title",{exact:true}).fill("Fixture new agreement");
   assert.equal(await page.getByRole("dialog",{name:"Create an envelope",exact:true}).count(),1);assert.equal(await drawer.getByRole("tab").count(),0);assert.equal(await drawer.locator('[data-slot="dialog-title"]').count(),1);
-  assert.equal(state.created,0);assert.equal(await drawer.getByText("1. Documents & details",{exact:true}).count(),0);
+  assert.equal(state.created,0);assert.equal(await drawer.locator("#envelope-title").count(),0);
   state.failCreate=true;await drawer.getByRole("button",{name:"Continue",exact:true}).click();await drawer.getByText("Fixture create failed. Try again.").waitFor();assert.equal(state.created,0);
   let release;state.hold=new Promise(resolve=>{release=resolve;});
   await drawer.getByRole("button",{name:"Continue",exact:true}).click();await drawer.getByRole("button",{name:"Creating…"}).waitFor();await drawer.locator("form").evaluate(form=>{form.requestSubmit();form.requestSubmit();});await page.keyboard.press("Escape");assert.equal(await drawer.isVisible(),true);
@@ -252,7 +256,7 @@ try {
   check("Overview uses the same drawer, keyboard focus stays inside, scroll returns and modified clicks open standalone tabs");
 
   // Direct routes retain the workspace shell and the existing full editor.
-  await page.goto(`${origin}/envelopes/${existing.id}`);await page.getByLabel("Title",{exact:true}).waitFor();assert.equal(await page.locator(".app-sidebar").count(),1);await page.getByText("Sharing",{exact:true}).waitFor();
+  await page.goto(`${origin}/envelopes/${existing.id}`);await page.getByLabel("Title",{exact:true}).waitFor();assert.equal(await page.locator(".app-sidebar").count(),1);await step(page,"Sharing & template");await page.getByText("Sharing",{exact:true}).waitFor();
   await page.goto(`${origin}/envelopes/new`);await page.getByLabel("Envelope title",{exact:true}).waitFor();assert.equal(await page.locator(".app-sidebar").count(),1);
   check("direct envelope and creation URLs remain usable standalone");await context.close();
 
@@ -265,7 +269,7 @@ try {
   await mobileDrawer.getByRole("button",{name:"Close",exact:true}).click();await mobileDrawer.waitFor({state:"hidden"});
   await mobile.page.locator(".document-link").filter({hasText:"Fixture existing agreement"}).click();const mobileDetails=mobile.page.locator(".envelope-drawer");await mobileDetails.getByLabel("Title",{exact:true}).waitFor();
   await layout(mobileDetails);
-  await mobileDetails.getByLabel("Name",{exact:true}).fill("Retained mobile recipient");await mobileDetails.getByRole("tab",{name:"Activity",exact:true}).click();await mobileDetails.getByText("envelope created",{exact:true}).waitFor();await mobileDetails.getByRole("tab",{name:"Details",exact:true}).click();assert.equal(await mobileDetails.getByLabel("Name",{exact:true}).inputValue(),"Retained mobile recipient");
+  await step(mobileDetails,"Recipients & routing");await mobileDetails.getByLabel("Name",{exact:true}).fill("Retained mobile recipient");await mobileDetails.getByRole("tab",{name:"Activity",exact:true}).click();await mobileDetails.getByText("envelope created",{exact:true}).waitFor();await mobileDetails.getByRole("tab",{name:"Details",exact:true}).click();assert.equal(await mobileDetails.getByLabel("Name",{exact:true}).inputValue(),"Retained mobile recipient");
   const scroll=mobileDetails.getByRole("tabpanel",{name:"Details",exact:true});assert.equal(await scroll.evaluate(el=>el.scrollHeight>el.clientHeight),true);await scroll.evaluate(el=>{el.scrollTop=400;});assert.ok(await scroll.evaluate(el=>el.scrollTop)>0);
   assert.equal(await mobileDetails.evaluate(el=>el.scrollWidth<=el.clientWidth),true);await mobileDetails.screenshot({path:`${evidence}/mobile-details.png`});
   assert.deepEqual(mobile.state.blocked,[]);assert.deepEqual(mobile.state.errors,[]);check("mobile drawers fill the viewport, scroll internally and contain the editor");await mobile.context.close();

@@ -687,6 +687,7 @@ await scenario("K2", "Composer review traps focus and restores the trigger on Es
   const page = sender.page;
   const draft = await envelopeByTitle(sender, "QA walkthrough spare draft 1");
   await page.goto(BASE_URL+"/envelopes/"+draft.id);
+  await page.getByRole("button", {name:"Review", exact:true}).click();
   const trigger = page.getByRole("button", {name:"Review & freeze for signing"});
   await trigger.focus();
   await page.keyboard.press("Enter");

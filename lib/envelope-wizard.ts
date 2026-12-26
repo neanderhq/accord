@@ -3,6 +3,16 @@ import type { EnvelopeView, WorkspaceView } from "./ui-types";
 
 export const envelopeSteps = ["Title", "Documents & details", "Recipients & routing", "Signing fields", "Review"] as const;
 export type EnvelopeStep = 0|1|2|3|4;
+// Details of a saved envelope, one section at a time. Creation covers the first ones in order.
+export const envelopeSections = {details:"Documents & details",recipients:"Recipients & routing",fields:"Signing fields",signing:"Signing & evidence",sharing:"Sharing & template",lifecycle:"Lifecycle & retention",review:"Review"} as const;
+export type EnvelopeSection = keyof typeof envelopeSections;
+export const wizardSections = [null,"details","recipients","fields","review"] as const satisfies readonly (EnvelopeSection|null)[];
+export const finishedStates = ["completed","declined","expired","voided"];
+
+export function envelopeSectionsFor(state:string,{canManage,editable}:{canManage:boolean;editable:boolean}):EnvelopeSection[] {
+  if(editable)return ["details","recipients","fields","sharing","review"];
+  return ["details","recipients","signing",...(canManage?["sharing" as const]:[]),...(canManage&&finishedStates.includes(state)?["lifecycle" as const]:[])];
+}
 export type EnvelopeGuard = { dirty:boolean; busy:boolean };
 
 export function envelopeDraftPayload(envelope:EnvelopeView) {

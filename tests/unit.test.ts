@@ -43,7 +43,7 @@ import DeliveryLogSettingsPage from "../app/(workspace)/settings/delivery-log/pa
 import WebhookSettingsPage from "../app/(workspace)/settings/webhook/page";
 import TemplatesSettingsPage from "../app/(workspace)/settings/templates/page";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
-import { envelopePermissions,envelopeStepError,opensEnvelopeDrawer,envelopeForStep,mergeSavedEnvelopeStep,envelopeDraftPayload } from "../lib/envelope-wizard";
+import { envelopePermissions,envelopeStepError,opensEnvelopeDrawer,envelopeForStep,mergeSavedEnvelopeStep,envelopeDraftPayload,envelopeSections,envelopeSectionsFor } from "../lib/envelope-wizard";
 import type { EnvelopeView,RecipientView,WorkspaceView } from "../lib/ui-types";
 import { signingPdfFixture, assertPdfMatchesScreen, assertTypedPdfMatchesScreen, drawnValue } from "./helpers/signing-pdf";
 
@@ -1091,13 +1091,30 @@ test("embedded editor retains owner and role gates and provides inline loading w
   const markup=renderToStaticMarkup(createElement(EnvelopeEditor,{id:envelope.id,workspace,initialEnvelope:envelope,embedded:true}));
   assert.equal(markup.includes("Save draft"),editable);assert.equal(markup.includes("Review &amp; freeze for signing"),editable);
   assert.equal(markup.includes("Sharing"),editable);assert.equal(markup.includes("Reusable template"),editable);
-  assert.match(markup,/1. Documents &amp; details/);assert.match(markup,/2. Recipients &amp; routing/);assert.match(markup,/Activity · UTC/);
+  assert.match(markup,/Documents &amp; details/);assert.match(markup,/Recipients &amp; routing/);assert.match(markup,/Activity · UTC/);
   assert.doesNotMatch(markup,/app-sidebar|workspace-loading|All envelopes|app-layout/);
  }
  const loading=renderToStaticMarkup(createElement(EnvelopeEditor,{id:"fixture-envelope",workspace:drawerWorkspace,embedded:true}));
  assert.match(loading,/role="status" aria-busy="true"/);assert.match(loading,/sr-only">Loading envelope/);assert.doesNotMatch(loading,/workspace-loading|app-layout|app-sidebar/);
  const frozen=renderToStaticMarkup(createElement(EnvelopeEditor,{id:drawerEnvelope.id,workspace:drawerWorkspace,initialEnvelope:{...drawerEnvelope,state:"sent"},embedded:true}));
  assert.doesNotMatch(frozen,/Save draft|Review &amp; freeze for signing/);assert.match(frozen,/Reminders &amp; links|Signing &amp; evidence/);
+});
+
+test("a saved envelope shows one step at a time, opens at any step and keeps every section mounted",()=>{
+ const full={canManage:true,editable:true},sent={canManage:true,editable:false},viewer={canManage:false,editable:false};
+ assert.deepEqual(envelopeSectionsFor("draft",full),["details","recipients","fields","sharing","review"]);
+ assert.deepEqual(envelopeSectionsFor("sent",sent),["details","recipients","signing","sharing"]);
+ for(const state of ["completed","declined","expired","voided"])assert.deepEqual(envelopeSectionsFor(state,sent),["details","recipients","signing","sharing","lifecycle"]);
+ for(const state of ["draft","sent","completed"])assert.deepEqual(envelopeSectionsFor(state,viewer),["details","recipients","signing"]);
+ const render=(state:string,role:WorkspaceView["role"]="admin")=>renderToStaticMarkup(createElement(EnvelopeEditor,{id:drawerEnvelope.id,workspace:{...drawerWorkspace,role},initialEnvelope:{...drawerEnvelope,state},embedded:true}));
+ for(const [state,role,sections] of [["draft","admin",envelopeSectionsFor("draft",full)],["completed","admin",envelopeSectionsFor("completed",sent)],["sent","read-only",envelopeSectionsFor("sent",viewer)]] as const){
+  const markup=render(state,role),steps=markup.match(/<ol class="envelope-steps" aria-label="Envelope steps">(.*?)<\/ol>/)?.[1];assert.ok(steps);
+  assert.deepEqual([...steps.matchAll(/<b>(.*?)<\/b>/g)].map(match=>match[1].replaceAll("&amp;","&")),sections.map(section=>envelopeSections[section]));
+  assert.equal((steps.match(/aria-current="step"/g)??[]).length,1);assert.match(steps,/^<li><button type="button" aria-current="step"/);
+  assert.match(markup,new RegExp(`Step 1 of ${sections.length}`));
+  assert.match(markup,/<div><div data-slot="card"[^>]*>.{0,300}?Documents &amp; details/);assert.match(markup,/<div hidden=""><div data-slot="card"[^>]*>.{0,300}?Recipients &amp; routing/);
+ }
+ const draft=render("draft");for(const text of ["Place signing fields","Reusable template","Review your envelope","Completion copy recipient"])assert.ok(draft.includes(text),text);
 });
 
 test("drawer uses one real dialog title with status, default Details and retained inactive Activity; wizard has no activity controls",()=>{

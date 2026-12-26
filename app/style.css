@@ -469,7 +469,6 @@
 
 .envelope-editor .composer-grid{grid-template-columns:minmax(340px,.9fr) minmax(0,1.4fr);gap:24px}
 .composer-form{container-type:inline-size;gap:24px;padding:24px;border:1px solid var(--border);border-radius:14px;background:var(--card)}
-.composer-extras.form-stack{gap:24px}
 .content-area .composer-form [data-slot=card]{gap:18px;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none}
 .content-area .composer-form :is([data-slot=card-header],[data-slot=card-content]){padding-inline:0}
 .composer-form label{white-space:nowrap}
@@ -498,15 +497,21 @@
 .app-layout :is(.preview-empty,.pdf-frame),.envelope-drawer :is(.preview-empty,.pdf-frame){background:var(--card)}
 .composer-controls{padding:0;margin:0;border:0}
 .envelope-steps{display:flex;flex-wrap:wrap;gap:12px 20px;margin-bottom:24px;list-style:none;font-size:12px;color:var(--muted-foreground)}
-.envelope-steps li{display:flex;align-items:center;gap:7px}
-.envelope-steps li>span{display:grid;place-items:center;width:24px;height:24px;border:1px solid var(--border);border-radius:50%;font-size:12px}
+.envelope-steps li,.envelope-steps button{display:flex;align-items:center;gap:7px;min-width:0}
+.envelope-steps b{font-weight:inherit}
+.envelope-steps span{display:grid;flex-shrink:0;place-items:center;width:24px;height:24px;border:1px solid var(--border);border-radius:50%;font-size:12px}
+.envelope-steps :is(span,button){transition:color .14s,background-color .14s,border-color .14s}
+.envelope-steps button{min-height:32px;border-radius:6px;cursor:pointer;scroll-margin-top:24px}
+.envelope-steps button:hover{color:var(--foreground)}
+.envelope-steps button:focus-visible{outline:2px solid var(--ring);outline-offset:4px}
 .envelope-steps [aria-current=step]{color:var(--foreground);font-weight:600}
 .envelope-steps [aria-current=step]>span{background:var(--primary);color:var(--primary-foreground);border-color:var(--primary)}
 .envelope-step-heading{font-size:16px;font-weight:600;margin-bottom:12px;border-radius:4px;scroll-margin-top:20px}
 .envelope-step-heading:focus-visible{outline:2px solid var(--ring);outline-offset:4px}
 .envelope-error:empty{display:none}
 .envelope-error:focus-visible{outline:2px solid var(--ring);outline-offset:4px}
-.envelope-wizard-footer{position:sticky;bottom:-32px;display:flex;align-items:center;gap:16px;margin-top:24px;padding:16px 0;background:var(--background);border-top:1px solid var(--border);z-index:1}
+.envelope-wizard-footer{position:sticky;bottom:0;display:flex;align-items:center;gap:16px;margin-top:24px;padding:16px 0;background:var(--background);border-top:1px solid var(--border);z-index:1}
+.envelope-drawer .envelope-wizard-footer{bottom:-32px}
 .envelope-wizard-footer>span{flex:1;text-align:center;font-size:12px;color:var(--muted-foreground)}
 .envelope-drawer .document-list button:focus-visible{outline:2px solid var(--ring);outline-offset:4px}
 @media(max-width:900px){
@@ -523,8 +528,16 @@
  .envelope-drawer [data-slot=button]{min-height:44px;height:auto;white-space:normal}
  .envelope-heading .composer-actions>[data-slot=button]:not(.envelope-close){font-size:14px;padding-inline:10px}
  .envelope-drawer [data-slot=input],.envelope-drawer [data-slot=select-trigger]{min-height:44px;font-size:16px}
- .envelope-wizard-footer{bottom:-24px}
- .envelope-steps{gap:10px 14px}
+ .envelope-drawer .envelope-wizard-footer{bottom:-24px}
+ .envelope-steps button{min-height:44px;min-width:32px}
+}
+/* Phones keep every number in one row and spell out the open step. */
+@media(max-width:600px){
+ .envelope-wizard-footer{gap:8px}
+ .envelope-wizard-footer>[data-slot=button]:last-child{flex-shrink:1}
+ .envelope-steps{flex-wrap:nowrap;gap:8px;margin-bottom:12px}
+ .envelope-steps :is(li,button):not([aria-current=step],:has([aria-current=step]))>b{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+ .envelope-steps [aria-current=step]>b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 }
 
 /* Transitions reverse from their current position on rapid toggles. The named
@@ -628,11 +641,11 @@ input[type=file]::file-selector-button:hover{background:var(--muted)}
 .recipient-state-declined{background:#fef2f2;color:#b91c1c}
 .recipient-editor legend.recipient-editor-head{padding:0}
 
-/* Create-envelope wizard: each step slides in as it appears */
-@keyframes wizard-step-in{from{opacity:0;transform:translateX(12px)}to{opacity:1;transform:none}}
-.envelope-panel:has(.envelope-step-heading) .composer-form>div:not([hidden]),
-.envelope-panel:has(.envelope-step-heading)>.max-w-xl{animation:wizard-step-in .22s ease-out}
-@media(prefers-reduced-motion:reduce){.envelope-panel:has(.envelope-step-heading) .composer-form>div:not([hidden]),.envelope-panel:has(.envelope-step-heading)>.max-w-xl{animation:none}}
+/* Envelope steps slide in from the side they sit on */
+@media(prefers-reduced-motion:no-preference){
+ [data-step-enter]>div:not([hidden]){animation:ui-from-end var(--motion-page) var(--motion-out) backwards}
+ [data-step-enter=back]>div:not([hidden]){animation-name:ui-from-start}
+}
 
 /* Team: simple member table */
 .team-section{margin-top:0;gap:0;padding:0;overflow:hidden}
