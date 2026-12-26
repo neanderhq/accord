@@ -238,7 +238,7 @@ try {
   await freeze.getByRole("button",{name:"Confirm & freeze",exact:true}).click();await freeze.getByRole("button",{name:"Saving…",exact:true}).waitFor();await page.keyboard.press("Escape");
   assert.equal(await freeze.getAttribute("data-state"),"open");assert.equal(await page.locator(".envelope-drawer").getAttribute("data-state"),"open");assert.equal(state.sends,0);
   releaseFreeze();state.hold=null;await freeze.waitFor({state:"hidden"});await drawer.getByText("Sent documents, fields, recipients and routing are frozen.",{exact:false}).waitFor();assert.equal(state.sends,1);
-  assert.equal(state.created,1);assert.equal(state.uploads,1);assert.equal(await page.evaluate(()=>window.drawerSentinel),"preserve-dashboard");assert.equal(page.url(),`${origin}/envelopes`);
+  assert.equal(state.created,1);assert.equal(state.uploads,1);assert.equal(await page.evaluate(()=>window.drawerSentinel),"preserve-dashboard");assert.match(page.url(),/\/envelopes\?envelope=[\w-]{36}$/);
   await drawer.getByRole("button",{name:"Close",exact:true}).click();await drawer.waitFor({state:"hidden"});
   await page.getByLabel("Recipient",{exact:true}).fill("");await page.getByRole("textbox",{name:"Search envelopes"}).fill("Fixture renamed agreement");await page.locator(".document-link").filter({hasText:"Fixture renamed agreement"}).waitFor();
   assert.ok(state.workspaceReads>2);assert.deepEqual(state.blocked,[]);assert.deepEqual(state.errors,[]);

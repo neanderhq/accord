@@ -78,7 +78,7 @@ try{
   await hint(page,link,name);await hint(page,link,name,true);
  }
  const company=sidebar(page).locator('.workspace-card');await hint(page,company,'Northstar Studio · Administrator');await hint(page,company,'Northstar Studio · Administrator',true);
- assert.equal(await sidebar(page).locator('.email-setup-note').count(),0);assert.match(await page.locator('.app-main>.email-setup-note').innerText(),/Email delivery is off/);
+ assert.equal(await sidebar(page).locator('.email-setup-note').count(),0);assert.match(await page.locator('.app-main .email-setup-note').innerText(),/Email delivery is off/);
  await hint(page,sidebar(page).getByRole('button',{name:'Sign out',exact:true}),'Sign out',true);
  pass('every icon link has an accessible name and hover/focus tooltip; company, role and email status stay discoverable');
 
@@ -86,7 +86,7 @@ try{
  for(let i=0;i<8;i++){
   await page.keyboard.press('Tab');tabNames.push(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')));
  }
- assert.deepEqual(tabNames,['Northstar Studio · Administrator','Overview','Envelopes','Team','Settings & integrations','Sign out','Email setup guide','Workspace setup']);
+ assert.deepEqual(tabNames,['Northstar Studio · Administrator','Overview','Envelopes','Team','Settings & integrations','Sign out','Workspace setup','Email setup guide']);
  assert.equal(await sidebar(page).locator('.brand-link').getAttribute('tabindex'),'-1');
  await toggle(page).focus();await page.keyboard.press('Enter');await layout(page,false);assert.equal(await toggle(page).evaluate(node=>node===document.activeElement),true);
  await page.keyboard.press('Space');await layout(page,true);assert.equal(await toggle(page).evaluate(node=>node===document.activeElement),true);
@@ -161,7 +161,7 @@ try{
  }
  await reduced.page.keyboard.press('Shift');await toggle(reduced.page).focus();assert.equal(await reduced.page.locator('.sidebar-expand-icon').evaluate(node=>getComputedStyle(node).opacity),'1');
  await hint(reduced.page,sidebar(reduced.page).locator('.workspace-card'),'Northstar Studio · Viewer',true);
- assert.match(await reduced.page.locator('.app-main>.email-setup-note').innerText(),/Ask your administrator to configure delivery\./);
+ assert.match(await reduced.page.locator('.app-main .email-setup-note').innerText(),/Ask your administrator to configure delivery\./);
  assert.equal(await reduced.page.getByRole('link',{name:'Email setup guide',exact:true}).count(),0);
  await reduced.page.screenshot({path:`${evidence}/reduced-motion.png`});await reduced.finish();
  pass('reduced motion removes resize/crossfade animation while preserving focus, status discovery and viewer restrictions');

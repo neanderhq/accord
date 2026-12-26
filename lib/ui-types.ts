@@ -7,3 +7,5 @@ export type EventView={id:string;actor:string;event:string;created_at:string;ip?
 export type ActivityPage={events:EventView[];nextActivityCursor:string|null};
 export type EnvelopeView={id:string;owner_id?:string;title:string;state:string;version:number;routing:"parallel"|"sequential";folder:string;tags:string[];fields:Field[];created_at:string;expires_at?:string;owner_name?:string;document_count?:number;documents:DocumentView[];recipients:RecipientView[];events:EventView[];nextActivityCursor?:ActivityPage["nextActivityCursor"];outputs:OutputView[];deliveries:{id:string;kind:string;status:string;last_error?:string}[];reissueCodeRequirements?:ReissueCodeRequirement[];archived_at?:string|null;deleted_at?:string|null;lifecycle?:{archived_at?:string|null;deleted_at?:string|null;retention_at?:string|null}|null};
 export type WorkspaceView={company:{id:string;name:string};role:string;userId:string;envelopes:EnvelopeView[];verificationOnly:boolean;developmentLinks:boolean};
+// What the Envelopes list shows first. Archived and deleted ones need a filter.
+export function isActiveEnvelope(envelope:EnvelopeView){return !envelope.archived_at&&!envelope.deleted_at;}

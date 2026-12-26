@@ -19,6 +19,8 @@ import { inspectPdf, flatten, syntheticPdf, textPlacement, MAX_BYTES } from "../
 import { boundedBody, body, sameOrigin, file, handled } from "../server/http";
 import { AppError } from "../server/errors";
 import { returnPath,signedInDestination } from "../lib/login-return";
+import { envelopeTab,openEnvelope,withEnvelope,withEnvelopeTab } from "../lib/envelope-address";
+import { counted } from "../lib/utils";
 import { accountMessage, ORIGIN_MESSAGE, recoveryMessage, RequestTimeout, signInMessage, withLoginTimeout } from "../lib/login-feedback";
 import { originTrusted, trustedOrigins } from "../server/origins";
 import { matchesFilters } from "../lib/filters";
@@ -145,6 +147,16 @@ test("the sign-in page sends signed-in people on to a safe address and leaves li
  assert.equal(await signedInDestination({returnTo:"/team"},ended),null);
  for(const link of [{oobCode:"fictional",entry:"setup"},{entry:"setup"},{mode:"verifyEmail",oobCode:"fictional",returnTo:"/team"}])assert.equal(await signedInDestination(link,()=>assert.fail("Links must not check the session")),null);
  for(const outside of [undefined,"","team",["/team","/settings"],"//example.test","/\\example.test","/.//example.test","/\t/example.test","https://example.test/","javascript:alert(1)","/login","/login/?returnTo=/login","/%2e/login","/api/me"])assert.equal(returnPath(outside),"/",String(outside));
+});
+
+test("an open envelope is a plain id on the list address and counts read naturally",()=>{
+ assert.equal(withEnvelope("https://app.test/envelopes?view=x&tab=activity","one"),"/envelopes?view=x&envelope=one");
+ assert.equal(withEnvelope("https://app.test/?envelope=one&tab=activity",null),"/");
+ assert.equal(withEnvelopeTab("https://app.test/envelopes?envelope=one","activity"),"/envelopes?envelope=one&tab=activity");
+ assert.equal(withEnvelopeTab("https://app.test/envelopes/one?tab=activity","details"),"/envelopes/one");
+ for(const [id,expected] of [["one-2","one-2"],["../manage/backup",null],["a/b",null],["a?b",null],["",null]] as const)assert.equal(openEnvelope(new URLSearchParams({envelope:id})),expected);
+ assert.equal(envelopeTab(new URLSearchParams("tab=activity")),"activity");assert.equal(envelopeTab(new URLSearchParams("tab=other")),"details");assert.equal(openEnvelope(null),null);
+ assert.deepEqual([0,1,2].map(count=>counted(count,"page")),["0 pages","1 page","2 pages"]);
 });
 
 test("non401 workspace errors retain diagnostics, setup guidance and recovery",()=>{

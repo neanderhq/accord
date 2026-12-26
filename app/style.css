@@ -179,6 +179,7 @@
 .email-setup-note{max-height:220px;overflow:hidden}
 .sidebar-note-copy{width:157px;min-width:157px}
 .user-block{display:grid;grid-template-columns:36px minmax(0,1fr) 32px}
+.user-block>[data-slot=button]{grid-column:3}
 .sidebar-user-copy{max-height:40px;overflow:hidden;white-space:nowrap}
 .app-sidebar[data-collapsed=true] :is(.sidebar-label,[data-count-badge],.workspace-identity){max-width:0;opacity:0;transform:translateX(-6px)}
 .app-sidebar[data-collapsed=true] [data-count-badge]{min-width:0;padding-inline:0}
@@ -523,7 +524,8 @@
 .envelope-error:focus-visible{outline:2px solid var(--ring);outline-offset:4px}
 .envelope-wizard-footer{position:sticky;bottom:0;display:flex;align-items:center;gap:16px;margin-top:24px;padding:16px 0;background:var(--background);border-top:1px solid var(--border);z-index:1}
 .envelope-drawer .envelope-wizard-footer{bottom:-32px}
-.envelope-wizard-footer>span{flex:1;text-align:center;font-size:12px;color:var(--muted-foreground)}
+@media(max-width:360px){.step-word{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
+.envelope-wizard-footer>span{flex:1 0 auto;text-align:center;white-space:nowrap;font-size:12px;color:var(--muted-foreground)}
 .envelope-drawer .document-list button:focus-visible{outline:2px solid var(--ring);outline-offset:4px}
 @media(max-width:900px){
  [data-slot=dialog-content].envelope-drawer{width:100vw}
