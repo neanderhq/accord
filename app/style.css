@@ -142,7 +142,18 @@
 .app-sidebar nav a:hover,.settings-link:hover{background:var(--secondary);color:var(--foreground)}
 .nav-mark{border-radius:8px;background:var(--sidebar-accent)}
 .app-sidebar nav a.active,.settings-link.active{background:var(--sidebar-accent);color:var(--sidebar-accent-foreground)}
-.nav-count{margin-left:auto;font-size:12px;font-variant-numeric:tabular-nums}
+/* A count beside a tab, filter or section label. One digit is a circle; more digits widen it. */
+[data-count-badge] {
+  display: inline-grid; place-items: center; flex: none; box-sizing: border-box;
+  min-width: 20px; height: 20px; margin-inline-start: 6px; padding-inline: 6px;
+  border-radius: 999px; vertical-align: middle;
+  background: color-mix(in srgb, var(--foreground) 9%, transparent);
+  color: color-mix(in srgb, var(--foreground) 78%, transparent);
+  font-size: 12px; font-weight: 500; line-height: 1; font-variant-numeric: tabular-nums;
+}
+/* Centers the digits themselves, not the empty space a font keeps under them. */
+@supports (text-box: trim-both cap alphabetic) { [data-count-badge] { text-box: trim-both cap alphabetic; } }
+.app-sidebar [data-count-badge]{margin-left:auto}
 .sidebar-bottom{margin-top:auto;padding-top:24px}
 .email-setup-note{display:flex;align-items:start;gap:9px;margin:16px 0 8px;padding:12px;border-radius:10px;background:color-mix(in srgb,var(--secondary) 55%,var(--card));color:var(--muted-foreground)}
 .email-setup-note>svg{flex-shrink:0;margin-top:2px}
@@ -157,11 +168,11 @@
 .user-block small{color:var(--muted-foreground);margin-top:2px}
 .app-main{margin-left:var(--sidebar-width);min-width:0;width:calc(100% - var(--sidebar-width));display:flex;flex-direction:column;transition:margin-left var(--sidebar-duration) var(--sidebar-ease),width var(--sidebar-duration) var(--sidebar-ease)}
 /* Keep one set of controls mounted. Native transitions can reverse mid-flight. */
-.app-sidebar :is(.workspace-card,.workspace-identity,.sidebar-label,.nav-count,.nav-caption,.email-setup-note,.sidebar-note-copy,.user-block,.user-block>.avatar,.sidebar-user-copy){transition-property:opacity,transform,max-width,max-height,padding,margin,gap,grid-template-columns,width;transition-duration:var(--sidebar-duration);transition-timing-function:var(--sidebar-ease)}
+.app-sidebar :is(.workspace-card,.workspace-identity,.sidebar-label,[data-count-badge],.nav-caption,.email-setup-note,.sidebar-note-copy,.user-block,.user-block>.avatar,.sidebar-user-copy){transition-property:opacity,transform,min-width,max-width,max-height,padding,margin,gap,grid-template-columns,width;transition-duration:var(--sidebar-duration);transition-timing-function:var(--sidebar-ease)}
 .app-sidebar :is(nav a,.settings-link){overflow:hidden;transition:background var(--motion-popup) var(--motion-ease),color var(--motion-popup) var(--motion-ease),gap var(--sidebar-duration) var(--sidebar-ease)}
 .app-sidebar :is(nav a,.settings-link)>svg{flex-shrink:0}
 .sidebar-label{max-width:180px;white-space:nowrap;overflow:hidden}
-.nav-count{max-width:32px;overflow:hidden}
+.app-sidebar [data-count-badge]{max-width:40px;overflow:hidden}
 .nav-caption{max-height:24px;overflow:hidden;white-space:nowrap}
 .workspace-identity{max-width:150px;overflow:hidden}
 .workspace-identity strong{width:137px}
@@ -169,7 +180,8 @@
 .sidebar-note-copy{width:157px;min-width:157px}
 .user-block{display:grid;grid-template-columns:36px minmax(0,1fr) 32px}
 .sidebar-user-copy{max-height:40px;overflow:hidden;white-space:nowrap}
-.app-sidebar[data-collapsed=true] :is(.sidebar-label,.nav-count,.workspace-identity){max-width:0;opacity:0;transform:translateX(-6px)}
+.app-sidebar[data-collapsed=true] :is(.sidebar-label,[data-count-badge],.workspace-identity){max-width:0;opacity:0;transform:translateX(-6px)}
+.app-sidebar[data-collapsed=true] [data-count-badge]{min-width:0;padding-inline:0}
 .app-sidebar[data-collapsed=true] :is(nav a,.settings-link){gap:0}
 .app-sidebar[data-collapsed=true] .workspace-card{padding-inline:0;gap:0;justify-content:center}
 .app-sidebar[data-collapsed=true] .nav-caption{max-height:0;margin-bottom:0;opacity:0}
@@ -606,7 +618,8 @@ input[type=file]::file-selector-button:hover{background:var(--muted)}
 .color-preset[aria-pressed=true]{box-shadow:0 0 0 2px var(--background),0 0 0 4px var(--foreground)}
 
 /* Envelope filters dropdown */
-.filter-count{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:var(--primary);color:var(--primary-foreground);font-size: 12px;font-weight:600;line-height:1}
+/* The button already spaces its content. */
+.filter-bar [data-count-badge]{margin-inline-start:0}
 .filter-popover{width:min(580px,calc(100vw - 32px))!important;padding:0!important;max-height:min(80vh,680px);overflow:auto}
 .filter-popover-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:16px}
 .filter-popover .filter-field{display:grid;gap:6px;align-content:start;font-size:13px;font-weight:500}
