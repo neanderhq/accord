@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { formatMinute } from "@/lib/dates";
 import { api, ErrorNotice } from "./app-kit";
 import { deliveryText } from "./bulk-send";
 import { Button } from "./ui/button";
@@ -53,7 +54,7 @@ export function CompletionCopy({id,version,state,disabled,onSaved,onGuardChange}
       </form>}
       {copy&&<>
         <p className="break-all">{copy.email}</p>
-        <p>{states[copy.state]}{copy.state==="active"&&copy.expiresAt&&` until ${new Date(copy.expiresAt).toLocaleString()}`}</p>
+        <p>{states[copy.state]}{copy.state==="active"&&copy.expiresAt&&` until ${formatMinute(copy.expiresAt)}`}</p>
         {copy.delivery&&<p>Delivery · {deliveryText(copy.delivery)}</p>}
         {state==="completed"&&<div className="flex flex-wrap gap-2">
           {copy.state==="active"&&<Button variant="outline" disabled={disabled||working} onClick={()=>void update({action:"revoke"},"Copy link revoked.")}>Revoke copy link</Button>}

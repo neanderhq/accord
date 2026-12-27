@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync,readFileSync } from "node:fs";
 import Module from "node:module";
 import { Children,createElement,isValidElement } from "react";
 import { Collapse } from "../components/ui/collapse";
@@ -18,6 +18,12 @@ import { hash, verifier, verifyCode, newToken } from "../server/crypto";
 import { inspectPdf, flatten, syntheticPdf, textPlacement, MAX_BYTES } from "../server/pdf";
 import { boundedBody, body, sameOrigin, file, handled } from "../server/http";
 import { AppError } from "../server/errors";
+import { returnPath,signedInDestination } from "../lib/login-return";
+import { api,readFile,request } from "../lib/client-api";
+import { managedSignInError } from "../lib/managed-auth-client";
+import { envelopeStep,envelopeTab,listFilters,noFilters,openEnvelope,withEnvelope,withEnvelopeStep,withEnvelopeTab,withFilters } from "../lib/envelope-address";
+import { formatCalendarDay,formatMinute,formatMinuteUtc,formatSecondUtc,parseCalendarDay } from "../lib/dates";
+import { counted } from "../lib/utils";
 import { accountMessage, ORIGIN_MESSAGE, recoveryMessage, RequestTimeout, signInMessage, withLoginTimeout } from "../lib/login-feedback";
 import { originTrusted, trustedOrigins } from "../server/origins";
 import { matchesFilters } from "../lib/filters";
@@ -43,7 +49,7 @@ import DeliveryLogSettingsPage from "../app/(workspace)/settings/delivery-log/pa
 import WebhookSettingsPage from "../app/(workspace)/settings/webhook/page";
 import TemplatesSettingsPage from "../app/(workspace)/settings/templates/page";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
-import { envelopePermissions,envelopeStepError,opensEnvelopeDrawer,envelopeForStep,mergeSavedEnvelopeStep,envelopeDraftPayload } from "../lib/envelope-wizard";
+import { envelopePermissions,envelopeStepError,opensEnvelopeDrawer,envelopeForStep,mergeSavedEnvelopeStep,envelopeDraftPayload,envelopeSections,envelopeSectionsFor } from "../lib/envelope-wizard";
 import type { EnvelopeView,RecipientView,WorkspaceView } from "../lib/ui-types";
 import { signingPdfFixture, assertPdfMatchesScreen, assertTypedPdfMatchesScreen, drawnValue } from "./helpers/signing-pdf";
 
@@ -63,7 +69,7 @@ test("markup text inspection follows nested nodes without treating attribute val
 
 test("branded loading shows only the Accord mark and a screen-reader status",()=>{
  const markup=renderToStaticMarkup(createElement(WorkspaceLoader));
- assert.match(markup,/<div class="workspace-loading" role="status">/);
+ assert.match(markup,/<div class="workspace-loading" data-app-loader="" role="status">/);
  assert.equal((markup.match(/<img\b/g)??[]).length,1);
  assert.ok(decodeURIComponent(markup).includes("/product-mark.svg"));
  assert.match(markup,/<img[^>]*alt=""[^>]*aria-hidden="true"[^>]*width="84"[^>]*height="84"/);
@@ -86,6 +92,14 @@ test("only initial workspace bootstrap uses the logo; route and resource waits u
  assert.match(section,/aria-label="Settings navigation"/);assert.match(section,/<h1>Contacts/);assert.match(section,/Loading Contacts/);assert.match(section,/data-slot="skeleton"/);assert.doesNotMatch(section,/workspace-loading/);
 });
 
+test("the workspace marks one page arrival and one highlight per navigation",()=>{
+ const render=(path:string)=>renderToStaticMarkup(createElement(PathnameContext.Provider,{value:path},createElement(Shell,{children:"Page content"})));
+ for(const path of ["/","/envelopes","/team","/settings/contacts"]){
+  const markup=render(path);assert.equal((markup.match(/data-page-enter=""/g)??[]).length,1);assert.match(markup,/data-page-enter="">Page content/);
+  assert.equal((markup.match(/data-slide-mark=""/g)??[]).length,1);assert.equal((markup.match(/<a\b[^>]*aria-current="page"/g)??[]).length,1);
+ }
+});
+
 test("content placeholders shimmer subtly and stop moving for reduced motion",()=>{
  const markup=renderToStaticMarkup(createElement(ContentLoader,{label:"Loading contacts"}));
  assert.match(markup,/role="status" aria-busy="true"/);assert.match(markup,/sr-only">Loading contacts/);assert.match(markup,/aria-hidden="true"/);assert.doesNotMatch(markup,/animate-pulse|<img/);
@@ -104,27 +118,73 @@ test("branded loading yields immediately to content and usable workspace errors"
  assert.match(ready,/Private content/);assert.doesNotMatch(ready,/workspace-loading/);
  for(const loading of [true,false]){
   const signedOut=render(loading,new ApiError("Your session ended.","UNAUTHENTICATED",401));
-  assert.match(signedOut,/Welcome back/);assert.match(signedOut,/href="\/login"/);assert.doesNotMatch(signedOut,/Your session ended\.|Check again/);
+  assert.match(signedOut,/Welcome back/);assert.match(signedOut,/type="password"/);assert.doesNotMatch(signedOut,/Your session ended\.|Check again/);
   const unavailable=render(loading,new ApiError("The database is unavailable.","DATABASE_UNAVAILABLE",503));
   assert.match(unavailable,/The database is unavailable\./);assert.match(unavailable,/>Check again<\/button>/);
   for(const markup of [signedOut,unavailable])assert.doesNotMatch(markup,/workspace-loading|Private content/);
  }
 });
 
-test("signed-out workspace uses the compact login card without errors or private content",()=>{
+test("signed-out workspace opens the sign-in form in place without errors or private content",()=>{
  const workspace:WorkspaceView={company:{id:"fictional-company",name:"Northstar Studio"},role:"admin",userId:"fictional-owner",envelopes:[],verificationOnly:true,developmentLinks:false};
  for(const loading of [true,false])for(const message of ["Sign in to your workspace.","Your session ended."]){
   const markup=renderToStaticMarkup(createElement(PathnameContext.Provider,{value:"/envelopes"},createElement(Shell,{workspace,loading,error:new ApiError(message,"UNAUTHENTICATED",401),children:"Private agreement contents"})));
-  assert.match(markup,/<main class="login-page">/);assert.match(markup,/class="auth-content"/);
-  for(const slot of ["card","card-header","card-description","card-content"])assert.equal((markup.match(new RegExp(`data-slot="${slot}"`,"g"))??[]).length,1);
-  assert.match(markup,/<h1 data-slot="card-title">Welcome back<\/h1>/);assert.equal((markup.match(/<h1\b/g)??[]).length,1);
-  assert.match(markup,/>Sign in to your company workspace\.<\/div>/);
-  const link=markup.match(/<a\b[^>]*>Sign in<\/a>/g)??[];
-  assert.equal(link.length,1);assert.match(link[0],/href="\/login"/);assert.match(link[0],/class="[^"]*\bw-full\b/);
-  assert.match(markup,/class="brand-link auth-brand"/);assert.match(markup,/class="auth-footer"><span>Private documents\. Clear evidence\.<\/span>/);
+  assert.match(markup,/<main data-auth-page="">/);assert.equal((markup.match(/data-auth-card=""/g)??[]).length,1);
+  assert.match(markup,/<h1 id="auth-title" tabindex="-1">Welcome back<\/h1><p>Sign in to your company workspace\.<\/p>/);assert.equal((markup.match(/<h1\b/g)??[]).length,1);
+  assert.match(markup,/<form\b(?=[^>]*data-auth-form="")[^>]*method="post"/);
+  assert.match(markup,/<label for="email">Email address<\/label><input id="email" type="email"/);assert.match(markup,/<label for="password">Password<\/label>/);
+  assert.match(markup,/<input\b[^>]*id="password" type="password"[^>]*><button type="button" data-auth-reveal="" aria-controls="password" aria-label="Show password"><svg\b/);assert.equal((markup.match(/<svg\b/g)??[]).length,1);
+  assert.match(markup,/<button type="button" data-auth-link="">Forgot password\?<\/button>/);
+  assert.match(markup,/<button data-action="primary" aria-busy="false">Sign in<\/button>/);
+  assert.match(markup,/<div data-auth-options=""><button type="button" data-action="secondary">Set up a new company<\/button><button type="button" data-action="secondary">Set up staff sign-in<\/button><\/div>/);
+  assert.match(markup,/<p data-auth-footer="">Private documents\. Clear evidence\.<\/p>/);
   assert.equal(markup.includes(message),false);
-  assert.doesNotMatch(markup,/role="alert"|data-slot="alert|<svg\b|eyebrow|SIGNED OUT|>Workspace setup<|setup-state|Action needed|Check again|administrator|Sign in to access|Sign in to your company<|Private agreement contents|Northstar Studio|app-layout|<aside\b|<nav\b|<button\b/);
+  assert.doesNotMatch(markup,/role="alert"|data-slot="alert|placeholder=|href="\/(?:login|settings)|>Workspace setup<|setup-state|Action needed|Check again|Private agreement contents|Northstar Studio|app-layout|<aside\b|<nav\b/);
  }
+});
+
+test("the sign-in page sends signed-in people on to a safe address and leaves links and ended sessions alone",async()=>{
+ const active=async()=>({userId:"fixture-user"}),ended=async()=>{throw new Error("Sign in to your workspace.");};
+ assert.equal(await signedInDestination({},active),"/");
+ assert.equal(await signedInDestination({returnTo:"/team?view=active#people"},active),"/team?view=active#people");
+ assert.equal(await signedInDestination({returnTo:"/team"},ended),null);
+ for(const link of [{oobCode:"fictional",entry:"setup"},{entry:"setup"},{mode:"verifyEmail",oobCode:"fictional",returnTo:"/team"}])assert.equal(await signedInDestination(link,()=>assert.fail("Links must not check the session")),null);
+ for(const outside of [undefined,"","team",["/team","/settings"],"//example.test","/\\example.test","/.//example.test","/\t/example.test","https://example.test/","javascript:alert(1)","/login","/login/?returnTo=/login","/%2e/login","/api/me"])assert.equal(returnPath(outside),"/",String(outside));
+});
+
+test("an open envelope is a plain id on the list address and counts read naturally",()=>{
+ assert.equal(withEnvelope("https://app.test/envelopes?view=x&tab=activity","one"),"/envelopes?view=x&envelope=one");
+ assert.equal(withEnvelope("https://app.test/?envelope=one&tab=activity",null),"/");
+ assert.equal(withEnvelopeTab("https://app.test/envelopes?envelope=one","activity"),"/envelopes?envelope=one&tab=activity");
+ assert.equal(withEnvelopeTab("https://app.test/envelopes/one?tab=activity","details"),"/envelopes/one");
+ for(const [id,expected] of [["one-2","one-2"],["../manage/backup",null],["a/b",null],["a?b",null],["",null]] as const)assert.equal(openEnvelope(new URLSearchParams({envelope:id})),expected);
+ assert.equal(envelopeTab(new URLSearchParams("tab=activity")),"activity");assert.equal(envelopeTab(new URLSearchParams("tab=other")),"details");assert.equal(openEnvelope(null),null);
+ assert.deepEqual([0,1,2].map(count=>counted(count,"page")),["0 pages","1 page","2 pages"]);
+});
+
+test("the list address carries filters and step but nothing that can name a client, and ignores values it does not know",()=>{
+ const kept={search:"a & b",recipient:"avery@client.test",folder:"Harbor Ltd",tag:"harbor"},filters={...noFilters,...kept,status:"draft",from:"2026-11-01"},href=withFilters("https://app.test/envelopes?envelope=one&tag=old&folder=old&search=old&recipient=old",filters);
+ assert.equal(href,"/envelopes?envelope=one&status=draft&from=2026-11-01");assert.deepEqual(listFilters(new URL(href,"https://app.test").searchParams,kept),filters);
+ assert.deepEqual(listFilters(new URLSearchParams("search=old&recipient=sam&folder=one&tag=two"),kept),{...noFilters,search:"old",recipient:"sam",folder:"one",tag:"two"});
+ assert.equal(withFilters(`https://app.test${href}`,noFilters),"/envelopes?envelope=one");assert.deepEqual(listFilters(null),noFilters);
+ assert.deepEqual(listFilters(new URLSearchParams("status=other&visibility=all&from=2026-02-31&to=soon")),noFilters);
+ assert.equal(withEnvelopeStep("https://app.test/envelopes?envelope=one","fields"),"/envelopes?envelope=one&step=fields");assert.equal(withEnvelope("https://app.test/envelopes?status=draft&envelope=one&step=fields",null),"/envelopes?status=draft");
+ for(const [step,expected] of [["fields","fields"],["toString","details"],["","details"]] as const)assert.equal(envelopeStep(new URLSearchParams({step})),expected);
+});
+
+test("dates read one way and fields accept that form, day first or ISO",()=>{
+ assert.equal(formatCalendarDay("2026-11-27"),"Nov 27, 2026");assert.equal(formatMinuteUtc("2026-11-27T00:15:09.120Z"),"Nov 27, 2026 at 12:15 AM UTC");assert.equal(formatSecondUtc("2026-11-27T00:15:09.120Z"),"Nov 27, 2026, 00:15:09");
+ for(let month=1;month<=12;month++){const day=`2028-${String(month).padStart(2,"0")}-29`;assert.equal(parseCalendarDay(formatCalendarDay(day)),day);}
+ for(const text of ["Nov 27, 2026"," november 27 2026 ","27 Nov 2026"," 27 november 2026 ","2026-11-27"])assert.equal(parseCalendarDay(text),"2026-11-27");
+ for(const text of ["","31 Feb 2026","Feb 31, 2026","Nov 2026","2026-13-01","11/27/2026","27 Nov","27 Foo 2026"])assert.equal(parseCalendarDay(text),"");
+});
+
+test("every screen writes dates through lib/dates",()=>{
+ assert.match(formatMinute("2026-12-10T16:48:25.000Z"),/^Dec 1[01], 2026 at \d{1,2}:\d\d [AP]M$/);
+ const own=/toLocale(Date|Time)String|DateTimeFormat|to(Date|Time|UTC|GMT)String|(?<!\.size)\.toLocaleString|\{[\w.?!]*(_at|[a-z]At)\}/g;
+ for(const old of ["new Date(v.expiresAt).toLocaleString()","date.toLocaleDateString()","<p>{e.created_at}</p>","<p>Expires {view.expiresAt}</p>"])assert.match(old,new RegExp(own.source));
+ const found=["app","components","lib"].flatMap(folder=>readdirSync(folder,{recursive:true,encoding:"utf8"}).map(name=>`${folder}/${name}`)).filter(file=>/\.tsx?$/.test(file)&&file!=="lib/dates.ts").flatMap(file=>(readFileSync(file,"utf8").replace(/dateTime=\{[^}]*\}/g,"").match(own)??[]).map(text=>`${file}: ${text}`));
+ assert.deepEqual(found,[]);
 });
 
 test("non401 workspace errors retain diagnostics, setup guidance and recovery",()=>{
@@ -136,7 +196,7 @@ test("non401 workspace errors retain diagnostics, setup guidance and recovery",(
   assert.match(markup,/role="alert"/);assert.match(markup,/>Action needed<\/div>/);assert.ok(markup.includes(message));
   assert.match(markup,/<a\b[^>]*href="\/settings"[^>]*>View setup steps<\/a>/);assert.match(markup,/>Check again<\/button>/);
   assert.match(markup,/Contact your workspace administrator if you need access or help with setup\./);
-  assert.doesNotMatch(markup,/Welcome back|login-page|href="\/login"|workspace-loading|Private agreement contents/);
+  assert.doesNotMatch(markup,/Welcome back|data-auth-page|href="\/login"|workspace-loading|Private agreement contents/);
  }
 });
 
@@ -332,7 +392,7 @@ test("signed-in empty previews and PDF surrounds match the card surface while th
  for(const selector of [".app-layout :is(.preview-empty,.pdf-frame)",".envelope-drawer :is(.preview-empty,.pdf-frame)"])assert.equal(surfaces.get(selector),"var(--card)");
  assert.equal(surfaces.get(".envelope-wizard-footer"),"var(--background)");
  assert.equal(surfaces.get(".recipient-pill"),"var(--muted)");
- assert.equal(surfaces.get(".login-page"),"var(--auth-background)");assert.equal(surfaces.get(".workspace-loading"),"var(--background)");
+ assert.equal(surfaces.get(".workspace-loading"),"var(--background)");
 });
 
 test("workspace identity is a static muted card with only its name and a rounded-square building icon",()=>{
@@ -556,6 +616,34 @@ test("login requests time out, abort, and preserve completed results and failure
  assert.equal(signal?.aborted,true);
  assert.equal(await withLoginTimeout(async()=>"done",100),"done");
  await assert.rejects(withLoginTimeout(async()=>{throw new Error("failure");},100),/failure/);
+});
+test("a sign-in that times out says so",()=>{assert.match(managedSignInError(new RequestTimeout()),/answer didn.t reach us/);});
+test("requests and sign-in work without the newest browser features",async t=>{
+ const any=Object.getOwnPropertyDescriptor(AbortSignal,"any")!,parse=Object.getOwnPropertyDescriptor(URL,"parse")!;
+ t.after(()=>{Object.defineProperty(AbortSignal,"any",any);Object.defineProperty(URL,"parse",parse);});
+ Reflect.deleteProperty(AbortSignal,"any");Reflect.deleteProperty(URL,"parse");
+ t.mock.method(globalThis,"fetch",async(_path:string,init:RequestInit)=>{
+  if(init.method!=="PUT")return Response.json({ready:true});
+  return new Promise((_,reject)=>init.signal!.addEventListener("abort",()=>reject(new DOMException("Stopped","AbortError"))));
+ });
+ const caller=new AbortController();assert.deepEqual(await api("/fixture",{signal:caller.signal}),{ready:true});
+ const stopped=assert.rejects(api("/fixture",{method:"PUT",signal:caller.signal}),{name:"AbortError"});caller.abort();await stopped;
+ assert.equal(returnPath("/team?view=all"),"/team?view=all");assert.equal(returnPath("//example.test"),"/");
+});
+test("a file may take as long as it keeps arriving, and stops after a silent minute",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]});const settle=()=>new Promise(resolve=>setImmediate(resolve));
+ let send!:ReadableStreamDefaultController<Uint8Array>;
+ t.mock.method(globalThis,"fetch",async(_path:string,init:RequestInit)=>{init.signal!.addEventListener("abort",()=>send.error(new DOMException("Stopped","AbortError")));return new Response(new ReadableStream({start(controller){send=controller;}}));});
+ const slow=request("/file",{},readFile);await settle();
+ for(const part of [1,2,3,4]){t.mock.timers.tick(50_000);send.enqueue(new Uint8Array([part]));await settle();}
+ send.close();assert.deepEqual([...new Uint8Array(await slow)],[1,2,3,4]);
+ const silent=assert.rejects(request("/file",{},readFile),{code:"NO_ANSWER",message:/taking too long to load/});await settle();send.enqueue(new Uint8Array([1]));await settle();t.mock.timers.tick(60_001);await silent;
+});
+test("a gateway error without an answer never says a change failed",async t=>{
+ let body="",status=502;t.mock.method(globalThis,"fetch",async()=>new Response(body,{status}));
+ for(status of [500,502,503,504])for(body of ["","<html>Bad gateway</html>"])await assert.rejects(api("/fixture",{method:"POST"}),{code:"NO_ANSWER",message:/may have been saved/});
+ body=JSON.stringify({error:"The provider refused.",code:"PROVIDER"});await assert.rejects(api("/fixture",{method:"POST"}),{code:"PROVIDER",message:"The provider refused."});
+ body="";status=502;await assert.rejects(api("/fixture"),{code:"REQUEST_FAILED"});
 });
 const field=(v:Partial<Field>={}):Field=>({id:randomUUID(),documentId:randomUUID(),recipientId:randomUUID(),type:"signature",page:0,x:10,y:20,width:150,height:35,required:true,...v});
 test("SHA-256 is calculated from actual bytes and code verifiers are salted",()=>{
@@ -1081,13 +1169,30 @@ test("embedded editor retains owner and role gates and provides inline loading w
   const markup=renderToStaticMarkup(createElement(EnvelopeEditor,{id:envelope.id,workspace,initialEnvelope:envelope,embedded:true}));
   assert.equal(markup.includes("Save draft"),editable);assert.equal(markup.includes("Review &amp; freeze for signing"),editable);
   assert.equal(markup.includes("Sharing"),editable);assert.equal(markup.includes("Reusable template"),editable);
-  assert.match(markup,/1. Documents &amp; details/);assert.match(markup,/2. Recipients &amp; routing/);assert.match(markup,/Activity · UTC/);
+  assert.match(markup,/Documents &amp; details/);assert.match(markup,/Recipients &amp; routing/);assert.match(markup,/Activity · UTC/);
   assert.doesNotMatch(markup,/app-sidebar|workspace-loading|All envelopes|app-layout/);
  }
  const loading=renderToStaticMarkup(createElement(EnvelopeEditor,{id:"fixture-envelope",workspace:drawerWorkspace,embedded:true}));
  assert.match(loading,/role="status" aria-busy="true"/);assert.match(loading,/sr-only">Loading envelope/);assert.doesNotMatch(loading,/workspace-loading|app-layout|app-sidebar/);
  const frozen=renderToStaticMarkup(createElement(EnvelopeEditor,{id:drawerEnvelope.id,workspace:drawerWorkspace,initialEnvelope:{...drawerEnvelope,state:"sent"},embedded:true}));
  assert.doesNotMatch(frozen,/Save draft|Review &amp; freeze for signing/);assert.match(frozen,/Reminders &amp; links|Signing &amp; evidence/);
+});
+
+test("a saved envelope shows one step at a time, opens at any step and keeps every section mounted",()=>{
+ const full={canManage:true,editable:true},sent={canManage:true,editable:false},viewer={canManage:false,editable:false};
+ assert.deepEqual(envelopeSectionsFor("draft",full),["details","recipients","fields","sharing","review"]);
+ assert.deepEqual(envelopeSectionsFor("sent",sent),["details","recipients","signing","sharing"]);
+ for(const state of ["completed","declined","expired","voided"])assert.deepEqual(envelopeSectionsFor(state,sent),["details","recipients","signing","sharing","lifecycle"]);
+ for(const state of ["draft","sent","completed"])assert.deepEqual(envelopeSectionsFor(state,viewer),["details","recipients","signing"]);
+ const render=(state:string,role:WorkspaceView["role"]="admin")=>renderToStaticMarkup(createElement(EnvelopeEditor,{id:drawerEnvelope.id,workspace:{...drawerWorkspace,role},initialEnvelope:{...drawerEnvelope,state},embedded:true}));
+ for(const [state,role,sections] of [["draft","admin",envelopeSectionsFor("draft",full)],["completed","admin",envelopeSectionsFor("completed",sent)],["sent","read-only",envelopeSectionsFor("sent",viewer)]] as const){
+  const markup=render(state,role),steps=markup.match(/<ol class="envelope-steps" aria-label="Envelope steps">(.*?)<\/ol>/)?.[1];assert.ok(steps);
+  assert.deepEqual([...steps.matchAll(/<b>(.*?)<\/b>/g)].map(match=>match[1].replaceAll("&amp;","&")),sections.map(section=>envelopeSections[section]));
+  assert.equal((steps.match(/aria-current="step"/g)??[]).length,1);assert.match(steps,/^<li><button type="button" aria-current="step"/);
+  assert.match(markup,new RegExp(`Step </span>1(?:<!-- -->)? of (?:<!-- -->)?${sections.length}(?!\\d)`));
+  assert.match(markup,/<div><div data-slot="card"[^>]*>.{0,300}?Documents &amp; details/);assert.match(markup,/<div hidden=""><div data-slot="card"[^>]*>.{0,300}?Recipients &amp; routing/);
+ }
+ const draft=render("draft");for(const text of ["Place signing fields","Reusable template","Review your envelope","Completion copy recipient"])assert.ok(draft.includes(text),text);
 });
 
 test("drawer uses one real dialog title with status, default Details and retained inactive Activity; wizard has no activity controls",()=>{

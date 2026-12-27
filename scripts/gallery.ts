@@ -82,7 +82,8 @@ async function requirePdf(page: Page) {
 
 async function captureGallery(origin: string) {
   const browser = await chromium.launch({
-    args: ["--force-color-profile=srgb", "--font-render-hinting=none"],
+    // Repainting only what changed rounds a few corner pixels differently from run to run.
+    args: ["--force-color-profile=srgb", "--font-render-hinting=none", "--disable-partial-raster"],
   });
   try {
     const context = await browser.newContext({
@@ -137,6 +138,8 @@ async function captureGallery(origin: string) {
         if (addresses.some(address => !address.toLowerCase().endsWith(".test"))) {
           throw new Error("Gallery contains a non-fictional email domain");
         }
+        const date = text.match(/\b\d{1,2}\/\d{1,2}\/\d{4}\b/);
+        if (date) throw new Error(`Gallery writes a date the old way: ${date[0]}`);
       });
       const bounds = await content.boundingBox();
       assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= viewport.height,

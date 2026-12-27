@@ -1,9 +1,12 @@
 "use client";
 import { Eye,RefreshCw } from "lucide-react";
+import { formatDay } from "@/lib/dates";
 
 import { useEffect, useState } from "react";
 import Link from "./workspace-link";
 import { api, ErrorNotice } from "./app-kit";
+import { useSavingGuard } from "./navigation-guard";
+import { counted } from "@/lib/utils";
 import { Button } from "./ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 import { Input } from "./ui/input";
@@ -51,8 +54,10 @@ export function BulkSend({templates}: {templates: Template[]}) {
   const allowed = templates.filter(template=>template.roles.length===1);
 
   async function refresh() { setBatches(await api<Batch[]>("/api/manage/bulk-send")); }
-  useEffect(()=>{ void refresh().catch(setError); },[]);
+  // A batch confirmed while the first history was still loading stays listed.
+  useEffect(()=>{ api<Batch[]>("/api/manage/bulk-send").then(next=>setBatches(current=>[...current.filter(batch=>!next.some(row=>row.id===batch.id)),...next])).catch(setError); },[]);
 
+  useSavingGuard(working);
   async function run(action:()=>Promise<void>) {
     setWorking(true); setNotice(""); setError(null);
     try { await action(); }
@@ -75,7 +80,7 @@ export function BulkSend({templates}: {templates: Template[]}) {
       templateId,csv,fingerprint:preview.fingerprint,requestKey,
     })});
     setBatches(current=>[batch,...current.filter(row=>row.id!==batch.id)]);
-    setNotice(`Batch saved. ${batch.entries.length} private envelopes are in delivery history.`);
+    setNotice(`Batch saved. ${counted(batch.entries.length,"private envelope")} added to delivery history.`);
     setPreview(null);
   }
   return <Card className="min-w-0">
@@ -108,7 +113,7 @@ export function BulkSend({templates}: {templates: Template[]}) {
       </form> : <p className="text-sm text-muted-foreground">Needs a template with one signer and a required signature field.</p>}
       <ErrorNotice error={error}/>
       {preview&&<section className="form-stack" aria-label="Roster preview">
-        <p role="status">{preview.rows.length} rows reviewed. {preview.fingerprint?"Ready to confirm.":"Correct the highlighted rows and preview again."}</p>
+        <p role="status">{counted(preview.rows.length,"row")} reviewed. {preview.fingerprint?"Ready to confirm.":"Correct the highlighted rows and preview again."}</p>
         <ul className="divide-y rounded-md border px-3">
           {preview.rows.map(row=><li key={row.row} className="break-words py-2 text-sm">
             <strong>Row {row.row}</strong>{" "}
@@ -125,7 +130,7 @@ export function BulkSend({templates}: {templates: Template[]}) {
         </div>
         {batches.length===0&&<p className="text-sm text-muted-foreground">No batches yet.</p>}
         {batches.map(batch=><details key={batch.id} className="min-w-0 rounded-md border p-3" open={batch.id===batches[0].id}>
-          <summary className="cursor-pointer break-words font-medium">{batch.template_name} · {batch.entries.length} envelopes · {new Date(batch.created_at).toLocaleDateString()}</summary>
+          <summary className="cursor-pointer break-words font-medium">{batch.template_name} · {counted(batch.entries.length,"envelope")} · {formatDay(batch.created_at)}</summary>
           <ul className="mt-2 divide-y">
             {batch.entries.map(entry=><li key={entry.envelope_id} className="break-words py-2 text-sm">
               <Link className="text-primary underline" href={`/envelopes/${entry.envelope_id}`}>{entry.name}</Link>

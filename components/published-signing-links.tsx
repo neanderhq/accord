@@ -3,6 +3,7 @@ import { Link2 } from "lucide-react";
 
 import { useEffect, useState } from "react";
 import { api, ErrorNotice } from "./app-kit";
+import { useNewest,useSavingGuard } from "./navigation-guard";
 import { Button } from "./ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 import { Input } from "./ui/input";
@@ -19,11 +20,12 @@ export function PublishedSigningLinks({templates}:{templates:Template[]}) {
   const [notice,setNotice]=useState("");
   const [error,setError]=useState<Error|null>(null);
   const url="/api/manage/signing-links";
-  useEffect(()=>{api<Publication[]>(url).then(setLinks).catch(setError);},[]);
+  const newest=useNewest();useSavingGuard(busy);
+  useEffect(()=>{const latest=newest();api<Publication[]>(url).then(next=>{if(latest())setLinks(next);}).catch(e=>{if(latest())setError(e);});},[newest]);
   const choices=templates.filter(template=>template.roles.length===1);
   async function change(body:unknown,message:string){
     setBusy(true);setError(null);setNotice("");
-    try{setLinks(await api<Publication[]>(url,{method:"POST",body:JSON.stringify(body)}));setNotice(message);}
+    try{const next=await api<Publication[]>(url,{method:"POST",body:JSON.stringify(body)});newest();setLinks(next);setNotice(message);}
     catch(err){setError(err as Error);}finally{setBusy(false);}
   }
   return <Card><CardHeader><CardTitle>Self-service signing links</CardTitle><p className="card-subtitle">A public link that creates a new envelope for each visitor after they verify their email.</p></CardHeader>
@@ -33,12 +35,12 @@ export function PublishedSigningLinks({templates}:{templates:Template[]}) {
         event.preventDefault();void change({action:"publish",templateId,title},"Signing link published.");
       }}>
         <Label htmlFor="public-template">Signing link template</Label>
-        <select id="public-template" className="min-h-10 w-full rounded-md border bg-background px-3" required value={templateId} onChange={event=>setTemplateId(event.target.value)}>
+        <select id="public-template" className="min-h-10 w-full rounded-md border bg-background px-3" required disabled={busy} value={templateId} onChange={event=>setTemplateId(event.target.value)}>
           <option value="">Choose a template</option>
           {choices.map(template=><option key={template.id} value={template.id}>{template.name}</option>)}
         </select>
         <Label htmlFor="public-title">Public title</Label>
-        <Input id="public-title" required maxLength={120} value={title} onChange={event=>setTitle(event.target.value)}/>
+        <Input id="public-title" disabled={busy} required maxLength={120} value={title} onChange={event=>setTitle(event.target.value)}/>
         <Button disabled={busy||!templateId||!title.trim()}><Link2/>Publish signing link</Button>
       </form>}
       {links.map(link=>{

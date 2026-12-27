@@ -44,6 +44,8 @@ export async function recoverStaff(email:string){
 export function managedSignInError(error:unknown){
   const code=(error as {code?:string}).code;
   if(code&&["auth/invalid-credential","auth/wrong-password","auth/user-not-found","auth/invalid-email","auth/user-disabled"].includes(code))return "Email or password could not be verified. Check your details or reset your password.";
+  if(code==="NO_CONNECTION")return "We couldn’t reach the server. Check your connection and try again.";
+  if(code==="NO_ANSWER"||code==="REQUEST_TIMEOUT")return "The server’s answer didn’t reach us. Check your connection and try again.";
   if(code==="auth/too-many-requests")return "Too many attempts. Wait a moment before trying again.";
   if(code==="auth/weak-password")return "Choose a longer password.";
   return error instanceof Error&&!code?.startsWith("auth/")?error.message:"Managed sign-in is temporarily unavailable.";

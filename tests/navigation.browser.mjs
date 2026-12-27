@@ -48,6 +48,17 @@ export async function navigationFixture(browser,origin,{role="admin",width=1440,
    if(state.mutationStatus!==200)return json(route,{error:"Fictional editor access denied.",code:"MEMBERSHIP_REQUIRED"},state.mutationStatus);
    const body=request.postDataJSON();assert.equal(body.version,envelope.version);state.saves++;Object.assign(envelope,body,{version:envelope.version+1});return json(route,envelope);
   }
+  if(path==="/api/envelopes"&&method==="POST"){
+   const created={...structuredClone(envelope),id:"fixture-draft",title:request.postDataJSON().title};state.envelopes.push(created);return json(route,created);
+  }
+  if(path==="/api/manage/lifecycle"&&method==="POST"){
+   const {envelopeId,action}=request.postDataJSON(),item=state.envelopes.find(e=>e.id===envelopeId),now="2026-12-01T00:00:00Z";
+   if(action==="schedule"){
+    const {reminderDays,retentionDays}=request.postDataJSON();state.schedules=[...(state.schedules??[]),request.postDataJSON()];if(state.failSchedule)return json(route,{error:"Fictional schedule failure."},503);
+    item.lifecycle={reminder_days:3,retention_at:null,...item.lifecycle,...(reminderDays===undefined?{}:{reminder_days:reminderDays}),...(retentionDays===undefined?{}:{retention_at:new Date(Date.now()+retentionDays*86400000).toISOString()})};return json(route,{saved:true});
+   }
+   Object.assign(item,action==="archive"?{archived_at:now}:action==="restore"?{archived_at:null}:{deleted_at:now});return json(route,{});
+  }
   state.blocked.push(`${method} ${path}`);return json(route,{error:"Non-fixture request blocked."},418);
  });
  const page=await context.newPage();page.setDefaultTimeout(12000);page.on("pageerror",error=>state.errors.push(error.message));
@@ -72,16 +83,29 @@ function pass(name){checks.push(name);console.log(`PASS ${name}`);}
 try{
  const f=await fixture(),{page,state}=f;
  const boot=gate();state.gates.set("/api/workspace",boot);
- await page.goto(`${origin}/envelopes`,{waitUntil:"domcontentloaded"});await page.locator(".workspace-loading").waitFor();assert.equal(await page.locator(".app-sidebar").count(),0);boot.release();state.gates.delete("/api/workspace");await f.waitReady();
+ await page.goto(`${origin}/envelopes`,{waitUntil:"domcontentloaded"});await page.locator(".workspace-loading").waitFor();
+ // The logo stays until the workspace is known; the shell never shows placeholder names or counts.
+ await page.waitForTimeout(500);assert.equal(await page.locator(".workspace-loading").count(),1);assert.equal(await page.locator(".app-sidebar").count(),0);
+ // React mounts twice in development and aborts the first read, so count from here.
+ state.maxActive=0;boot.release();state.gates.delete("/api/workspace");await f.waitReady();
  pass("initial document load shows the Accord star until workspace bootstrap finishes");
  await f.remember();const initial=await f.identity(),documentCount=state.documents;
  const slow=gate();state.gates.set("/api/team",slow);state.gates.set("route:/team",slow);
  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("link",{name:"Team",exact:true}).click();
+ // The highlight answers the click while the route itself is still held back.
+ await page.locator('.app-sidebar nav a[aria-label="Team"][aria-current="page"]').waitFor();assert.equal(await page.locator('.app-sidebar [aria-current="page"]').count(),1);assert.ok(page.url().endsWith("/envelopes"));
  await page.locator('main .content-loading [data-slot="skeleton"]').first().waitFor();await f.stable();assert.equal(await page.locator('main [role="status"][aria-busy="true"]').count()>0,true);
  await page.screenshot({path:`${evidence}/desktop-soft-loading.png`});slow.release();state.gates.clear();await page.getByRole("heading",{name:"Team",exact:true}).waitFor();await page.getByText("Team members",{exact:true}).waitFor();await f.stable();
  await page.goBack();await page.getByRole("heading",{name:"Envelopes",exact:true}).waitFor();await f.stable();await page.goForward();await page.getByRole("heading",{name:"Team",exact:true}).waitFor();await f.stable();
  assert.deepEqual(await f.identity(),initial);assert.equal(state.documents,documentCount);assert.ok(state.workspaceReads>=3);assert.equal(state.maxActive,1);
  pass("slow soft routes and back/forward retain shell DOM identity with zero document reloads");
+ const again=gate();await page.goBack();await page.getByRole("heading",{name:"Envelopes",exact:true}).waitFor();state.gates.set("/api/team",again);await page.goForward();
+ await page.getByText("Team members",{exact:true}).waitFor();assert.equal(await page.locator("main .content-loading:not(.content-loading-compact)").count(),0);again.release();state.gates.clear();
+ await page.evaluate(()=>{window.arrivals=0;document.addEventListener("animationstart",event=>{if(event.animationName==="ui-rise")window.arrivals++;},true);});
+ await page.getByRole("navigation",{name:"Main navigation"}).getByRole("link",{name:/Envelopes/}).click();await f.waitReady();await page.waitForFunction(()=>window.arrivals>0&&!document.querySelector("[data-page-enter]").getAnimations({subtree:true}).length);
+ const arrivals=await page.evaluate(()=>window.arrivals);await page.getByLabel("Search envelopes",{exact:true}).fill("Fictional");await page.evaluate(()=>window.dispatchEvent(new Event("focus")));await page.waitForTimeout(300);await f.waitReady();
+ assert.equal(await page.evaluate(()=>window.arrivals),arrivals);
+ pass("known data returns without a loader; pages arrive once and searches or refreshes do not replay it");
  await page.locator(".settings-link").click();await page.getByRole("heading",{name:"Contacts",exact:true}).waitFor();await page.locator(".contacts-panel").waitFor();
  await page.locator(".settings-nav").evaluate(node=>{window.retainedSettingsNav=node;});
  const settingsGate=gate();state.gates.set("/api/manage/settings",settingsGate);
@@ -91,7 +115,7 @@ try{
  state.resourceStatus=503;await page.getByRole("navigation",{name:"Settings navigation"}).getByRole("link",{name:"Contacts",exact:true}).click();await page.getByText("Fictional resource unavailable.",{exact:true}).waitFor();await f.stable();assert.equal(await page.locator(".settings-nav").count(),1);
  state.resourceStatus=200;await page.getByRole("button",{name:"Try again",exact:true}).click();await page.locator(".contacts-panel").waitFor();
  pass("settings keeps its navigation and heading through slow data, errors and local retry");
- await page.getByRole("navigation",{name:"Settings navigation"}).getByRole("link",{name:"Reusable templates",exact:true}).click();await page.getByRole("button",{name:"Use template",exact:true}).click();await page.getByRole("dialog").getByRole("button",{name:"Create envelope",exact:true}).click();await page.getByLabel("Title",{exact:true}).waitFor();assert.ok(page.url().endsWith("/envelopes/fixture-created"));assert.equal(await page.locator(".nav-count").textContent(),"2");await f.stable();assert.equal(state.documents,documentCount);assert.equal((await f.identity()).sentinel,initial.sentinel);
+ await page.getByRole("navigation",{name:"Settings navigation"}).getByRole("link",{name:"Reusable templates",exact:true}).click();await page.getByRole("button",{name:"Use template",exact:true}).click();await page.getByRole("dialog").getByRole("button",{name:"Create envelope",exact:true}).click();await page.getByLabel("Title",{exact:true}).waitFor();assert.ok(page.url().endsWith("/envelopes/fixture-created"));assert.equal(await page.locator(".app-sidebar [data-count-badge]").textContent(),"2");await f.stable();assert.equal(state.documents,documentCount);assert.equal((await f.identity()).sentinel,initial.sentinel);
  pass("template success navigates with the client router and refreshes workspace counts");
  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("link",{name:/Envelopes/}).click();await f.waitReady();
  const envelopeGate=gate();state.gates.set("/api/envelopes/fixture-envelope",envelopeGate);await page.locator('.document-link[href="/envelopes/fixture-envelope"]').click();await page.locator(".envelope-drawer .content-loading").waitFor();await f.stable();envelopeGate.release();state.gates.clear();
@@ -115,9 +139,90 @@ try{
   pass(`${status} invalidates the editor and rejects an older successful workspace response`);
  }
 
+ const signedOut=await fixture();signedOut.state.status=401;await signedOut.page.goto(`${origin}/envelopes/fixture-envelope`);await signedOut.page.getByLabel("Password",{exact:true}).waitFor();
+ assert.equal(new URL(signedOut.page.url()).pathname,"/envelopes/fixture-envelope");assert.equal(await signedOut.page.getByRole("link",{name:"Sign in",exact:true}).count(),0);assert.equal(await signedOut.page.getByRole("button",{name:"Sign in",exact:true}).count(),1);await signedOut.finish();
+ pass("a signed-out deep link shows the sign-in form at the same address");
+
  const roles=await fixture();await roles.start();roles.state.role="sender";await roles.page.evaluate(()=>window.dispatchEvent(new Event("focus")));await roles.page.locator(".user-block small").filter({hasText:"Sender"}).waitFor();assert.equal(await roles.page.getByRole("link",{name:"Create envelope",exact:true}).count(),1);
  const teamReads=roles.state.requests.filter(request=>request==="GET /api/team").length;await roles.page.getByRole("navigation",{name:"Main navigation"}).getByRole("link",{name:"Team",exact:true}).click();await roles.page.getByText("Only company administrators can manage the team.",{exact:true}).waitFor();assert.equal(roles.state.requests.filter(request=>request==="GET /api/team").length,teamReads);await roles.page.locator(".settings-link").click();await roles.page.locator(".contacts-panel").waitFor();assert.equal(await roles.page.getByRole("navigation",{name:"Settings navigation"}).getByRole("link").count(),2);await roles.page.locator(".contacts-panel").getByRole("button",{name:"Add contact",exact:true}).click();await roles.page.getByLabel("Contact name",{exact:true}).fill("Fictional previous company contact");
- roles.state.company="fixture-other-company";roles.state.user="fixture-other-user";roles.state.envelopes=[];await roles.page.evaluate(()=>window.dispatchEvent(new Event("focus")));await roles.page.waitForFunction(()=>document.querySelector(".nav-count")?.textContent==="0");await roles.page.getByLabel("Contact name",{exact:true}).waitFor({state:"detached"});await roles.page.locator(".contacts-panel").getByRole("button",{name:"Add contact",exact:true}).click();await roles.page.getByLabel("Contact name",{exact:true}).waitFor();assert.equal(await roles.page.getByLabel("Contact name",{exact:true}).inputValue(),"");assert.equal(await roles.page.locator(".workspace-loading").count(),0);await roles.finish();pass("fresh roles remove admin controls; identity/company changes discard prior page data");
+ roles.state.company="fixture-other-company";roles.state.user="fixture-other-user";roles.state.envelopes=[];await roles.page.evaluate(()=>window.dispatchEvent(new Event("focus")));await roles.page.waitForFunction(()=>document.querySelector(".app-sidebar [data-count-badge]")?.textContent==="0");await roles.page.getByLabel("Contact name",{exact:true}).waitFor({state:"detached"});await roles.page.locator(".contacts-panel").getByRole("button",{name:"Add contact",exact:true}).click();await roles.page.getByLabel("Contact name",{exact:true}).waitFor();assert.equal(await roles.page.getByLabel("Contact name",{exact:true}).inputValue(),"");assert.equal(await roles.page.locator(".workspace-loading").count(),0);await roles.finish();pass("fresh roles remove admin controls; identity/company changes discard prior page data");
+
+ const failed=await fixture();failed.state.status=503;await failed.page.goto(`${origin}/envelopes`);await failed.page.getByRole("button",{name:"Check again",exact:true}).waitFor();
+ assert.doesNotMatch(await failed.page.locator("body").innerText(),/Team workspace|Member|Your workspace\n|Email delivery is off/);assert.equal(await failed.page.locator("[data-count-badge]").count(),0);assert.equal(await failed.page.getByRole("link",{name:"Envelopes",exact:true}).first().getAttribute("aria-label"),"Envelopes");assert.equal(await failed.page.getByRole("button",{name:"Sign out",exact:true}).count(),1);
+ failed.state.status=200;await failed.page.getByRole("button",{name:"Check again",exact:true}).click();await failed.waitReady();await failed.page.locator(".workspace-card").getByText("Northstar Studio",{exact:true}).waitFor();assert.equal(await failed.page.locator(".app-sidebar [data-count-badge]").textContent(),"1");await failed.finish();
+ pass("a failed first request leaves out the workspace name, role and counts until they are known");
+
+ const address=await fixture(),shared=address.page,opened=shared.locator(".envelope-drawer"),title=opened.getByLabel("Title",{exact:true}),ask=shared.getByRole("alertdialog",{name:"Discard unsaved changes?"}),at=path=>shared.waitForURL(`${origin}${path}`);
+ await address.start();const reads=address.state.documents;await shared.getByLabel("Search envelopes").fill("Fictional");await shared.locator(".document-link").click();await title.waitFor();await at("/envelopes?envelope=fixture-envelope");
+ await shared.goBack();await opened.waitFor({state:"detached"});await at("/envelopes");assert.equal(await shared.getByLabel("Search envelopes").inputValue(),"Fictional");
+ await shared.goForward();await title.waitFor();await opened.getByRole("tab",{name:"Activity",exact:true}).click();await at("/envelopes?envelope=fixture-envelope&tab=activity");assert.equal(address.state.documents,reads);
+ await shared.reload();assert.equal(await opened.getByRole("tab",{name:"Activity",exact:true}).getAttribute("aria-selected"),"true");
+ await opened.getByRole("tab",{name:"Details",exact:true}).click();await at("/envelopes?envelope=fixture-envelope");await title.fill("Fictional unsaved address");
+ for(let i=0;i<2;i++){await shared.evaluate(()=>history.back());await ask.waitFor();await ask.getByRole("button",{name:"Keep editing"}).click();await ask.waitFor({state:"detached"});await at("/envelopes?envelope=fixture-envelope");assert.equal(await title.inputValue(),"Fictional unsaved address");}
+ await shared.evaluate(()=>history.back());await ask.getByRole("button",{name:"Discard changes"}).click();await opened.waitFor({state:"detached"});await at("/envelopes");
+ await shared.goto(`${origin}/?envelope=fixture-envelope`);await title.waitFor();await opened.getByRole("button",{name:"Close",exact:true}).click();await opened.waitFor({state:"detached"});await at("/");
+ await shared.getByRole("link",{name:"Create envelope",exact:true}).click();await at("/?envelope=new");await opened.getByLabel("Envelope title",{exact:true}).fill("Fictional new draft");await opened.evaluate(node=>{window.createDrawer=node;});await opened.getByRole("button",{name:"Continue",exact:true}).click();
+ await opened.getByRole("heading",{name:"Documents & details",exact:true}).waitFor();await at("/?envelope=fixture-draft");assert.equal(await opened.evaluate(node=>window.createDrawer===node),true);
+ await shared.goBack();await opened.waitFor({state:"detached"});await at("/");await address.finish();
+ pass("an open envelope and its Activity tab have an address; reload and Forward restore them, Back closes and still asks before discarding");
+
+ const kept=await fixture(),list=kept.page,search=list.getByLabel("Search envelopes"),chosen=list.getByLabel("Status",{exact:true}),more=list.getByRole("button",{name:/^Additional filters/});
+ Object.assign(kept.state.envelopes[0],{state:"completed",folder:"Harbor Ltd",tags:["harbor"],recipients:[{id:"r1",name:"Avery Morgan",email:"avery@client.test",routing_order:1,status:"signed"}]});const addresses=[];list.on("request",request=>addresses.push(request.url(),request.headers()["next-url"]??"",decodeURIComponent(request.headers()["next-router-state-tree"]??"")));kept.state.envelopes.push({...structuredClone(kept.state.envelopes[0]),id:"fixture-draft",title:"Fictional other draft",state:"draft"});
+ const showing=async()=>{await list.locator(".document-link").first().waitFor();assert.equal(await search.inputValue(),"Fictional");assert.equal(await chosen.innerText(),"Completed");assert.match(await more.getAttribute("aria-label"),/5 applied/);assert.equal(await list.locator(".document-link").count(),1);};
+ const filtered="/envelopes?status=completed&from=2026-11-01&to=2026-11-30",entries=()=>list.evaluate(()=>history.length);
+ await kept.start();const before=await entries();await search.focus();await list.keyboard.type("Fictional");assert.equal(await search.inputValue(),"Fictional");await chosen.click();await list.getByRole("option",{name:"Completed",exact:true}).click();
+ await more.click();const from=list.getByLabel("Created from",{exact:true}),to=list.getByLabel("Created to",{exact:true});await from.fill("31 Feb 2026");await list.getByRole("button",{name:"Apply",exact:true}).click();assert.equal(await from.evaluate(node=>node.validationMessage),"Enter a date like Nov 27, 2026.");
+ await from.fill("1 november 2026");await to.fill("2026-11-30");await to.blur();await list.getByLabel("Recipient",{exact:true}).fill("avery@client.test");for(const [name,value] of [["Folder","Harbor Ltd"],["Tag","harbor"]]){await list.getByRole("combobox",{name,exact:true}).click();await list.getByRole("option",{name:value,exact:true}).click();}assert.deepEqual([await from.inputValue(),await to.inputValue()],["Nov 1, 2026","Nov 30, 2026"]);await list.getByRole("button",{name:"Apply",exact:true}).click();
+ await list.waitForURL(url=>url.pathname+url.search===filtered);assert.equal(await entries(),before);await showing();await list.reload();await showing();
+ await list.locator(".document-link").click();const steps=list.locator(".envelope-drawer");await steps.getByRole("button",{name:"Lifecycle & retention",exact:true}).click();await list.waitForURL(url=>url.searchParams.get("step")==="lifecycle");
+ await list.reload();await steps.getByRole("button",{name:"Edit reminder and retention",exact:true}).waitFor();await steps.getByRole("button",{name:"Close",exact:true}).click();await steps.waitFor({state:"detached"});await list.waitForURL(url=>url.pathname+url.search===filtered);await showing();
+ const menu=list.getByRole("navigation",{name:"Main navigation"});await menu.getByRole("link",{name:"Team",exact:true}).click();await list.getByRole("heading",{name:"Team",exact:true}).waitFor();await list.goBack();await showing();
+ await menu.getByRole("link",{name:/Envelopes/}).click();await list.waitForURL(url=>!url.search);await list.waitForFunction(()=>document.querySelectorAll(".document-link").length===2);assert.equal(await search.inputValue(),"");await list.goBack();await showing();
+ // Nothing that can name a client reaches the address or the server.
+ for(const address of [...addresses,list.url()])assert.ok(!/fictional|avery|client\.test|harbor/i.test(address),`a client in ${address}`);
+ const other=await kept.context.newPage();await other.goto(list.url());await other.locator(".document-link").first().waitFor();assert.equal(await other.getByLabel("Search envelopes").inputValue(),"");assert.match(await other.getByRole("button",{name:/^Additional filters/}).getAttribute("aria-label"),/2 applied/);await other.close();
+ pass("filters and the open step live in the address, search, recipient, folder and tag only in the history entry: reload, Back, Forward and Close bring both back");
+ await list.goto(`${origin}/envelopes?search=Fictional&recipient=avery%40client.test&folder=Harbor+Ltd&tag=harbor&status=completed&from=2026-11-01&to=2026-11-30`);await list.waitForURL(url=>url.pathname+url.search===filtered);await showing();await list.reload();await showing();
+ pass("an older link with a search, recipient, folder and tag still applies them and leaves a clean address");
+ await menu.getByRole("link",{name:/Envelopes/}).click();await list.waitForURL(url=>!url.search);await search.fill("Fictional other");await list.waitForFunction(()=>document.querySelectorAll(".document-link").length===1);await list.reload();await list.locator(".document-link").first().waitFor();assert.equal(await search.inputValue(),"Fictional other");
+ await menu.getByRole("link",{name:/Envelopes/}).click();await list.waitForFunction(()=>document.querySelectorAll(".document-link").length===2);assert.equal(await search.inputValue(),"");
+ await search.fill("Fictional other");kept.state.user="fixture-second-user";await list.reload();await list.locator(".document-link").first().waitFor();assert.equal(await search.inputValue(),"");
+ const folders=async()=>{await list.locator(".document-link").first().waitFor();return await more.getAttribute("aria-label");};
+ await more.click();await list.getByRole("combobox",{name:"Folder",exact:true}).click();await list.getByRole("option",{name:"Harbor Ltd",exact:true}).click();await list.getByRole("button",{name:"Apply",exact:true}).click();assert.match(await folders(),/1 applied/);assert.equal(new URL(list.url()).search,"");await list.reload();assert.match(await folders(),/1 applied/);
+ await menu.getByRole("link",{name:/Envelopes/}).click();await list.waitForFunction(()=>!/applied/.test(document.querySelector('[aria-label^="Additional filters"]').getAttribute("aria-label")));await kept.finish();
+ pass("the page's own link clears what the address leaves out, and another person never gets it back");
+
+ const counts=await fixture();Object.assign(counts.state.envelopes[0],{state:"completed"});counts.state.envelopes.push({...structuredClone(counts.state.envelopes[0]),id:"fixture-second",title:"Fictional second agreement"},{...structuredClone(counts.state.envelopes[0]),id:"fixture-archived",title:"Fictional archived agreement",archived_at:"2026-11-28T00:00:00Z"});
+ const matches=async count=>{await counts.page.waitForFunction(value=>document.querySelector(".app-sidebar [data-count-badge]")?.textContent===value,String(count));assert.equal(await counts.page.locator(".document-link").count(),count);};
+ await counts.start();await matches(2);await counts.page.locator('.document-link[href="/envelopes/fixture-second"]').click();const lifecycle=counts.page.locator(".envelope-drawer");await lifecycle.getByRole("button",{name:"Lifecycle & retention",exact:true}).click();
+ await lifecycle.getByRole("button",{name:"Archive",exact:true}).click();await lifecycle.getByText("Envelope archived.",{exact:true}).waitFor();await matches(1);
+ await lifecycle.getByRole("button",{name:"Restore",exact:true}).click();await lifecycle.getByText("Envelope restored.",{exact:true}).waitFor();await matches(2);
+ await lifecycle.getByRole("button",{name:"Delete",exact:true}).click();await counts.page.getByLabel("Reason (minimum 3 characters)",{exact:true}).fill("Fictional reason");await counts.page.getByRole("button",{name:"Delete envelope",exact:true}).click();await lifecycle.getByText("Restricted deletion recorded.",{exact:true}).waitFor();await matches(1);await counts.finish();
+ pass("the sidebar count matches the active list after archiving, restoring and deleting");
+
+ for(const width of [1440,390]){
+  const f=await fixture({width}),{page,state}=f;Object.assign(state.envelopes[0],{state:"completed"});await f.start();await page.locator(".document-link").click();
+  const drawer=page.locator(".envelope-drawer"),edit=drawer.getByRole("button",{name:"Edit reminder and retention",exact:true}),dialog=page.getByRole("dialog",{name:"Edit reminder and retention",exact:true}),ask=page.getByRole("alertdialog",{name:"Discard unsaved changes?"});
+  const days=dialog.getByLabel("Reminder days",{exact:true}),keep=dialog.getByLabel("Retention days",{exact:true}),save=dialog.getByRole("button",{name:"Save",exact:true}),values=drawer.locator(".envelope-schedule dd");
+  const closed=async()=>{await dialog.waitFor({state:"detached"});assert.equal(await drawer.isVisible(),true);assert.equal(await edit.evaluate(node=>node===document.activeElement),true);};
+  await drawer.getByRole("button",{name:"Lifecycle & retention",exact:true}).click();assert.deepEqual(await values.allInnerTexts(),["After 3 days","Not set"]);assert.equal(await drawer.locator("#reminder-days,#retention-days").count(),0);
+  await edit.click();await days.waitFor();assert.equal(await days.inputValue(),"3");assert.equal(await keep.inputValue(),"");assert.equal(await save.isDisabled(),true);
+  assert.equal(await dialog.evaluate(node=>{const box=node.getBoundingClientRect();return box.left>=0&&box.right<=innerWidth&&box.top>=0&&box.bottom<=innerHeight;}),true);
+  await page.keyboard.press("Escape");await closed();
+  // An Escape right behind the edit, before the page has drawn it, still asks.
+  await edit.click();await days.evaluate(node=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(node,"1");node.dispatchEvent(new Event("input",{bubbles:true}));node.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));});
+  await ask.getByRole("button",{name:"Keep editing"}).click();await ask.waitFor({state:"detached"});assert.equal(await days.inputValue(),"1");
+  for(const leave of [()=>page.keyboard.press("Escape"),()=>dialog.getByRole("button",{name:"Cancel",exact:true}).click(),()=>page.evaluate(()=>history.back())]){await leave();await ask.waitFor();await ask.getByRole("button",{name:"Keep editing"}).click();await ask.waitFor({state:"detached"});assert.equal(await days.inputValue(),"1");}
+  await page.keyboard.press("Escape");await ask.getByRole("button",{name:"Discard changes"}).click();await closed();assert.equal(state.schedules,undefined);
+  await edit.click();assert.equal(await days.inputValue(),"3");await days.fill("31");await save.click();assert.equal(state.schedules,undefined);await days.fill("1");
+  state.failSchedule=true;await save.click();await dialog.getByText("Fictional schedule failure.",{exact:true}).waitFor();assert.equal(await days.inputValue(),"1");
+  state.failSchedule=false;await save.click();await closed();await drawer.getByText("Reminder and retention saved.",{exact:true}).waitFor();assert.deepEqual(await values.allInnerTexts(),["After 1 day","Not set"]);
+  await edit.click();await days.fill("0");await keep.fill("30");await save.click();await closed();const shown=await values.allInnerTexts();assert.equal(shown[0],"Off");assert.match(shown[1],/^\w{3} \d{1,2}, \d{4} at \d{1,2}:\d\d [AP]M UTC$/);
+  // Only the changed setting is sent, so one edit never moves the other.
+  assert.deepEqual(state.schedules.slice(-2).map(({envelopeId,...change})=>change),[{action:"schedule",reminderDays:1},{action:"schedule",reminderDays:0,retentionDays:30}]);
+  await edit.click();assert.equal(await keep.inputValue(),"30");await page.evaluate(()=>history.back());await closed();await page.goBack();await drawer.waitFor({state:"detached"});await f.finish();
+ }
+ pass("reminder and retention show as text and change in a dialog that asks before discarding, keeps failed input and returns focus");
 
  const mobile=await fixture({width:390,reducedMotion:"reduce",role:"read-only"});await mobile.start();assert.equal(await mobile.page.getByRole("link",{name:"Create envelope",exact:true}).count(),0);await mobile.page.getByRole("button",{name:"Toggle menu",exact:true}).click();await mobile.page.locator(".mobile-open .settings-link").click();await mobile.page.getByRole("heading",{name:"Contacts",exact:true}).waitFor();await mobile.page.getByText("Saved contacts",{exact:true}).waitFor();assert.equal(await mobile.page.getByRole("navigation",{name:"Settings navigation"}).getByRole("link").count(),2);assert.equal(await mobile.page.getByRole("button",{name:"Add contact",exact:true}).count(),0);
  const mobileGate=gate();mobile.state.gates.set("/api/manage/templates",mobileGate);await mobile.page.getByRole("navigation",{name:"Settings navigation"}).getByRole("link",{name:"Reusable templates",exact:true}).click();await mobile.page.locator('.settings-content [data-slot="skeleton"]').first().waitFor();assert.equal(await mobile.page.locator('.settings-content [data-slot="skeleton"]').first().evaluate(node=>getComputedStyle(node,"::after").animationName),"none");assert.equal(await mobile.page.locator(".workspace-loading").count(),0);assert.equal(await mobile.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await mobile.page.screenshot({path:`${evidence}/mobile-reduced-motion.png`});mobileGate.release();mobile.state.gates.clear();await mobile.page.getByText("Fixture reusable agreement",{exact:true}).waitFor();await mobile.finish();

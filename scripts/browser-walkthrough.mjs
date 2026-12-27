@@ -274,6 +274,9 @@ await scenario("D3", "Contacts create, edit, delete, template, duplicate import"
   await page.locator("textarea").fill(csv);
   await page.getByRole("button", { name: "Import CSV" }).click();
   await expectText(page, "row errors");
+  // The dialog stays open until the imported contacts are listed.
+  await page.getByRole("dialog").getByRole("button", { name: "Import CSV" }).waitFor();
+  await page.waitForFunction(() => [...document.querySelectorAll('[role="dialog"] button')].every(button => !button.disabled));
   await page.keyboard.press("Escape");
   const remove = page.locator("tr", { hasText: "newimport@client.test" }).getByRole("button", { name: "Remove" });
   await remove.click();
@@ -296,7 +299,7 @@ await scenario("D4", "Template reuse twice and DOCX upload notice", async () => 
     await Promise.all([page.waitForURL(/\/envelopes\//), page.getByRole("button", { name: "Create envelope" }).click()]);
     const id = new URL(page.url()).pathname.split("/").pop();
     created.push(id);
-    await expectText(page, "1. Documents & details");
+    await expectText(page, "Documents & details");
     await page.goto(`${BASE_URL}/settings/templates`);
   }
   state.spare = created[1];
@@ -347,7 +350,7 @@ await scenario("D9", "Draft archive refusal, sender deletion refusal, admin soft
   const spare = await requestJson(page, `/api/envelopes/${state.spare}`);
   const envelope = spare.body;
   await page.goto(`${BASE_URL}/envelopes/${envelope.id}`);
-  await expectText(page, "1. Documents & details");
+  await expectText(page, "Documents & details");
   if (await page.getByRole("button", { name: "Archive", exact: true }).count()) throw new Error("Archive action unexpectedly visible on a draft");
   const archive = await send(page, "POST", "/api/manage/lifecycle", { envelopeId: envelope.id, action: "archive" });
   if (archive.status !== 409) throw new Error(`Draft archive unexpectedly returned ${archive.status}`);
@@ -416,9 +419,6 @@ await scenario("D15", "Terminal recipient state and repeat submit rejected", asy
   const page = state.averyPage;
   await page.reload();
   await page.waitForLoadState("networkidle");
-  await page.locator("#access-code").waitFor({ state: "visible" });
-  await page.fill("#access-code", "Avery-code-123");
-  await page.getByRole("button", { name: /check access/i }).click();
   await page.getByText(/signing is closed/i).first().waitFor({ timeout: TIMEOUT });
   const repeat = await send(page, "POST", `/api/sign/${state.parallelLinks.find(l => l.email === "avery@client.test").path.split("/").pop()}/submit`, { idempotencyKey: crypto.randomUUID(), values: {} }, { "x-access-code": "Avery-code-123" });
   if (repeat.status < 400) throw new Error("Repeat submit unexpectedly succeeded");
@@ -687,6 +687,7 @@ await scenario("K2", "Composer review traps focus and restores the trigger on Es
   const page = sender.page;
   const draft = await envelopeByTitle(sender, "QA walkthrough spare draft 1");
   await page.goto(BASE_URL+"/envelopes/"+draft.id);
+  await page.getByRole("button", {name:"Review", exact:true}).click();
   const trigger = page.getByRole("button", {name:"Review & freeze for signing"});
   await trigger.focus();
   await page.keyboard.press("Enter");

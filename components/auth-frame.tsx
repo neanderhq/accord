@@ -1,13 +1,24 @@
-import type { ReactNode } from "react";
+import type { ReactNode,Ref } from "react";
+import Image from "next/image";
 import Link from "next/link";
-import { AccordBrand } from "./accord-brand";
 
-export function AuthFrame({children,footerLeading}:{children:ReactNode;footerLeading?:ReactNode}) {
- return <main className="login-page">
-  <div className="auth-layout">
-   <Link className="brand-link auth-brand" href="/"><AccordBrand size="large"/></Link>
-   <div className="auth-content">{children}</div>
-   <div className={footerLeading?"auth-footer auth-footer-row":"auth-footer"}>{footerLeading}<span>Private documents. Clear evidence.</span></div>
+// One frame for every signed-out screen. Layout and styles live in app/auth.css.
+export function AuthFrame({title,titleRef,description,options,children}:{title:string;titleRef?:Ref<HTMLHeadingElement>;description?:string;options?:ReactNode;children?:ReactNode}) {
+ return <main data-auth-page="">
+  <div data-auth-column="">
+   <Link data-ui="auth-brand" href="/">
+    <Image data-ui="brand-mark" src="/product-mark.svg" alt="" width={84} height={84} sizes="44px" loading="eager"/>
+    <span data-ui="brand-name">Neander E-Signatures</span>
+   </Link>
+   <section data-auth-card="" aria-labelledby="auth-title">
+    <header data-auth-heading="">
+     <h1 id="auth-title" ref={titleRef} tabIndex={-1}>{title}</h1>
+     {description&&<p>{description}</p>}
+    </header>
+    {children}
+    {options&&<div data-auth-options="">{options}</div>}
+   </section>
+   <p data-auth-footer="">Private documents. Clear evidence.</p>
   </div>
  </main>;
 }

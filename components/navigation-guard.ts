@@ -1,14 +1,42 @@
 "use client";
-import { useLayoutEffect,useRef } from "react";
+import { useCallback,useEffect,useLayoutEffect,useRef } from "react";
 import type { EnvelopeGuard } from "@/lib/envelope-wizard";
 
-// Drawers own their existing discard dialog. Standalone editors also need to
-// protect client links and history traversal, which never fire beforeunload.
+// Asks before Back and Forward, which never fire beforeunload. Refusing keeps the address.
+function useTraversalGuard(allow:()=>boolean,enabled:boolean){
+ const latest=useRef(allow),entry=useRef({url:"",state:null as unknown});
+ useLayoutEffect(()=>{latest.current=allow;});
+ useEffect(()=>{entry.current={url:location.href,state:history.state};});
+ useLayoutEffect(()=>{
+  if(!enabled)return;
+  // Navigation API cancellation runs before the App Router's popstate handler.
+  // Browsers without it, or that refuse to cancel, are put back afterwards.
+  const navigation=(window as Window&{navigation?:EventTarget}).navigation;
+  let asked=false;
+  const traverse=(event:Event)=>{
+   if((event as Event&{navigationType?:string}).navigationType!=="traverse"||!event.cancelable)return;
+   if(latest.current())asked=true;else event.preventDefault();
+  };
+  const pop=(event:PopStateEvent)=>{
+   const allowed=asked||latest.current();asked=false;
+   if(!allowed){event.stopImmediatePropagation();history.pushState(entry.current.state,"",entry.current.url);}
+  };
+  navigation?.addEventListener("navigate",traverse);window.addEventListener("popstate",pop,true);
+  return()=>{navigation?.removeEventListener("navigate",traverse);window.removeEventListener("popstate",pop,true);};
+ },[enabled]);
+}
+
+// The drawer asks with its own discard dialog.
+export function useDrawerNavigationGuard(allow:()=>boolean){useTraversalGuard(allow,true);}
+
+// Standalone editors also need to protect client links.
 export function useStandaloneNavigationGuard(guard:EnvelopeGuard,enabled:boolean){
  const latest=useRef(guard);
  useLayoutEffect(()=>{latest.current=guard;},[guard.dirty,guard.busy]);
+ const allow=()=>!latest.current.busy&&(!latest.current.dirty||window.confirm("Discard unsaved changes? Your saved draft and uploaded documents will remain."));
+ useTraversalGuard(allow,enabled);
  useLayoutEffect(()=>{
-  const allow=()=>!latest.current.busy&&(!latest.current.dirty||window.confirm("Discard unsaved changes? Your saved draft and uploaded documents will remain."));
+  if(!enabled)return;
   const click=(event:MouseEvent)=>{
    if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
    const anchor=(event.target as Element).closest?.("a[href]");
@@ -16,17 +44,28 @@ export function useStandaloneNavigationGuard(guard:EnvelopeGuard,enabled:boolean
    const url=new URL(anchor.href);if(url.href===location.href||url.origin!==location.origin)return;
    if(!allow()){event.preventDefault();event.stopImmediatePropagation();}
   };
-  // Navigation API cancellation runs before the App Router's popstate handler.
-  const navigation=(window as Window&{navigation?:EventTarget}).navigation;
-  const traverse=(event:Event)=>{if((event as Event&{navigationType?:string}).navigationType==="traverse"&&event.cancelable&&!allow())event.preventDefault();};
-  let currentUrl=location.href,currentState=history.state;
-  const remember=()=>{currentUrl=location.href;currentState=history.state;};
-  const pop=(event:PopStateEvent)=>{
-   if(!allow()){event.stopImmediatePropagation();history.pushState(currentState,"",currentUrl);}else remember();
-  };
-  if(enabled)document.addEventListener("click",click,true);
-  if(navigation)navigation.addEventListener("navigate",traverse);
-  else window.addEventListener("popstate",pop,true);
-  return()=>{document.removeEventListener("click",click,true);navigation?.removeEventListener("navigate",traverse);window.removeEventListener("popstate",pop,true);};
+  document.addEventListener("click",click,true);
+  return()=>document.removeEventListener("click",click,true);
  },[enabled]);
+}
+
+// Leaving a page would drop the answer to a save that is still running.
+export function useSavingGuard(saving:boolean){
+ useStandaloneNavigationGuard({dirty:false,busy:saving},saving);useUnloadGuard(saving);
+}
+
+// Reload, closing the tab and leaving the app get the browser's own question.
+export function useUnloadGuard(enabled:boolean){
+ useEffect(()=>{
+  if(!enabled)return;
+  const protect=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue="";};
+  window.addEventListener("beforeunload",protect);
+  return()=>window.removeEventListener("beforeunload",protect);
+ },[enabled]);
+}
+
+// Marks a request as the newest of its kind, so an older answer that arrives late is ignored.
+export function useNewest(){
+ const turn=useRef(0);
+ return useCallback(()=>{const mine=++turn.current;return()=>mine===turn.current;},[]);
 }

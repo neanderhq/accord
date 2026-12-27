@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { formatCalendarMonth, formatSpokenDay } from "@/lib/dates";
 
 const WEEKDAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 const iso = (date: Date) => date.toISOString().slice(0, 10);
@@ -11,7 +12,7 @@ const monthStart = (value: string) => {
 
 /**
  * One month of days for picking a single date, shading the days between `rangeStart` and `rangeEnd`.
- * Dates are YYYY-MM-DD strings in UTC, matching the native date inputs beside it.
+ * Dates are YYYY-MM-DD strings in UTC, matching the date fields beside it.
  */
 export function RangeCalendar({ label, value, rangeStart, rangeEnd, onChange }: { label: string; value: string; rangeStart: string; rangeEnd: string; onChange: (value: string) => void }) {
   const [view, setView] = useState(() => monthStart(value));
@@ -25,7 +26,7 @@ export function RangeCalendar({ label, value, rangeStart, rangeEnd, onChange }: 
   const offset = (view.getUTCDay() + 6) % 7;
   const days = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
   const today = iso(new Date());
-  const title = view.toLocaleDateString(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
+  const title = formatCalendarMonth(iso(view));
   const step = (delta: number) => setView(new Date(Date.UTC(year, month + delta, 1)));
   return (
     <div className="range-calendar" role="group" aria-label={`${label} calendar`}>
@@ -42,7 +43,7 @@ export function RangeCalendar({ label, value, rangeStart, rangeEnd, onChange }: 
           const selected = date === value;
           const inRange = Boolean(rangeStart && rangeEnd && date > rangeStart && date < rangeEnd);
           const className = ["range-calendar-day", selected && "selected", inRange && "in-range", date === today && "today"].filter(Boolean).join(" ");
-          const spoken = new Date(`${date}T00:00:00Z`).toLocaleDateString(undefined, { dateStyle: "long", timeZone: "UTC" });
+          const spoken = formatSpokenDay(date);
           return (
             <button key={date} type="button" className={className} aria-pressed={selected} aria-label={spoken} onClick={() => onChange(selected ? "" : date)}>
               {index + 1}

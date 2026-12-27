@@ -83,7 +83,7 @@ async function filters(page,reduced){
  // Reopening shows the applied values; Clear filters resets them and closes the dropdown.
  await click(toggle);await panel.waitFor();
  assert.equal(await page.getByLabel("Recipient",{exact:true}).inputValue(),"Avery");
- assert.equal(await page.getByLabel("Created from",{exact:true}).inputValue(),"2026-01-01");
+ assert.equal(await page.getByLabel("Created from",{exact:true}).inputValue(),"Jan 1, 2026");
  await page.getByRole("button",{name:"Clear filters",exact:true}).click();
  await panel.waitFor({state:"detached"});
  assert.doesNotMatch(await toggle.textContent(),/\d/);
@@ -132,6 +132,7 @@ async function guards(page,state,reduced){
  release();state.hold=null;await drawer.getByText("Draft saved to the database",{exact:true}).waitFor();
  await page.keyboard.press("Escape");await drawer.waitFor({state:"detached"});await emptyPortals(page);assert.equal(state.saves,1);
  await click(page.locator(".document-link"));await drawer.getByLabel("Title",{exact:true}).fill("Unsaved nested fixture");
+ await drawer.getByRole("button",{name:"Review",exact:true}).click();
  const review=drawer.getByRole("button",{name:"Review & freeze for signing",exact:true}),confirmation=page.getByRole("dialog",{name:"Freeze this envelope for signing?",exact:true});
  // Dispatch at the first DOM appearance, before Radix's passive effects can
  // register the inner layer. Keep the trusted keyboard path below as well.
@@ -159,7 +160,7 @@ async function guards(page,state,reduced){
    await confirmation.evaluate(el=>el.getAnimations().forEach(animation=>animation.finish()));
   }
   await confirmation.waitFor({state:"detached"});
-  assert.equal(await drawer.getByLabel("Title",{exact:true}).inputValue(),"Unsaved nested fixture");
+  assert.equal(await drawer.locator("#envelope-title").inputValue(),"Unsaved nested fixture");
   await page.waitForFunction(()=>document.activeElement?.tagName==="BUTTON"&&document.activeElement.textContent?.includes("Review & freeze for signing"));
   await page.waitForFunction(()=>document.querySelectorAll('[data-slot="dialog-overlay"]').length===1);
   assert.equal(await page.locator('[data-slot="dialog-overlay"]').count(),1);
