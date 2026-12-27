@@ -11,12 +11,19 @@ import { Textarea } from "./ui/textarea";
 import { Checkbox } from "./ui/checkbox";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "./ui/dialog";
+import { useSavingGuard } from "./navigation-guard";
 import { PdfPage } from "./pdf-page";
 import { Downloads } from "./downloads";
 import { CONSENT_TEXT, SigningFieldError, validateValues, type Field } from "@/lib/model";
 import { DRAW_PREFIX } from "@/lib/drawing";
 import { parseDrawing } from "@/lib/drawing";
 import type { DocumentView, OutputView } from "@/lib/ui-types";
+// When the answer never arrives, tell signers how to find out. Sending the same signature again only reads back its result.
+const unconfirmed:Record<string,string>={
+ consent:"We couldn’t confirm that your consent was recorded. Check your connection and try again.",
+ submit:"We couldn’t confirm your signature, but it may have been recorded. Check your connection, then choose “Confirm & sign” again. It can’t be recorded twice.",
+ decline:"We couldn’t confirm this, but your decline may have been recorded. Check your connection, then reload this page to see.",
+};
 type Branding={name:string;color:string;logo:string|null};
 type SigningView={branding:Branding;id:string;title:string;state:string;expiresAt:string;recipient:{id:string;name:string;email:string;consented:boolean};fields:Field[];documents:DocumentView[]};
 function SigningHeader({branding}:{branding?:Branding}){return <header className="signing-header" style={branding?{borderTop:`4px solid ${branding.color ?? "var(--brand-accent)"}`}:undefined}><Link href="/" className="brand-link">{branding?.logo?<span className="brand"><img src={branding.logo} alt="" width="32" height="32"/><span>{branding.name}</span></span>:<AccordBrand name={branding?.name??"Neander E-Signatures"}/>}</Link><span className="text-sm text-muted-foreground">Review and sign on any device</span></header>;}
@@ -55,7 +62,12 @@ export function Signing({token}:{token:string}) {
    void load("", controller.signal);
    return () => controller.abort();
  }, [token]); // Tokens are route-local, never stored in localStorage.
- async function post(action:string,body:unknown){return api<{state:string;consented?:boolean}>(`${base}/${action}`,{method:"POST",headers:activeCode?{"x-access-code":activeCode}:{},body:JSON.stringify(body)});}
+ // The access check also sets busy, but only before there is a document to answer for.
+ useSavingGuard(busy&&!!view);
+ async function post(action:string,body:unknown){
+   try{return await api<{state:string;consented?:boolean}>(`${base}/${action}`,{method:"POST",headers:activeCode?{"x-access-code":activeCode}:{},body:JSON.stringify(body)});}
+   catch(error){throw error instanceof ApiError&&error.code==="NO_ANSWER"?new ApiError(unconfirmed[action]??error.message,error.code,0):error;}
+ }
  async function run(fn:()=>Promise<void>){setBusy(true);setError(null);try{await fn();}catch(e){setError(e as Error);}finally{setBusy(false);}}
  const doc=view?.documents.find(d=>d.id===docId)??view?.documents[0],consented=!!view?.recipient.consented;
  function selectField(field: Field) {

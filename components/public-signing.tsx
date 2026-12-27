@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { AuthFrame } from "./auth-frame";
 import { api, ApiError, ErrorNotice } from "./app-kit";
+import { useSavingGuard } from "./navigation-guard";
 
 const progress:Record<string,string>={
   pending:"Verification email queued. Check your inbox in a moment.",
@@ -58,8 +59,8 @@ export function PublicSigning({id,titleHint}:{id:string;titleHint?:string}) {
       </button>}
     {(title||titleBusy)&&<>
       <form data-auth-form="" onSubmit={event=>{event.preventDefault();void request();}}>
-        <div data-auth-field=""><label htmlFor="public-name">Full name</label><input id="public-name" autoComplete="name" required maxLength={100} value={name} onChange={event=>setName(event.target.value)}/></div>
-        <div data-auth-field=""><label htmlFor="public-email">Email address</label><input id="public-email" type="email" autoComplete="email" required maxLength={200} value={email} onChange={event=>setEmail(event.target.value)}/></div>
+        <div data-auth-field=""><label htmlFor="public-name">Full name</label><input id="public-name" disabled={busy} autoComplete="name" required maxLength={100} value={name} onChange={event=>setName(event.target.value)}/></div>
+        <div data-auth-field=""><label htmlFor="public-email">Email address</label><input id="public-email" disabled={busy} type="email" autoComplete="email" required maxLength={200} value={email} onChange={event=>setEmail(event.target.value)}/></div>
         <button data-action="primary" disabled={busy} aria-busy={busy}>{status==="failed"?"Request another verification email":"Request verification email"}</button>
       </form>
       {status&&<p role="status">{progress[status]}</p>}
@@ -72,13 +73,18 @@ export function PublicSigning({id,titleHint}:{id:string;titleHint?:string}) {
 export function VerifySigning({token}:{token:string}) {
   const [error,setError]=useState<Error|null>(null);
   const [busy,setBusy]=useState(false);
+  const [path,setPath]=useState("");
+  // The link works once and its answer holds the only way into the document, so wait for it here.
+  useSavingGuard(busy&&!path);
+  useEffect(()=>{if(path)location.replace(path);},[path]);
   return <AuthFrame title="Confirm your email" description="Continue to create your private copy and open it for signing. This email link works once and expires after 15 minutes.">
     <button type="button" data-action="primary" disabled={busy} aria-busy={busy} onClick={async()=>{
       setBusy(true);setError(null);
       try {
-        const result=await api<{path:string}>(`/api/public-signing/verify/${token}`,{method:"POST"});
-        location.replace(result.path);
-      }catch(err){setError(err as Error);setBusy(false);}
+        setPath((await api<{path:string}>(`/api/public-signing/verify/${token}`,{method:"POST"})).path);
+      }catch(err){
+        setError(err instanceof ApiError&&err.code==="NO_ANSWER"?new ApiError("We couldn’t confirm that your document opened. Check your connection and try again. If this link was already used, request a new one from the signing page.",err.code,0):err as Error);setBusy(false);
+      }
     }}>{busy?"Opening document…":"Continue to signing"}</button>
     <ErrorNotice error={error}/>
   </AuthFrame>;

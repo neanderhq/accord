@@ -1,5 +1,5 @@
 "use client";
-import { useEffect,useState,type ReactElement,type ReactNode } from "react";
+import { useEffect,useRef,useState,type ReactElement,type ReactNode } from "react";
 import Link from "./workspace-link";
 import { usePathname } from "next/navigation";
 import { settingsSections,settingsHref } from "@/app/settings/sections";
@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Alert,AlertTitle,AlertDescription } from "@/components/ui/alert";
 import { Select,SelectContent,SelectItem,SelectTrigger,SelectValue } from "@/components/ui/select";
-import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Tooltip,TooltipContent,TooltipProvider,TooltipTrigger } from "@/components/ui/tooltip";
 import { isActiveEnvelope,type WorkspaceView } from "@/lib/ui-types";
 import { api,ApiError } from "@/lib/client-api";
@@ -52,6 +52,17 @@ export function Shell({children,workspace=emptyWorkspace,demo=false,loading=fals
    return () => desktop.removeEventListener("change", closeOnDesktop);
  }, []);
  const closeMenu = () => setMobile(false);
+ const signOutSent=useRef(false),signOutButton=useRef<HTMLButtonElement|null>(null),[signingOut,setSigningOut]=useState(false),[signOutFailed,setSignOutFailed]=useState(false),[signOutProblem,setSignOutProblem]=useState({title:"",text:""});
+ async function signOut(){
+   if(signOutSent.current)return;signOutSent.current=true;setSigningOut(true);
+   try{await api("/api/auth/managed",{method:"DELETE"});location.href="/login";}
+   catch(error){
+     signOutSent.current=false;setSigningOut(false);
+     // Without an answer the server may have signed the person out already, so do not promise either.
+     setSignOutProblem((error as ApiError).code==="NO_ANSWER"?{title:"Sign out wasn’t confirmed",text:"The connection was lost, so you may still be signed in. Check your connection and try again."}
+       :{title:"You’re still signed in",text:(error as ApiError).code==="NO_CONNECTION"?"There is no connection. Check it and try signing out again.":"The server couldn’t sign you out. Try again."});setSignOutFailed(true);
+   }
+ }
  const inSettings=(href:string)=>href==="/settings"||href.startsWith("/settings/");
  const settingsActive = inSettings(path),settingsTarget = inSettings(target);
  const settingsSection = settingsSections.find(section=>path===settingsHref(section.id));
@@ -70,7 +81,7 @@ export function Shell({children,workspace=emptyWorkspace,demo=false,loading=fals
  {!mobileMenu&&<SidebarHint label={compact?"Expand sidebar":"Collapse sidebar"}><Button variant="ghost" size="icon" className="sidebar-toggle" data-slot="button" aria-label={compact?"Expand sidebar":"Collapse sidebar"} aria-expanded={!compact} aria-controls="desktop-workspace-navigation" onClick={toggleSidebar}><AccordBrand markOnly className="sidebar-toggle-mark"/><PanelLeftOpen className="sidebar-expand-icon" aria-hidden="true"/><PanelLeftClose className="sidebar-collapse-icon" aria-hidden="true"/></Button></SidebarHint>}</div>
  {known&&<SidebarHint enabled={compact} label={workspaceLabel}><div className="workspace-card" role={compact?"group":undefined} tabIndex={compact?0:undefined} aria-label={compact?workspaceLabel:undefined}><span className="workspace-icon" aria-hidden="true"><Building2 size={16}/></span><span className="workspace-identity"><strong>{companyName}</strong></span></div></SidebarHint>}
  <p className="nav-caption" aria-hidden={compact||undefined}>Workspace</p><nav aria-label="Main navigation">{nav.map(n=>{const active=target===n.href||(n.href==="/envelopes"&&target.startsWith("/envelopes/"));return <SidebarHint key={n.href} enabled={compact} label={n.label==="Envelopes"&&known?`Envelopes · ${activeEnvelopes}`:n.label}><Link onClick={closeMenu} href={n.href} aria-label={n.label==="Envelopes"&&known&&!compact?`Envelopes ${activeEnvelopes}`:n.label} aria-current={active?"page":undefined} className={active?"active":""}><n.icon size={18} aria-hidden="true"/><span className="sidebar-label">{n.label}</span>{" "}{n.label==="Envelopes"&&known&&<CountBadge value={activeEnvelopes}/>}</Link></SidebarHint>;})}</nav>
- <div className="sidebar-bottom"><p className="nav-caption" aria-hidden={compact||undefined}>Manage</p><SidebarHint enabled={compact} label="Settings & integrations"><Link href="/settings" aria-label="Settings & integrations" aria-current={settingsTarget?"page":undefined} className={`settings-link${settingsTarget?" active":""}`} onClick={closeMenu}><Settings size={18} aria-hidden="true"/><span className="sidebar-label">Settings & integrations</span></Link></SidebarHint><div className={`user-block${demo?" user-block-demo":""}`}>{known&&<><InitialsAvatar id={workspace.userId} fallback={demo?"SY":"ME"}/><div className="sidebar-user-copy" aria-hidden={compact||undefined}><strong>{demo?"Synthetic preview":"Your workspace"}</strong><small>{demo?"Display only":roleLabel}</small></div></>}{!demo&&<SidebarHint label="Sign out"><Button variant="ghost" size="icon" data-slot="button" aria-label="Sign out" onClick={async()=>{await api("/api/auth/managed",{method:"DELETE"});location.href="/login";}}><LogOut aria-hidden="true"/></Button></SidebarHint>}</div></div></aside>;
+ <div className="sidebar-bottom"><p className="nav-caption" aria-hidden={compact||undefined}>Manage</p><SidebarHint enabled={compact} label="Settings & integrations"><Link href="/settings" aria-label="Settings & integrations" aria-current={settingsTarget?"page":undefined} className={`settings-link${settingsTarget?" active":""}`} onClick={closeMenu}><Settings size={18} aria-hidden="true"/><span className="sidebar-label">Settings & integrations</span></Link></SidebarHint><div className={`user-block${demo?" user-block-demo":""}`}>{known&&<><InitialsAvatar id={workspace.userId} fallback={demo?"SY":"ME"}/><div className="sidebar-user-copy" aria-hidden={compact||undefined}><strong>{demo?"Synthetic preview":"Your workspace"}</strong><small>{demo?"Display only":roleLabel}</small></div></>}{!demo&&<SidebarHint label="Sign out"><Button variant="ghost" size="icon" data-slot="button" aria-label="Sign out" onClick={event=>{signOutButton.current=event.currentTarget;void signOut();}}><LogOut aria-hidden="true"/></Button></SidebarHint>}</div></div></aside>;
  };
  return <TooltipProvider delayDuration={150}><div className="app-layout" data-sidebar-collapsed={collapsed} data-sidebar-ready={preferenceReady}>{sidebar()}
  <div className="app-main"><header className="topbar"><Dialog open={mobile} onOpenChange={setMobile}>
@@ -83,7 +94,8 @@ export function Shell({children,workspace=emptyWorkspace,demo=false,loading=fals
  </Dialog><span className="breadcrumb">Workspace <span>/</span> {settingsActive?<><Link href="/settings">Settings</Link>{settingsSection&&<><span>/</span><strong>{settingsSection.title}</strong></>}</>:(path.startsWith("/envelopes/")?<><Link href="/envelopes">Envelopes</Link><span>/</span><strong>{path==="/envelopes/new"?"New envelope":"Envelope details"}</strong></>:<strong>{path.startsWith("/envelopes")?"Envelopes":path==="/"?"Overview":path==="/team"?"Team":path.slice(1)}</strong>)}</span><div className="topbar-right"><Button asChild variant="ghost" size="icon"><Link href="/settings" aria-label="Workspace setup"><Settings size={18}/></Link></Button></div></header>
  <main className="content-area" aria-busy={loading||refreshing||routePending}>
  {known&&workspace.verificationOnly&&<div className="email-setup-note" role="status"><Mail size={16} aria-hidden="true"/><p><strong>Email delivery is off.</strong> Signing emails aren’t delivered in this test or email-disabled mode.</p>{workspace.role==="admin"?<Link href="/settings/email-jobs" aria-label="Email setup guide">Setup Guide <ArrowUpRight size={12} aria-hidden="true"/></Link>:<p className="email-setup-hint">Ask your administrator to configure delivery.</p>}</div>}
- {error?<CardSetup error={error} onRetry={refresh}/>:loading?<ContentLoader page/>:<>{refreshing&&<div className="workspace-updating"><ContentLoader page compact label="Updating workspace"/></div>}{refreshError&&<div className="workspace-refresh-error"><ErrorNotice error={refreshError}/><Button variant="outline" onClick={()=>void refresh?.()}>Try again</Button></div>}<div hidden={waiting}><PageEnter page={page}>{children}</PageEnter></div>{waiting&&<div className="route-waiting"><ContentLoader page/></div>}</>}</main><footer className="app-footer"><span>Neander E-Signatures</span><span>Private documents. Clear evidence.</span></footer></div></div></TooltipProvider>;
+ {error?<CardSetup error={error} onRetry={refresh}/>:loading?<ContentLoader page/>:<>{refreshing&&<div className="workspace-updating"><ContentLoader page compact label="Updating workspace"/></div>}{refreshError&&<div className="workspace-refresh-error"><ErrorNotice error={refreshError}/><Button variant="outline" onClick={()=>void refresh?.()}>Try again</Button></div>}<div hidden={waiting}><PageEnter page={page}>{children}</PageEnter></div>{waiting&&<div className="route-waiting"><ContentLoader page/></div>}</>}</main><footer className="app-footer"><span>Neander E-Signatures</span><span>Private documents. Clear evidence.</span></footer></div></div>
+ <Dialog open={signOutFailed} onOpenChange={open=>{if(!signingOut)setSignOutFailed(open);}}><DialogContent className="sm:max-w-md" closeDisabled={signingOut} onCloseAutoFocus={event=>{event.preventDefault();signOutButton.current?.focus();}}><DialogHeader><DialogTitle>{signOutProblem.title}</DialogTitle><DialogDescription role="alert">{signOutProblem.text}</DialogDescription></DialogHeader><DialogFooter><Button variant="outline" disabled={signingOut} onClick={()=>setSignOutFailed(false)}>Cancel</Button><Button disabled={signingOut} onClick={()=>void signOut()}>{signingOut?"Signing out…":"Try again"}</Button></DialogFooter></DialogContent></Dialog></TooltipProvider>;
 }
 // The number is decoration for people who see it; the label carries it for everyone else.
 export function CountBadge({value}:{value:number}){return <span data-count-badge="" aria-hidden="true">{value>99?"99+":value}</span>;}

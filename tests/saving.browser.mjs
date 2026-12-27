@@ -8,7 +8,7 @@ import { navigationFixture } from "./navigation.browser.mjs";
 function gate(){let release;const promise=new Promise(resolve=>{release=resolve;});return {promise,release};}
 const contact={id:"c1",name:"Avery Morgan",email:"avery@client.test"};
 const members=[{id:"m1",user_id:"fixture-owner",name:"Alex Rivera",email:"alex@accord.test",role:"admin",active:true,envelopes:1},{id:"m2",user_id:"u2",name:"Sam Okafor",email:"sam@accord.test",role:"sender",active:true,envelopes:0},{id:"m3",user_id:"u3",name:"Kim Duarte",email:"kim@accord.test",role:"sender",active:true,envelopes:0}];
-const offline="Couldn’t save. Check your connection and try again.";
+const offline="Couldn’t save. Check your connection and try again.",lost="The connection was lost. Your change may have been saved, so check before trying again.";
 const saved=/Your change was saved, but the latest details couldn’t load\./;
 
 export async function runSavingTests({only}={}){
@@ -42,6 +42,11 @@ async function check(name,run,options){
 }
 async function contacts({page,set,start}){set("GET /api/manage/contacts",[contact]);await page.goto(`${origin}/team`);await page.getByText("Team members").waitFor();await page.locator(".settings-link").click();await page.getByRole("button",{name:"Add contact"}).waitFor();void start;}
 async function drawer({page,start}){await start();await page.locator('.document-link[href="/envelopes/fixture-envelope"]').click();const open=page.locator(".envelope-drawer");await open.getByLabel("Title",{exact:true}).waitFor();return open;}
+async function signingAnswers({set},{consented=true}={}){
+ const token="fictional-signing-token";set(`GET /api/sign/${token}`,{branding:{name:"Northstar Studio",color:"#2563eb",logo:null},id:"e1",title:"Fictional agreement",state:"sent",expiresAt:"2026-12-31T00:00:00Z",recipient:{id:"r1",name:"Avery Morgan",email:"avery@client.test",consented},fields:[{id:"f1",documentId:"d1",recipientId:"r1",type:"text",page:0,x:10,y:10,width:100,height:20,required:false}],documents:[{id:"d1",name:"a.pdf",sha256:"0",size:1,geometry:[{x:0,y:0,width:600,height:800}]}]});
+ set(`GET /api/sign/${token}/document`,{error:"Fictional document."},{status:503});return token;
+}
+async function signingPage(f,options){const token=await signingAnswers(f,options);await f.page.goto(`${origin}/sign/${token}`);await f.page.getByRole("heading",{name:"Fictional agreement"}).waitFor();return token;}
 try{
 // ---- Late answers
 await check("contact: locked while saving, then closes itself",async f=>{
@@ -150,9 +155,7 @@ await check("full-page envelope: links and Back wait for the answer",async f=>{
  await page.getByRole("link",{name:"Team",exact:true}).click();await f.back();await page.waitForTimeout(400);assert.equal(page.url(),url);hold.release();await page.getByText("Fictional create failure.").waitFor();assert.equal(await page.getByLabel("Envelope title").inputValue(),"Fictional full page");
 });
 for(const width of [1440,390])await check(`public signing dialogs: aligned, and locked while sending (${width}px)`,async f=>{
- const {page,set}=f,token="fictional-signing-token";
- set(`GET /api/sign/${token}`,{branding:{name:"Northstar Studio",color:"#2563eb",logo:null},id:"e1",title:"Fictional agreement",state:"sent",expiresAt:"2026-12-31T00:00:00Z",recipient:{id:"r1",name:"Avery Morgan",email:"avery@client.test",consented:true},fields:[{id:"f1",documentId:"d1",recipientId:"r1",type:"text",page:0,x:10,y:10,width:100,height:20,required:false}],documents:[{id:"d1",name:"a.pdf",sha256:"0",size:1,geometry:[{x:0,y:0,width:600,height:800}]}]});
- set(`GET /api/sign/${token}/document`,{error:"Fictional document."},{status:503});await page.goto(`${origin}/sign/${token}`);
+ const {page,set}=f,token=await signingPage(f);
  for(const [open,name,leave,act,action] of [["Review & submit signature","Submit your signature?","Review again","Confirm & sign","submit"],["Decline to sign","Decline this envelope?","Keep reviewing","Confirm decline","decline"]]){
   await page.getByRole("button",{name:open}).click();const dialog=page.getByRole("dialog",{name});await dialog.waitFor();if(action==="decline")await dialog.getByLabel("Reason").fill("Fictional reason");await page.waitForTimeout(400);
   const seen=await dialog.evaluate(node=>{const title=getComputedStyle(node.querySelector("[data-slot=dialog-title]").parentElement).textAlign,box=node.getBoundingClientRect(),buttons=[...node.querySelectorAll("[data-slot=dialog-footer] button")].map(button=>({text:button.textContent,...button.getBoundingClientRect().toJSON()}));return {title,box:box.toJSON(),buttons,inside:box.left>=0&&box.right<=innerWidth&&box.bottom<=innerHeight};});
@@ -161,15 +164,53 @@ for(const width of [1440,390])await check(`public signing dialogs: aligned, and 
   for(const button of [leave,"Close"])assert.equal(await dialog.getByRole("button",{name:button,exact:true}).isDisabled(),true);hold.release();await dialog.getByText("Fictional signing failure.").waitFor();await dialog.getByRole("button",{name:leave}).click();await dialog.waitFor({state:"hidden"});
  }
 },{width});
+await check("public signing: leaving waits for the signature, and a lost answer can be checked safely",async f=>{
+ const {page,set}=f,token=await signingPage(f),bodies=[];await page.getByRole("button",{name:"Review & submit signature"}).click();const dialog=page.getByRole("dialog");
+ const hold=gate();set(`POST /api/sign/${token}/submit`,request=>{bodies.push(request.postDataJSON());return {state:"completed"};},{hold});const asked=[];page.on("dialog",box=>{asked.push(box.type());void box.dismiss();});
+ await dialog.getByRole("button",{name:"Confirm & sign"}).click();await page.waitForTimeout(100);await page.reload({timeout:1500}).catch(()=>{});assert.deepEqual(asked,["beforeunload"]);assert.equal(await dialog.count(),1);
+ set(`POST /api/sign/${token}/submit`,"offline");hold.release();await page.getByText("Your signature is recorded").waitFor();assert.equal(bodies.length,1);await page.reload();await page.getByRole("button",{name:"Review & submit signature"}).click();assert.deepEqual(asked,["beforeunload"]);
+ const keys=[];page.on("request",request=>{if(request.url().endsWith("/submit"))keys.push(request.postDataJSON().idempotencyKey);});await dialog.getByRole("button",{name:"Confirm & sign"}).click();await dialog.getByText(/couldn’t confirm your signature, but it may have been recorded/).waitFor();
+ set(`POST /api/sign/${token}/submit`,{state:"completed",idempotent:true});await dialog.getByRole("button",{name:"Confirm & sign"}).click();await page.getByText("Your signature is recorded").waitFor();assert.equal(keys.length,2);assert.equal(keys[0],keys[1]);
+});
+await check("public signing: a lost decline or consent says so, and links wait",async f=>{
+ const {page,set}=f,token=await signingPage(f,{consented:false}),hold=gate();set(`POST /api/sign/${token}/consent`,"offline",{hold});await page.getByRole("checkbox").first().click();await page.getByRole("button",{name:"Confirm consent"}).click();
+ await page.locator(".signing-header a").click();await page.waitForTimeout(400);assert.ok(page.url().endsWith(token),"the page left while consent was being recorded");hold.release();await page.getByText(/couldn’t confirm that your consent was recorded/).waitFor();
+ set(`POST /api/sign/${token}/decline`,"offline");await page.getByRole("button",{name:"Decline to sign"}).click();const dialog=page.getByRole("dialog");await dialog.getByLabel("Reason").fill("Fictional reason");await dialog.getByRole("button",{name:"Confirm decline"}).click();await dialog.getByText(/your decline may have been recorded/).waitFor();
+});
+await check("public signing: the one-time email link waits for its answer",async f=>{
+ const {page,set}=f,path="/start/verify/fictional-verify-token",hold=gate();await signingAnswers(f);set("POST /api/public-signing/verify/fictional-verify-token",{path:"/sign/fictional-signing-token"},{hold});const asked=[];page.on("dialog",box=>{asked.push(box.type());void box.accept();});
+ await page.goto(origin+path);await page.getByRole("button",{name:"Continue to signing"}).click();await page.locator("[data-ui=auth-brand]").click();await page.waitForTimeout(500);assert.equal(new URL(page.url()).pathname,path,"the page left before its answer");
+ hold.release();await page.waitForURL("**/sign/fictional-signing-token");await page.getByRole("heading",{name:"Fictional agreement"}).waitFor();assert.deepEqual(asked,[],"opening the document asked whether to leave");
+});
+await check("public signing: the name and email are locked while they are sent",async f=>{
+ const {page,set}=f,id="11111111-1111-4111-8111-111111111111",hold=gate();set(`GET /api/public-signing/start/${id}`,{title:"Fictional agreement"});set(`POST /api/public-signing/start/${id}`,{status:"pending",receipt:"r1"},{hold});await page.goto(`${origin}/start/${id}`);
+ const name=page.getByLabel("Full name"),email=page.getByLabel("Email address");await name.fill("Avery Morgan");await email.fill("avery@client.test");await page.getByRole("button",{name:"Request verification email"}).click();await page.waitForTimeout(100);for(const field of [name,email])assert.equal(await field.isDisabled(),true);
+ hold.release();await page.getByText("Verification email queued.",{exact:false}).waitFor();assert.equal(await email.isEnabled(),true);assert.equal(await email.inputValue(),"avery@client.test");
+});
 // ---- Lost and late connections
 await check("no connection: signing in says so plainly and keeps the email",async f=>{
  const {page,set,state}=f;state.status=401;set("GET /api/auth/managed","offline");await page.goto(`${origin}/envelopes`);await page.getByLabel(/email/i).fill("alex@accord.test");await page.getByLabel("Password",{exact:true}).fill("fictional-value");await page.getByRole("button",{name:"Sign in",exact:true}).click();
  await page.getByText("We couldn’t reach the server. Check your connection and try again.").waitFor();assert.equal(await page.getByLabel(/email/i).inputValue(),"alex@accord.test");
 });
-await check("no connection: a plain sentence and the text stays",async f=>{
- const {page,set}=f;await contacts(f);set("POST /api/manage/contacts","offline");await page.getByRole("button",{name:"Add contact"}).click();const dialog=page.getByRole("dialog");await dialog.getByLabel("Contact name").fill("Jo Park");await dialog.getByLabel("Contact email").fill("jo@client.test");await dialog.getByRole("button",{name:"Add contact"}).click();
- await dialog.getByText(offline).waitFor();assert.equal(await dialog.getByLabel("Contact name").inputValue(),"Jo Park");assert.equal(await page.getByText("Failed to fetch").count(),0);
+for(const [when,message] of [["before sending",offline],["after sending",lost]])await check(`no connection ${when}: a true sentence and the text stays`,async f=>{
+ const {page,set,context}=f;await contacts(f);set("POST /api/manage/contacts","offline");await page.getByRole("button",{name:"Add contact"}).click();const dialog=page.getByRole("dialog");await dialog.getByLabel("Contact name").fill("Jo Park");await dialog.getByLabel("Contact email").fill("jo@client.test");await context.setOffline(when==="before sending");await dialog.getByRole("button",{name:"Add contact"}).click();
+ await dialog.getByText(message).waitFor();await context.setOffline(false);assert.equal(await dialog.getByLabel("Contact name").inputValue(),"Jo Park");assert.equal(await page.getByText("Failed to fetch").count(),0);
 });
+for(const action of ["send","void"])await check(`connection lost after ${action}: says it may have happened`,async f=>{
+ const {page,set,state}=f;if(action==="void")state.envelopes[0].state="sent";const open=await drawer(f);set(`POST /api/envelopes/fixture-envelope/${action}`,"offline");
+ if(action==="send"){await open.getByRole("button",{name:/Review/}).first().click();await open.getByRole("button",{name:"Review & freeze for signing"}).click();const dialog=page.getByRole("dialog",{name:"Freeze this envelope for signing?"});await dialog.getByRole("button",{name:"Confirm & freeze"}).click();await page.getByText(lost).first().waitFor();}
+ else{await open.getByRole("button",{name:/Signing/}).first().click();await open.getByLabel("Void / reissue").fill("Fictional reason");await open.getByRole("button",{name:"Void and reissue"}).click();await open.getByText(lost).waitFor();}
+ assert.equal(await page.getByText(/Couldn’t save/).count(),0);
+});
+for(const width of [1440,390])await check(`sign out: a failure says whether the person is still signed in (${width}px)`,async f=>{
+ const {page,set,context}=f;await page.goto(`${origin}/team`);await page.getByText("Team members").waitFor();
+ if(width===390)await page.getByRole("button",{name:"Toggle menu"}).click();const out=page.getByRole("button",{name:"Sign out"}).filter({visible:true}),dialog=page.getByRole("dialog",{name:/still signed in|wasn’t confirmed/}),url=page.url();
+ set("DELETE /api/auth/managed","offline");await context.setOffline(true);await out.click();await dialog.getByText("There is no connection. Check it and try signing out again.").waitFor();assert.equal(await dialog.getByRole("heading").innerText(),"You’re still signed in");await context.setOffline(false);
+ await page.waitForTimeout(400);assert.equal(await dialog.evaluate(node=>{const box=node.getBoundingClientRect();return box.left>=0&&box.right<=innerWidth;}),true);if(width===390)for(const button of await dialog.locator("[data-slot=dialog-footer] button").all())assert.ok((await button.boundingBox()).height>=44);
+ const hold=gate();set("DELETE /api/auth/managed","offline",{hold});await dialog.getByRole("button",{name:"Try again"}).click();assert.equal(await dialog.getByRole("button",{name:"Signing out…"}).isDisabled(),true);await page.keyboard.press("Escape");await page.waitForTimeout(300);assert.equal(await dialog.count(),1);hold.release();await dialog.getByText("Sign out wasn’t confirmed").waitFor();
+ set("DELETE /api/auth/managed",{error:"Fictional."},{status:503});await dialog.getByRole("button",{name:"Try again"}).click();await dialog.getByText("The server couldn’t sign you out. Try again.").waitFor();await dialog.getByRole("button",{name:"Cancel"}).click();await dialog.waitFor({state:"hidden"});assert.equal(page.url(),url);
+ await page.waitForFunction(()=>document.activeElement?.getAttribute("aria-label")==="Sign out");set("DELETE /api/auth/managed",{});await out.click();await page.waitForURL("**/login*");
+},{width});
 await check("no connection: pages, downloads and previews say so plainly",async f=>{
  const {page,set,state}=f;Object.assign(state.envelopes[0],{state:"completed",outputs:[{id:"o1",name:"signed.pdf",sha256:"0".repeat(64),size:1,kind:"document"}],documents:[{id:"d1",name:"a.pdf",size:1,geometry:[{x:0,y:0,width:600,height:800}]}]});
  set("GET /api/envelopes/fixture-envelope/outputs","offline");set("GET /api/envelopes/fixture-envelope/documents","offline");const open=await drawer(f);await open.locator(".pdf-frame").getByText("Couldn’t load this. Check your connection and try again.").waitFor();
@@ -188,7 +229,7 @@ await check("no answer: a large upload is given longer",async f=>{
 // ---- Saved, but the refresh after it failed
 await check("saved, refresh failed: the drawer says it was saved",async f=>{
  const {page,set}=f,open=await drawer(f);await open.getByLabel("Title",{exact:true}).fill("Fictional saved title");set("GET /api/workspace","offline");await open.getByRole("button",{name:"Save draft"}).click();await open.getByText("Draft saved to the database").waitFor();await open.getByText(saved).waitFor();
- assert.equal(await open.getByText(offline).count(),0);
+ for(const text of [offline,lost])assert.equal(await open.getByText(text).count(),0);
  assert.equal(await open.locator(".envelope-feedback").evaluate(node=>{const boxes=[...node.children].filter(child=>child.offsetHeight).map(child=>child.getBoundingClientRect());return boxes[1].top-boxes[0].bottom;}),12);
 });
 await check("saved, refresh failed: reminder settings close and say they were saved",async f=>{

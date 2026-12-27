@@ -7,14 +7,15 @@ export function reportWorkspaceAccess(path:string,error:ApiError){
 const answerLimit=60_000,uploadLimit=300_000;
 // Every request goes through here, so a lost connection or a server that never answers reads the same everywhere.
 export async function request<T>(path:string,init:RequestInit,read:(response:Response)=>Promise<T>):Promise<T>{
- const loading=!init.method||init.method==="GET",limit=new AbortController();let late=false;
+ const loading=!init.method||init.method==="GET",offline=typeof navigator!=="undefined"&&navigator.onLine===false,limit=new AbortController();let late=false;
  const timer=setTimeout(()=>{late=true;limit.abort();},init.body instanceof File?uploadLimit:answerLimit);
  try{return await read(await fetch(path,{...init,signal:init.signal?AbortSignal.any([init.signal,limit.signal]):limit.signal}));}
  catch(error){
   if(init.signal?.aborted||error instanceof ApiError)throw error;
-  // The save may have reached the server, so never say it did not.
+  // A save that left the browser may have reached the server, so only one that never left is called unsaved.
   if(late)throw new ApiError(loading?"This is taking too long to load. Check your connection and try again.":"The server took too long to answer. Your change may have been saved, so check before trying again.","NO_ANSWER",0);
-  if(error instanceof TypeError)throw new ApiError(`${loading?"Couldn’t load this.":"Couldn’t save."} Check your connection and try again.`,"NO_CONNECTION",0);
+  if(error instanceof TypeError&&(loading||offline))throw new ApiError(`${loading?"Couldn’t load this.":"Couldn’t save."} Check your connection and try again.`,"NO_CONNECTION",0);
+  if(error instanceof TypeError)throw new ApiError("The connection was lost. Your change may have been saved, so check before trying again.","NO_ANSWER",0);
   throw error;
  }finally{clearTimeout(timer);}
 }
