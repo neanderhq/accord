@@ -160,10 +160,10 @@ test("an open envelope is a plain id on the list address and counts read natural
  assert.deepEqual([0,1,2].map(count=>counted(count,"page")),["0 pages","1 page","2 pages"]);
 });
 
-test("the list address carries filters and step but never typed text, and ignores values it does not know",()=>{
- const typed={search:"a & b",recipient:"avery@client.test"},filters={...noFilters,...typed,status:"draft",from:"2026-11-01"},href=withFilters("https://app.test/envelopes?envelope=one&tag=old&search=old&recipient=old",filters);
- assert.equal(href,"/envelopes?envelope=one&status=draft&from=2026-11-01");assert.deepEqual(listFilters(new URL(href,"https://app.test").searchParams,typed),filters);
- assert.deepEqual(listFilters(new URLSearchParams("search=old&recipient=sam"),typed),{...noFilters,search:"old",recipient:"sam"});
+test("the list address carries filters and step but nothing that can name a client, and ignores values it does not know",()=>{
+ const kept={search:"a & b",recipient:"avery@client.test",folder:"Harbor Ltd",tag:"harbor"},filters={...noFilters,...kept,status:"draft",from:"2026-11-01"},href=withFilters("https://app.test/envelopes?envelope=one&tag=old&folder=old&search=old&recipient=old",filters);
+ assert.equal(href,"/envelopes?envelope=one&status=draft&from=2026-11-01");assert.deepEqual(listFilters(new URL(href,"https://app.test").searchParams,kept),filters);
+ assert.deepEqual(listFilters(new URLSearchParams("search=old&recipient=sam&folder=one&tag=two"),kept),{...noFilters,search:"old",recipient:"sam",folder:"one",tag:"two"});
  assert.equal(withFilters(`https://app.test${href}`,noFilters),"/envelopes?envelope=one");assert.deepEqual(listFilters(null),noFilters);
  assert.deepEqual(listFilters(new URLSearchParams("status=other&visibility=all&from=2026-02-31&to=soon")),noFilters);
  assert.equal(withEnvelopeStep("https://app.test/envelopes?envelope=one","fields"),"/envelopes?envelope=one&step=fields");assert.equal(withEnvelope("https://app.test/envelopes?status=draft&envelope=one&step=fields",null),"/envelopes?status=draft");

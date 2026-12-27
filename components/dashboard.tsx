@@ -18,7 +18,7 @@ import { Popover,PopoverContent,PopoverTrigger } from "./ui/popover";
 import { RangeCalendar } from "./range-calendar";
 import { EnvelopeDrawer } from "./composer";
 import { opensEnvelopeDrawer } from "@/lib/envelope-wizard";
-import { carriesTypedText,keepFilters,listCleared,listFilters,openEnvelope,pushOpenedAddress,replaceAddress,sameFilters,typedText,wasOpenedHere,withEnvelope,type ListFilters } from "@/lib/envelope-address";
+import { carriesPrivateFilters,keepFilters,listCleared,listFilters,openEnvelope,pushOpenedAddress,replaceAddress,sameFilters,keptFilters,wasOpenedHere,withEnvelope,type ListFilters } from "@/lib/envelope-address";
 import { envelopeStates,isActiveEnvelope } from "@/lib/ui-types";
 import { formatDay } from "@/lib/dates";
 import { DateField } from "./date-field";
@@ -45,18 +45,18 @@ type DrawerTarget={kind:"create"}|{kind:"detail";id:string};
 // `address` is what opened the drawer: an envelope, or "new". A saved draft then has its own.
 type Drawer={target:DrawerTarget;address:string;draft?:string;session:number};
 
-export function Dashboard(){const path=usePathname(),overview=path==="/";const {workspace,loading,demo,refresh}=useWorkspace();const list=`${workspace.company.id}:${workspace.userId}:${path}`;const query=useSearchParams(),[filters,setFilters]=useState(()=>listFilters(query,typedText(list))),{search,status,folder,tag,from,to,recipient}=filters,visibility=filters.visibility==="deleted"&&workspace.role!=="admin"?"active":filters.visibility;const [advanced,setAdvanced]=useState(false);const emptyDraft={folder:"all",tag:"all",from:"",to:"",recipient:"all"};const [draft,setDraft]=useState(emptyDraft);const activeFilters=[folder!=="all",tag!=="all",!!from,!!to,recipient!=="all"].filter(Boolean).length;
+export function Dashboard(){const path=usePathname(),overview=path==="/";const {workspace,loading,demo,refresh}=useWorkspace();const list=`${workspace.company.id}:${workspace.userId}:${path}`;const query=useSearchParams(),[filters,setFilters]=useState(()=>listFilters(query,keptFilters(list))),{search,status,folder,tag,from,to,recipient}=filters,visibility=filters.visibility==="deleted"&&workspace.role!=="admin"?"active":filters.visibility;const [advanced,setAdvanced]=useState(false);const emptyDraft={folder:"all",tag:"all",from:"",to:"",recipient:"all"};const [draft,setDraft]=useState(emptyDraft);const activeFilters=[folder!=="all",tag!=="all",!!from,!!to,recipient!=="all"].filter(Boolean).length;
 function openFilters(open:boolean){if(open)setDraft({folder,tag,from,to,recipient});setAdvanced(open);}
 function applyFilters(){filter(draft);setAdvanced(false);}
 function clearFilters(){setDraft(emptyDraft);filter(emptyDraft);setAdvanced(false);}
-// Filters live in the address and typed text in its history entry, so reload and Back bring both back.
+// Filters live in the address, or in its history entry when they can name a client, so reload and Back bring them back.
 function filter(part:Partial<ListFilters>){const next={...filters,...part};setFilters(next);keepFilters(next,list);}
 // Read the bar itself: while someone types, the query can be a letter behind.
 useEffect(()=>{
  const read=()=>{
   if(location.pathname!==path)return;
-  const query=new URLSearchParams(location.search),next=listFilters(query,typedText(list));setFilters(old=>sameFilters(old,next)?old:next);
-  if(carriesTypedText(query))keepFilters(next,list);
+  const query=new URLSearchParams(location.search),next=listFilters(query,keptFilters(list));setFilters(old=>sameFilters(old,next)?old:next);
+  if(carriesPrivateFilters(query))keepFilters(next,list);
  };
  read();window.addEventListener("popstate",read);window.addEventListener(listCleared,read);
  return()=>{window.removeEventListener("popstate",read);window.removeEventListener(listCleared,read);};
