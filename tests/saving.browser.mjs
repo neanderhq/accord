@@ -184,6 +184,10 @@ await check("public signing: the one-time email link waits for its answer",async
  await page.goto(origin+path);await page.getByRole("button",{name:"Continue to signing"}).click();await page.locator("[data-ui=auth-brand]").click();await page.waitForTimeout(500);assert.equal(new URL(page.url()).pathname,path,"the page left before its answer");
  hold.release();await page.waitForURL("**/sign/fictional-signing-token");await page.getByRole("heading",{name:"Fictional agreement"}).waitFor();assert.deepEqual(asked,[],"opening the document asked whether to leave");
 });
+await check("public signing: a lost email link stays unconfirmed while offline",async f=>{
+ const {page,set,context}=f,maybe=page.getByText("We couldn’t confirm that your document opened.",{exact:false}),send=page.getByRole("button",{name:"Continue to signing"});await signingAnswers(f);set("POST /api/public-signing/verify/fictional-verify-token","offline");await page.goto(`${origin}/start/verify/fictional-verify-token`);
+ await send.click();await maybe.waitFor();await context.setOffline(true);await send.click();await page.waitForTimeout(200);await maybe.waitFor();assert.equal(await page.getByText(/Couldn’t save/).count(),0);
+});
 await check("public signing: the name and email are locked while they are sent",async f=>{
  const {page,set}=f,id="11111111-1111-4111-8111-111111111111",hold=gate();set(`GET /api/public-signing/start/${id}`,{title:"Fictional agreement"});set(`POST /api/public-signing/start/${id}`,{status:"pending",receipt:"r1"},{hold});await page.goto(`${origin}/start/${id}`);
  const name=page.getByLabel("Full name"),email=page.getByLabel("Email address");await name.fill("Avery Morgan");await email.fill("avery@client.test");await page.getByRole("button",{name:"Request verification email"}).click();await page.waitForTimeout(100);for(const field of [name,email])assert.equal(await field.isDisabled(),true);
