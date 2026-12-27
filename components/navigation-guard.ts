@@ -1,5 +1,5 @@
 "use client";
-import { useEffect,useLayoutEffect,useRef } from "react";
+import { useCallback,useEffect,useLayoutEffect,useRef } from "react";
 import type { EnvelopeGuard } from "@/lib/envelope-wizard";
 
 // Asks before Back and Forward, which never fire beforeunload. Refusing keeps the address.
@@ -47,4 +47,25 @@ export function useStandaloneNavigationGuard(guard:EnvelopeGuard,enabled:boolean
   document.addEventListener("click",click,true);
   return()=>document.removeEventListener("click",click,true);
  },[enabled]);
+}
+
+// Leaving a page would drop the answer to a save that is still running.
+export function useSavingGuard(saving:boolean){
+ useStandaloneNavigationGuard({dirty:false,busy:saving},saving);useUnloadGuard(saving);
+}
+
+// Reload, closing the tab and leaving the app get the browser's own question.
+export function useUnloadGuard(enabled:boolean){
+ useEffect(()=>{
+  if(!enabled)return;
+  const protect=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue="";};
+  window.addEventListener("beforeunload",protect);
+  return()=>window.removeEventListener("beforeunload",protect);
+ },[enabled]);
+}
+
+// Marks a request as the newest of its kind, so an older answer that arrives late is ignored.
+export function useNewest(){
+ const turn=useRef(0);
+ return useCallback(()=>{const mine=++turn.current;return()=>mine===turn.current;},[]);
 }

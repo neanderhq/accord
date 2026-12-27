@@ -32,7 +32,7 @@ function hsvToHex({ h, s, v }: Hsv): string {
 const clamp = (value: number) => Math.min(1, Math.max(0, value));
 
 /** Swatch button + hex field; the swatch opens a popover with a colour area, hue slider and presets. */
-export function ColorField({ id, label, value, onChange }: { id: string; label: string; value: string | null | undefined; onChange: (hex: string) => void }) {
+export function ColorField({ id, label, value, disabled = false, onChange }: { disabled?: boolean; id: string; label: string; value: string | null | undefined; onChange: (hex: string) => void }) {
   const hex = normalizeHex(value) ?? "#171717";
   const [hsv, setHsv] = useState<Hsv>(() => hexToHsv(hex));
   const [text, setText] = useState(hex);
@@ -67,7 +67,7 @@ export function ColorField({ id, label, value, onChange }: { id: string; label: 
     <div className="color-field">
       <Popover>
         <PopoverTrigger asChild>
-          <button type="button" className="color-swatch" style={{ ["--swatch" as string]: hex }} aria-label={`Choose ${label.toLowerCase()}`} />
+          <button type="button" className="color-swatch" disabled={disabled} style={{ ["--swatch" as string]: hex }} aria-label={`Choose ${label.toLowerCase()}`} />
         </PopoverTrigger>
         <PopoverContent align="start" className="color-popover" aria-label={label}>
           <div
@@ -98,6 +98,7 @@ export function ColorField({ id, label, value, onChange }: { id: string; label: 
       <Input
         id={id}
         className="color-hex"
+        disabled={disabled}
         value={text}
         maxLength={7}
         spellCheck={false}

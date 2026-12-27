@@ -5,6 +5,7 @@ import { formatDay } from "@/lib/dates";
 import { useEffect, useState } from "react";
 import Link from "./workspace-link";
 import { api, ErrorNotice } from "./app-kit";
+import { useSavingGuard } from "./navigation-guard";
 import { counted } from "@/lib/utils";
 import { Button } from "./ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
@@ -53,8 +54,10 @@ export function BulkSend({templates}: {templates: Template[]}) {
   const allowed = templates.filter(template=>template.roles.length===1);
 
   async function refresh() { setBatches(await api<Batch[]>("/api/manage/bulk-send")); }
-  useEffect(()=>{ void refresh().catch(setError); },[]);
+  // A batch confirmed while the first history was still loading stays listed.
+  useEffect(()=>{ api<Batch[]>("/api/manage/bulk-send").then(next=>setBatches(current=>[...current.filter(batch=>!next.some(row=>row.id===batch.id)),...next])).catch(setError); },[]);
 
+  useSavingGuard(working);
   async function run(action:()=>Promise<void>) {
     setWorking(true); setNotice(""); setError(null);
     try { await action(); }

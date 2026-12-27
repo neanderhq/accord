@@ -1,12 +1,12 @@
 "use client";
 import { createContext,useCallback,useContext,useEffect,useRef,useState,type ReactNode } from "react";
 import { usePathname } from "next/navigation";
-import { api,ApiError,workspaceAccessEvent } from "@/lib/client-api";
+import { api,ApiError,savedNotRefreshed,workspaceAccessEvent } from "@/lib/client-api";
 import type { WorkspaceView } from "@/lib/ui-types";
 
 export const emptyWorkspace:WorkspaceView={company:{id:"",name:"Team workspace"},role:"",userId:"",envelopes:[],verificationOnly:true,developmentLinks:false};
 const initialState={workspace:emptyWorkspace,loading:true,refreshing:false,error:null as ApiError|null,refreshError:null as ApiError|null};
-const WorkspaceContext=createContext({...initialState,refresh:async()=>{},retry:async()=>{},demo:false});
+const WorkspaceContext=createContext({...initialState,refresh:async(_saved?:boolean)=>{},retry:async()=>{},demo:false});
 export function useWorkspace(){return useContext(WorkspaceContext);}
 const NavigationContext=createContext({pendingHref:null as string|null,report:(_id:symbol,_href:string,_pending:boolean)=>{}});
 export function useWorkspaceNavigation(){return useContext(NavigationContext);}
@@ -27,7 +27,7 @@ export function WorkspaceProvider({children}:{children:ReactNode}){
  const [state,setState]=useState(initialState),path=usePathname(),lastPath=useRef(path);
  const [navigation,setNavigation]=useState<{id:symbol;href:string}|null>(null);
  const report=useCallback((id:symbol,href:string,isPending:boolean)=>setNavigation(previous=>isPending?{id,href}:previous?.id===id?null:previous),[]);
- const active=useRef(false),revoked=useRef(false),generation=useRef(0),pending=useRef<Promise<void>|null>(null),controller=useRef<AbortController|null>(null),queued=useRef(false);
+ const active=useRef(false),revoked=useRef(false),generation=useRef(0),pending=useRef<Promise<void>|null>(null),controller=useRef<AbortController|null>(null),queued=useRef(false),saved=useRef(false);
  const revalidate=useCallback((afterMutation=false):Promise<void>=>{
   if(!active.current||revoked.current)return Promise.resolve();
   if(pending.current){if(afterMutation)queued.current=true;return pending.current;}
@@ -38,16 +38,18 @@ export function WorkspaceProvider({children}:{children:ReactNode}){
     try{
      const workspace=await api<WorkspaceView>("/api/workspace",{cache:"no-store",signal:controller.current.signal});
      if(!active.current||current!==generation.current)return;
+     if(!queued.current)saved.current=false;
      setState({workspace,loading:false,refreshing:false,error:null,refreshError:null});
     }catch(error){
      if(!active.current||current!==generation.current)return;
-     setState(previous=>({...previous,loading:false,refreshing:false,...(previous.workspace.company.id?{refreshError:error as ApiError}:{error:error as ApiError})}));
+     setState(previous=>({...previous,loading:false,refreshing:false,...(previous.workspace.company.id?{refreshError:saved.current?savedNotRefreshed(error):error as ApiError}:{error:error as ApiError})}));
     }
    }while(queued.current&&active.current&&current===generation.current);
   };
   const promise=work().finally(()=>{if(pending.current===promise)pending.current=null;});pending.current=promise;return promise;
  },[]);
- const refresh=useCallback(()=>revalidate(true),[revalidate]);
+ // After a successful save, a failed refresh says the change is safe.
+ const refresh=useCallback((afterSave=false)=>{if(afterSave)saved.current=true;return revalidate(true);},[revalidate]);
  const retry=useCallback(()=>{revoked.current=false;return revalidate();},[revalidate]);
  useEffect(()=>{
   active.current=true;
