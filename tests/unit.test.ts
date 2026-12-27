@@ -1133,7 +1133,7 @@ test("a saved envelope shows one step at a time, opens at any step and keeps eve
   const markup=render(state,role),steps=markup.match(/<ol class="envelope-steps" aria-label="Envelope steps">(.*?)<\/ol>/)?.[1];assert.ok(steps);
   assert.deepEqual([...steps.matchAll(/<b>(.*?)<\/b>/g)].map(match=>match[1].replaceAll("&amp;","&")),sections.map(section=>envelopeSections[section]));
   assert.equal((steps.match(/aria-current="step"/g)??[]).length,1);assert.match(steps,/^<li><button type="button" aria-current="step"/);
-  assert.match(markup,new RegExp(`Step 1 of ${sections.length}`));
+  assert.match(markup.replace(/<[^>]*>/g,""),new RegExp(`Step 1 of ${sections.length}`));
   assert.match(markup,/<div><div data-slot="card"[^>]*>.{0,300}?Documents &amp; details/);assert.match(markup,/<div hidden=""><div data-slot="card"[^>]*>.{0,300}?Recipients &amp; routing/);
  }
  const draft=render("draft");for(const text of ["Place signing fields","Reusable template","Review your envelope","Completion copy recipient"])assert.ok(draft.includes(text),text);

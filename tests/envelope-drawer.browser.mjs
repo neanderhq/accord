@@ -88,6 +88,9 @@ async function fixtureContext({role="admin",width=1440,height=960,previewDocumen
 
 const step=(drawer,name)=>drawer.getByRole("list",{name:"Envelope steps"}).getByRole("button",{name,exact:true}).click();
 
+// Browsers may write the same colour as rgb() or lab(), so compare the painted pixel.
+const painted=(locator,color)=>locator.evaluate((_,value)=>{const paint=new OffscreenCanvas(1,1).getContext("2d");paint.fillStyle=value;paint.fillRect(0,0,1,1);return [...paint.getImageData(0,0,1,1).data];},color);
+
 async function layout(drawer){
   const result=await drawer.evaluate(el=>{
     const rect=node=>node.getBoundingClientRect(),visible=node=>rect(node).width>0&&rect(node).height>0;
@@ -99,7 +102,7 @@ async function layout(drawer){
     return {labels,gaps,insets,closeBesideSave:!save||save.nextElementSibling===close,headingCount:el.querySelectorAll('[data-slot="dialog-title"]').length,overflow:el.scrollWidth>el.clientWidth,heading:getComputedStyle(el.querySelector(".envelope-heading")).backgroundColor,form:getComputedStyle(el.querySelector(".composer-form")).backgroundColor,stroke:getComputedStyle(el.querySelector(".composer-form")).borderWidth,preview:getComputedStyle(el.querySelector(".pdf-frame,.preview-empty")).backgroundColor};
   });
   assert.equal(result.headingCount,1);assert.equal(result.closeBesideSave,true);assert.equal(result.overflow,false);
-  assert.equal(result.heading,"lab(100 0 0)");assert.equal(result.preview,result.heading);assert.equal(result.form,result.heading);assert.equal(result.stroke,"1px");
+  assert.deepEqual(await painted(drawer,result.heading),[255,255,255,255]);assert.equal(result.preview,result.heading);assert.equal(result.form,result.heading);assert.equal(result.stroke,"1px");
   assert.ok(result.labels.length>=4);assert.deepEqual(result.labels.filter(label=>label.height>label.lineHeight+1||label.overflow),[]);
   assert.ok(result.gaps.every(gap=>gap>=24),JSON.stringify(result.gaps));assert.ok(result.insets.every(inset=>inset===result.insets[0]));
   assert.equal(await drawer.getByRole("button",{name:"Sender preview",exact:true}).getAttribute("data-variant"),"ghost");
@@ -118,7 +121,7 @@ async function previewLayout(drawer,{truncated}={}){
       return {box:rect(trigger),gap:rect(icon).x-rect(value).right,padding:[style.paddingLeft,style.paddingRight],border:style.borderWidth,background:style.backgroundColor,justify:style.justifyContent,truncated:value.scrollWidth>value.clientWidth};
     })};
   });
-  assert.equal(result.position,"absolute");assert.equal(result.background,"lab(100 0 0)");assert.equal(result.overflow,false);
+  assert.equal(result.position,"absolute");assert.deepEqual(await painted(drawer,result.background),[255,255,255,255]);assert.equal(result.overflow,false);
   assert.ok(result.toolbar.y>=result.frame.y&&result.toolbar.bottom<=result.canvas.y,"Selectors must stay in the preview gutter, above PDF content");
   const [document,page]=result.triggers;assert.equal(result.triggers.length,2);
   assert.ok(document.box.x>=result.frame.x&&page.box.right<=result.frame.right);assert.ok(document.box.right+15<=page.box.x);
@@ -166,9 +169,9 @@ try {
   assert.equal(await activity.locator("time").textContent(),"2026-11-27T00:15:00.000Z");assert.equal(await activity.getByText("Alex Rivera",{exact:true}).count(),1);
   await details.screenshot({path:`${evidence}/desktop-activity.png`});
   await details.getByRole("button",{name:"Close",exact:true}).click();
-  const discard=page.getByRole("alertdialog",{name:"Discard unsaved changes?"});await discard.waitFor();await discard.getByRole("button",{name:"Keep editing"}).click();
+  const discard=page.getByRole("alertdialog",{name:"Discard unsaved changes?"});await discard.waitFor();await discard.getByRole("button",{name:"Keep editing"}).click();await page.waitForFunction(()=>document.activeElement?.classList.contains("envelope-close"));
   await details.getByRole("tab",{name:"Details",exact:true}).focus();await page.keyboard.press("ArrowRight");
-  assert.equal(await details.getByRole("tab",{name:"Activity",exact:true}).getAttribute("aria-selected"),"true");
+  await details.getByRole("tab",{name:"Activity",exact:true,selected:true}).waitFor();
   await page.keyboard.press("ArrowLeft");await details.getByLabel("Template name",{exact:true}).waitFor();
   assert.equal(await details.getByLabel("Name",{exact:true}).inputValue(),"Avery retained edit");
   assert.equal(await details.getByLabel("Completion copy email",{exact:true}).inputValue(),"copy@client.test");
@@ -183,8 +186,9 @@ try {
   await discard.waitFor();await discard.getByRole("button",{name:"Keep editing"}).click();
   assert.equal(await details.getByLabel("Title",{exact:true}).inputValue(),"Fixture unsaved title");
   await details.getByRole("button",{name:"Close",exact:true}).click();await discard.getByRole("button",{name:"Discard changes"}).click();await details.waitFor({state:"hidden"});
-  assert.equal(await page.getByRole("textbox",{name:"Search envelopes"}).inputValue(),"Fixture");assert.equal(await page.getByLabel("Recipient",{exact:true}).inputValue(),"Avery");
+  assert.equal(await page.getByRole("textbox",{name:"Search envelopes"}).inputValue(),"Fixture");
   assert.equal(await page.evaluate(()=>document.activeElement?.classList.contains("document-link")),true);
+  await page.getByRole("button",{name:/^Additional filters/}).click();assert.equal(await page.getByLabel("Recipient",{exact:true}).inputValue(),"Avery");await page.keyboard.press("Escape");await page.getByLabel("Recipient",{exact:true}).waitFor({state:"detached"});
   await page.getByRole("link",{name:`Open ${existing.title}`,exact:true}).click();await details.getByLabel("Title",{exact:true}).waitFor();
   await page.keyboard.press("Escape");await details.waitFor({state:"hidden"});
   check("desktop title/Open drawers use 90% width, confirm unsaved dismissal, restore focus and preserve filters");
@@ -240,7 +244,7 @@ try {
   releaseFreeze();state.hold=null;await freeze.waitFor({state:"hidden"});await drawer.getByText("Sent documents, fields, recipients and routing are frozen.",{exact:false}).waitFor();assert.equal(state.sends,1);
   assert.equal(state.created,1);assert.equal(state.uploads,1);assert.equal(await page.evaluate(()=>window.drawerSentinel),"preserve-dashboard");assert.match(page.url(),/\/envelopes\?envelope=[\w-]{36}$/);
   await drawer.getByRole("button",{name:"Close",exact:true}).click();await drawer.waitFor({state:"hidden"});
-  await page.getByLabel("Recipient",{exact:true}).fill("");await page.getByRole("textbox",{name:"Search envelopes"}).fill("Fixture renamed agreement");await page.locator(".document-link").filter({hasText:"Fixture renamed agreement"}).waitFor();
+  await page.getByRole("button",{name:/^Additional filters/}).click();await page.getByRole("button",{name:"Clear filters",exact:true}).click();await page.getByRole("textbox",{name:"Search envelopes"}).fill("Fixture renamed agreement");await page.locator(".document-link").filter({hasText:"Fixture renamed agreement"}).waitFor();
   assert.ok(state.workspaceReads>2);assert.deepEqual(state.blocked,[]);assert.deepEqual(state.errors,[]);
   check("creation keeps one draft/uploads through Back/Continue, blocks invalid/error steps, supports PDF dragging and explicitly confirms signing without reload");
 
@@ -322,7 +326,7 @@ try {
     const notice=view.locator(".notice");assert.equal(await notice.getAttribute("role"),"status");assert.equal(await notice.textContent(),"Unsaved changes");
     assert.equal(await notice.locator("svg.lucide-info").getAttribute("aria-hidden"),"true");
     const info=await notice.evaluate(el=>{const icon=el.querySelector("svg"),text=el.querySelector("span"),style=getComputedStyle(el),paint=new OffscreenCanvas(1,1).getContext("2d");paint.fillStyle=style.backgroundColor;paint.fillRect(0,0,1,1);return {color:style.color,background:[...paint.getImageData(0,0,1,1).data],iconLeft:icon.getBoundingClientRect().right<text.getBoundingClientRect().left};});
-    assert.equal(info.color,"lab(2.75381 0 0)");assert.deepEqual(info.background,[255,255,255,255]);assert.equal(info.iconLeft,true);
+    assert.deepEqual(await painted(notice,info.color),[23,23,23,255]);assert.deepEqual(info.background,[255,255,255,255]);assert.equal(info.iconLeft,true);
     await view.getByRole("button",{name:"Close",exact:true}).click();const discard=p.getByRole("alertdialog",{name:"Discard unsaved changes?"});await discard.getByRole("button",{name:"Keep editing",exact:true}).click();
     let finishSave;controls.state.hold=new Promise(resolve=>{finishSave=resolve;});await view.getByRole("button",{name:"Save draft",exact:true}).click();
     await wait(()=>documentMenu.isDisabled(),"Document selector was not disabled while saving");assert.equal(await pageMenu.isDisabled(),true);assert.equal(await view.getByRole("button",{name:"Close",exact:true}).isDisabled(),true);
