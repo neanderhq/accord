@@ -274,6 +274,9 @@ await scenario("D3", "Contacts create, edit, delete, template, duplicate import"
   await page.locator("textarea").fill(csv);
   await page.getByRole("button", { name: "Import CSV" }).click();
   await expectText(page, "row errors");
+  // The dialog stays open until the imported contacts are listed.
+  await page.getByRole("dialog").getByRole("button", { name: "Import CSV" }).waitFor();
+  await page.waitForFunction(() => [...document.querySelectorAll('[role="dialog"] button')].every(button => !button.disabled));
   await page.keyboard.press("Escape");
   const remove = page.locator("tr", { hasText: "newimport@client.test" }).getByRole("button", { name: "Remove" });
   await remove.click();
@@ -416,9 +419,6 @@ await scenario("D15", "Terminal recipient state and repeat submit rejected", asy
   const page = state.averyPage;
   await page.reload();
   await page.waitForLoadState("networkidle");
-  await page.locator("#access-code").waitFor({ state: "visible" });
-  await page.fill("#access-code", "Avery-code-123");
-  await page.getByRole("button", { name: /check access/i }).click();
   await page.getByText(/signing is closed/i).first().waitFor({ timeout: TIMEOUT });
   const repeat = await send(page, "POST", `/api/sign/${state.parallelLinks.find(l => l.email === "avery@client.test").path.split("/").pop()}/submit`, { idempotencyKey: crypto.randomUUID(), values: {} }, { "x-access-code": "Avery-code-123" });
   if (repeat.status < 400) throw new Error("Repeat submit unexpectedly succeeded");
