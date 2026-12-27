@@ -6,6 +6,7 @@ import { PasswordField } from "./password-field";
 import { api } from "@/lib/client-api";
 import { managedSignInError,recoverStaff,staffProof } from "@/lib/managed-auth-client";
 import { withLoginTimeout } from "@/lib/login-feedback";
+import { parseUrl } from "@/lib/login-return";
 
 export function SignIn({onSignedIn}:{onSignedIn:()=>void}){
   const [email,setEmail]=useState(""),[password,setPassword]=useState("");
@@ -20,7 +21,7 @@ export function SignIn({onSignedIn}:{onSignedIn:()=>void}){
   useEffect(()=>{
     const link=new URL(location.href),code=link.searchParams.get("oobCode");
     if(!code)return;
-    const continuation=URL.parse(link.searchParams.get("continueUrl")??"");
+    const continuation=parseUrl(link.searchParams.get("continueUrl")??"");
     if(link.searchParams.get("entry")!=="setup"&&continuation?.href!==`${link.origin}/login?entry=setup`)return;
     history.replaceState(null,"",link.pathname);
     queueMicrotask(()=>{

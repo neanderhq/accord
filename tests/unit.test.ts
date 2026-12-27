@@ -19,6 +19,8 @@ import { inspectPdf, flatten, syntheticPdf, textPlacement, MAX_BYTES } from "../
 import { boundedBody, body, sameOrigin, file, handled } from "../server/http";
 import { AppError } from "../server/errors";
 import { returnPath,signedInDestination } from "../lib/login-return";
+import { api,readFile,request } from "../lib/client-api";
+import { managedSignInError } from "../lib/managed-auth-client";
 import { envelopeStep,envelopeTab,listFilters,noFilters,openEnvelope,withEnvelope,withEnvelopeStep,withEnvelopeTab,withFilters } from "../lib/envelope-address";
 import { formatCalendarDay,formatMinuteUtc,formatSecondUtc,parseCalendarDay } from "../lib/dates";
 import { counted } from "../lib/utils";
@@ -606,6 +608,34 @@ test("login requests time out, abort, and preserve completed results and failure
  assert.equal(signal?.aborted,true);
  assert.equal(await withLoginTimeout(async()=>"done",100),"done");
  await assert.rejects(withLoginTimeout(async()=>{throw new Error("failure");},100),/failure/);
+});
+test("a sign-in that times out says so",()=>{assert.match(managedSignInError(new RequestTimeout()),/answer didn.t reach us/);});
+test("requests and sign-in work without the newest browser features",async t=>{
+ const any=Object.getOwnPropertyDescriptor(AbortSignal,"any")!,parse=Object.getOwnPropertyDescriptor(URL,"parse")!;
+ t.after(()=>{Object.defineProperty(AbortSignal,"any",any);Object.defineProperty(URL,"parse",parse);});
+ Reflect.deleteProperty(AbortSignal,"any");Reflect.deleteProperty(URL,"parse");
+ t.mock.method(globalThis,"fetch",async(_path:string,init:RequestInit)=>{
+  if(init.method!=="PUT")return Response.json({ready:true});
+  return new Promise((_,reject)=>init.signal!.addEventListener("abort",()=>reject(new DOMException("Stopped","AbortError"))));
+ });
+ const caller=new AbortController();assert.deepEqual(await api("/fixture",{signal:caller.signal}),{ready:true});
+ const stopped=assert.rejects(api("/fixture",{method:"PUT",signal:caller.signal}),{name:"AbortError"});caller.abort();await stopped;
+ assert.equal(returnPath("/team?view=all"),"/team?view=all");assert.equal(returnPath("//example.test"),"/");
+});
+test("a file may take as long as it keeps arriving, and stops after a silent minute",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]});const settle=()=>new Promise(resolve=>setImmediate(resolve));
+ let send!:ReadableStreamDefaultController<Uint8Array>;
+ t.mock.method(globalThis,"fetch",async(_path:string,init:RequestInit)=>{init.signal!.addEventListener("abort",()=>send.error(new DOMException("Stopped","AbortError")));return new Response(new ReadableStream({start(controller){send=controller;}}));});
+ const slow=request("/file",{},readFile);await settle();
+ for(const part of [1,2,3,4]){t.mock.timers.tick(50_000);send.enqueue(new Uint8Array([part]));await settle();}
+ send.close();assert.deepEqual([...new Uint8Array(await slow)],[1,2,3,4]);
+ const silent=assert.rejects(request("/file",{},readFile),{code:"NO_ANSWER",message:/taking too long to load/});await settle();send.enqueue(new Uint8Array([1]));await settle();t.mock.timers.tick(60_001);await silent;
+});
+test("a gateway error without an answer never says a change failed",async t=>{
+ let body="",status=502;t.mock.method(globalThis,"fetch",async()=>new Response(body,{status}));
+ for(status of [502,504])for(body of ["","<html>Bad gateway</html>"])await assert.rejects(api("/fixture",{method:"POST"}),{code:"NO_ANSWER",message:/may have been saved/});
+ body=JSON.stringify({error:"The provider refused.",code:"PROVIDER"});await assert.rejects(api("/fixture",{method:"POST"}),{code:"PROVIDER",message:"The provider refused."});
+ body="";status=502;await assert.rejects(api("/fixture"),{code:"REQUEST_FAILED"});
 });
 const field=(v:Partial<Field>={}):Field=>({id:randomUUID(),documentId:randomUUID(),recipientId:randomUUID(),type:"signature",page:0,x:10,y:20,width:150,height:35,required:true,...v});
 test("SHA-256 is calculated from actual bytes and code verifiers are salted",()=>{

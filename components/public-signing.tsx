@@ -74,6 +74,7 @@ export function VerifySigning({token}:{token:string}) {
   const [error,setError]=useState<Error|null>(null);
   const [busy,setBusy]=useState(false);
   const [path,setPath]=useState("");
+  const [unanswered,setUnanswered]=useState(false);
   // The link works once and its answer holds the only way into the document, so wait for it here.
   useSavingGuard(busy&&!path);
   useEffect(()=>{if(path)location.replace(path);},[path]);
@@ -83,7 +84,9 @@ export function VerifySigning({token}:{token:string}) {
       try {
         setPath((await api<{path:string}>(`/api/public-signing/verify/${token}`,{method:"POST"})).path);
       }catch(err){
-        setError(err instanceof ApiError&&err.code==="NO_ANSWER"?new ApiError("We couldn’t confirm that your document opened. Check your connection and try again. If this link was already used, request a new one from the signing page.",err.code,0):err as Error);setBusy(false);
+        const lost=err instanceof ApiError&&(err.code==="NO_ANSWER"||unanswered&&err.code==="NO_CONNECTION");
+        setUnanswered(lost);
+        setError(lost?new ApiError("We couldn’t confirm that your document opened. Check your connection and try again. If this link was already used, request a new one from the signing page.",err.code,0):err as Error);setBusy(false);
       }
     }}>{busy?"Opening document…":"Continue to signing"}</button>
     <ErrorNotice error={error}/>

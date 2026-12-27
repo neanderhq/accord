@@ -18,8 +18,10 @@ const entry=()=>typeof history==="undefined"?null:history.state as Entry;
 export function wasOpenedHere(){return !!entry()?.envelopeOpened;}
 // Next.js keeps its own values and learns the address only when they are not passed in.
 function entryState(opened:boolean){const privateFilters=entry()?.privateFilters;return {...(opened?{envelopeOpened:true}:{}),...(privateFilters?{privateFilters}:{})};}
-export function replaceAddress(url:string){history.replaceState(entryState(wasOpenedHere()),"",url);}
-export function pushOpenedAddress(url:string){history.pushState(entryState(true),"",url);}
+// Safari refuses after about 100 writes in a short time. The page then carries on, and callers learn it was not kept.
+function write(kind:"pushState"|"replaceState",state:object,url:string){try{history[kind](state,"",url);return true;}catch{return false;}}
+export function replaceAddress(url:string){return write("replaceState",entryState(wasOpenedHere()),url);}
+export function pushOpenedAddress(url:string){return write("pushState",entryState(true),url);}
 
 // The id becomes part of a request path, so only plain ids are read.
 export function openEnvelope(query:Query):string|null{
@@ -67,10 +69,10 @@ export function withFilters(href:string,filters:ListFilters):string{
 export function keptFilters(list:string):Partial<PrivateFilters>{const kept=entry()?.privateFilters;return kept?.list===list?kept:{};}
 export function keepFilters(filters:ListFilters,list:string){
  const {search,recipient,folder,tag}=filters,any=privateNames.some(name=>filters[name]!==noFilters[name]);
- history.replaceState({...entryState(wasOpenedHere()),privateFilters:any?{search,recipient,folder,tag,list}:undefined},"",withFilters(location.href,filters));
+ return write("replaceState",{...entryState(wasOpenedHere()),privateFilters:any?{search,recipient,folder,tag,list}:undefined},withFilters(location.href,filters));
 }
 export function carriesPrivateFilters(query:URLSearchParams){return privateNames.some(name=>query.has(name));}
 
 // Choosing the page's own link clears the list, also when the address stays the same.
 export const listCleared="accord:list-cleared";
-export function clearPrivateFilters(){if(!entry()?.privateFilters)return;history.replaceState({...entryState(wasOpenedHere()),privateFilters:undefined},"",location.href);window.dispatchEvent(new Event(listCleared));}
+export function clearPrivateFilters(){if(!entry()?.privateFilters)return;write("replaceState",{...entryState(wasOpenedHere()),privateFilters:undefined},location.href);window.dispatchEvent(new Event(listCleared));}

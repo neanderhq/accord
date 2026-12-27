@@ -3,8 +3,10 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { PDFDocument } from "pdf-lib";
 import { navigationFixture } from "./navigation.browser.mjs";
 
+async function pdf(){const file=await PDFDocument.create();file.addPage([600,800]).drawText("Fictional agreement");return file.save({useObjectStreams:false});}
 function gate(){let release;const promise=new Promise(resolve=>{release=resolve;});return {promise,release};}
 const contact={id:"c1",name:"Avery Morgan",email:"avery@client.test"};
 const members=[{id:"m1",user_id:"fixture-owner",name:"Alex Rivera",email:"alex@accord.test",role:"admin",active:true,envelopes:1},{id:"m2",user_id:"u2",name:"Sam Okafor",email:"sam@accord.test",role:"sender",active:true,envelopes:0},{id:"m3",user_id:"u3",name:"Kim Duarte",email:"kim@accord.test",role:"sender",active:true,envelopes:0}];
@@ -186,6 +188,58 @@ await check("public signing: the name and email are locked while they are sent",
  const {page,set}=f,id="11111111-1111-4111-8111-111111111111",hold=gate();set(`GET /api/public-signing/start/${id}`,{title:"Fictional agreement"});set(`POST /api/public-signing/start/${id}`,{status:"pending",receipt:"r1"},{hold});await page.goto(`${origin}/start/${id}`);
  const name=page.getByLabel("Full name"),email=page.getByLabel("Email address");await name.fill("Avery Morgan");await email.fill("avery@client.test");await page.getByRole("button",{name:"Request verification email"}).click();await page.waitForTimeout(100);for(const field of [name,email])assert.equal(await field.isDisabled(),true);
  hold.release();await page.getByText("Verification email queued.",{exact:false}).waitFor();assert.equal(await email.isEnabled(),true);assert.equal(await email.inputValue(),"avery@client.test");
+});
+await check("public signing: after a lost signature the fields wait until the server settles it",async f=>{
+ const {page,set,context}=f,token=await signingPage(f),field=page.locator("#value-f1"),open=page.getByRole("button",{name:"Review & submit signature"}),dialog=page.getByRole("dialog"),send=dialog.getByRole("button",{name:"Confirm & sign"}),maybe=/couldn’t confirm your signature, but it may have been recorded/;
+ await field.fill("First value");await open.click();set(`POST /api/sign/${token}/submit`,undefined,{status:504});await send.click();await dialog.getByText(maybe).waitFor();
+ // Nothing that leaves the first attempt open may call it unsaved.
+ await context.setOffline(true);set(`POST /api/sign/${token}/submit`,"offline");await send.click();await page.waitForTimeout(200);await dialog.getByText(maybe).waitFor();await context.setOffline(false);
+ set(`POST /api/sign/${token}/submit`,{error:"Fictional busy server.",code:"BUSY"},{status:503});await send.click();await page.waitForTimeout(200);await dialog.getByText(maybe).waitFor();assert.equal(await page.getByText(/Couldn’t save/).count(),0);
+ await dialog.getByRole("button",{name:"Review again"}).click();await dialog.waitFor({state:"hidden"});assert.equal(await field.isDisabled(),true);assert.equal(await page.getByRole("button",{name:"Decline to sign"}).isDisabled(),true);await page.getByText("Your fields are locked until we know",{exact:false}).waitFor();
+ // The link closed meanwhile.
+ set(`POST /api/sign/${token}/submit`,{error:"Signing is closed for this recipient or envelope.",code:"SIGNING_CLOSED"},{status:410});await open.click();await send.click();await dialog.getByText(/Your signature may have been recorded before it closed/).waitFor();
+ // A refusal that proves nothing was recorded opens the fields again.
+ set(`POST /api/sign/${token}/submit`,{error:"Fictional field problem.",code:"FIELDS_REQUIRED"},{status:400});await send.click();await dialog.getByText("Fictional field problem.").waitFor();await dialog.getByRole("button",{name:"Review again"}).click();await dialog.waitFor({state:"hidden"});assert.equal(await field.isEnabled(),true);
+});
+await check("public signing: a first refusal reads as before, and a lost decline explains a closed link",async f=>{
+ const {page,set,context}=f,token=await signingPage(f),dialog=page.getByRole("dialog"),closed={error:"Signing is closed for this recipient or envelope.",code:"SIGNING_CLOSED"};
+ set(`POST /api/sign/${token}/submit`,closed,{status:410});await page.getByRole("button",{name:"Review & submit signature"}).click();await dialog.getByRole("button",{name:"Confirm & sign"}).click();await dialog.getByText(closed.error).waitFor();await dialog.getByRole("button",{name:"Review again"}).click();await dialog.waitFor({state:"hidden"});
+ await page.getByRole("button",{name:"Decline to sign"}).click();await dialog.getByLabel("Reason").fill("Fictional reason");const send=dialog.getByRole("button",{name:"Confirm decline"});set(`POST /api/sign/${token}/decline`,"offline");await send.click();await dialog.getByText(/your decline may have been recorded/).waitFor();
+ await context.setOffline(true);await send.click();await page.waitForTimeout(200);await dialog.getByText(/your decline may have been recorded/).waitFor();await context.setOffline(false);set(`POST /api/sign/${token}/decline`,closed,{status:410});await send.click();await dialog.getByText(/Your decline may have been recorded\. Ask the sender/).waitFor();
+});
+await check("documents: a slow one keeps loading, a silent one stops",async f=>{
+ const {page}=f,bytes=[...await pdf()];await page.clock.install();
+ await page.addInitScript(()=>{const real=window.fetch;window.fetch=(path,init)=>{if(!String(path).includes("/document?"))return real(path,init);window.opened=(window.opened??0)+1;return Promise.resolve(new Response(new ReadableStream({start(controller){window.part=controller;init.signal.addEventListener("abort",()=>{try{controller.error(new DOMException("Stopped","AbortError"));}catch{}});}})));};});
+ await signingPage(f);await page.waitForFunction(()=>window.part);const frame=page.locator(".pdf-frame"),size=Math.ceil(bytes.length/4);
+ for(let part=0;part<4;part++){await page.clock.fastForward(50000);await page.evaluate(values=>window.part.enqueue(new Uint8Array(values)),bytes.slice(part*size,(part+1)*size));await page.waitForTimeout(50);}
+ assert.equal(await frame.getByRole("alert").count(),0);await page.evaluate(()=>window.part.close());await page.waitForFunction(()=>document.querySelector(".pdf-frame canvas").width>500);await page.locator('.pdf-frame[aria-busy="false"]').waitFor();
+ await page.reload();await page.waitForFunction(()=>window.part);await page.evaluate(()=>window.part.enqueue(new Uint8Array([1])));await page.waitForTimeout(50);await page.clock.fastForward(61000);await frame.getByText("This is taking too long to load.",{exact:false}).waitFor();
+});
+// ---- A closing dialog
+for(const [name,prepare] of [
+ ["schedule",async({page},open)=>{await open.getByRole("button",{name:/Lifecycle/}).click();await open.getByRole("button",{name:"Edit reminder and retention"}).click();const dialog=page.getByRole("dialog",{name:"Edit reminder and retention"});await dialog.getByLabel("Retention days").fill("90");return [dialog,"Save","POST /api/manage/lifecycle"];}],
+ ["delete",async({page},open)=>{await open.getByRole("button",{name:/Lifecycle/}).click();await open.getByRole("button",{name:"Delete",exact:true}).click();const dialog=page.getByRole("dialog",{name:"Delete this envelope?"});await dialog.getByLabel(/Reason/).fill("Fictional reason");return [dialog,"Delete envelope","POST /api/manage/lifecycle"];}],
+ ["freeze",async({page,set},open)=>{await open.getByRole("button",{name:/Review/}).first().click();await open.getByRole("button",{name:"Review & freeze for signing"}).click();set("POST /api/envelopes/fixture-envelope/send",{});return [page.getByRole("dialog",{name:"Freeze this envelope for signing?"}),"Confirm & freeze","POST /api/envelopes/fixture-envelope/send"];}],
+])await check(`closing dialog: a second click or Enter does not send ${name} again`,async f=>{
+ const {page,state,sent}=f;if(name!=="freeze")state.envelopes[0].state="completed";const open=await drawer(f),[dialog,button,key]=await prepare(f,open);await page.waitForTimeout(400);
+ // Press again on every frame while the dialog is on its way out.
+ await dialog.evaluate((node,label)=>{const action=[...node.querySelectorAll("button")].find(item=>item.textContent===label);window.pressed=0;const again=()=>{if(!node.isConnected)return;if(node.dataset.state==="closed"&&!action.disabled){window.pressed++;action.click();action.form?.requestSubmit();}requestAnimationFrame(again);};requestAnimationFrame(again);},button);
+ await dialog.getByRole("button",{name:button,exact:true}).click();await dialog.waitFor({state:"detached"});await page.waitForTimeout(300);assert.ok(await page.evaluate(()=>window.pressed)>0,"the dialog closed too fast to press again");
+ assert.equal([...state.requests,...sent].filter(item=>item===key).length,1);
+});
+// ---- Search and the browser's history
+await check("search: typing filters at once, writes history once and survives a reload",async f=>{
+ const {page,state,start}=f;state.envelopes.push({...structuredClone(state.envelopes[0]),id:"second",title:"Other fictional title"});await start();const search=page.getByLabel("Search envelopes");
+ await page.evaluate(()=>{window.writes=0;for(const kind of ["pushState","replaceState"]){const real=history[kind];history[kind]=function(...args){window.writes++;return real.apply(this,args);};}});
+ await search.pressSequentially("Fictional navigation agreement",{delay:10});assert.equal(await page.locator(".document-link").count(),1);await page.waitForTimeout(500);assert.ok(await page.evaluate(()=>window.writes)<=2,`typing wrote history ${await page.evaluate(()=>window.writes)} times`);
+ await search.fill("Other");await page.reload();await page.locator(".document-link").first().waitFor();assert.equal(await search.inputValue(),"Other");
+ await search.fill("Fictional nav");await page.locator(".document-link").click();await page.locator(".envelope-drawer").getByLabel("Title",{exact:true}).waitFor();await page.goBack();await page.locator(".envelope-drawer").waitFor({state:"detached"});assert.equal(await search.inputValue(),"Fictional nav");
+});
+await check("search: a refused history write does not stop the page",async f=>{
+ const {page,state,start}=f;state.envelopes.push({...structuredClone(state.envelopes[0]),id:"second",title:"Other fictional title"});await start();const search=page.getByLabel("Search envelopes");
+ await page.evaluate(()=>{window.refuse=true;for(const kind of ["pushState","replaceState"]){const real=history[kind];history[kind]=function(...args){if(window.refuse)throw new DOMException("Too many calls","SecurityError");return real.apply(this,args);};}});
+ await search.fill("Other");await page.waitForTimeout(500);assert.equal(await page.locator(".document-link").count(),1);await search.fill("Fictional nav");await page.waitForTimeout(500);assert.equal(await search.inputValue(),"Fictional nav");assert.equal(await page.locator(".document-link").innerText().then(text=>text.includes("navigation")),true);
+ await page.evaluate(()=>{window.refuse=false;});await page.waitForTimeout(3300);await page.reload();await page.locator(".document-link").first().waitFor();assert.equal(await search.inputValue(),"Fictional nav");
 });
 // ---- Lost and late connections
 await check("no connection: signing in says so plainly and keeps the email",async f=>{

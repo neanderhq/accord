@@ -22,7 +22,12 @@ import type { DocumentView, OutputView } from "@/lib/ui-types";
 const unconfirmed:Record<string,string>={
  consent:"We couldn’t confirm that your consent was recorded. Check your connection and try again.",
  submit:"We couldn’t confirm your signature, but it may have been recorded. Check your connection, then choose “Confirm & sign” again. It can’t be recorded twice.",
- decline:"We couldn’t confirm this, but your decline may have been recorded. Check your connection, then reload this page to see.",
+ decline:"We couldn’t confirm this, but your decline may have been recorded. Check your connection, then choose “Confirm decline” again.",
+};
+// A link that turns out closed after such an attempt may be closed because of it.
+const closedAfter:Record<string,string>={
+ submit:"This signing link is now closed. Your signature may have been recorded before it closed. Ask the sender to confirm.",
+ decline:"This signing link is now closed. Your decline may have been recorded. Ask the sender to confirm.",
 };
 type Branding={name:string;color:string;logo:string|null};
 type SigningView={branding:Branding;id:string;title:string;state:string;expiresAt:string;recipient:{id:string;name:string;email:string;consented:boolean};fields:Field[];documents:DocumentView[]};
@@ -64,9 +69,20 @@ export function Signing({token}:{token:string}) {
  }, [token]); // Tokens are route-local, never stored in localStorage.
  // The access check also sets busy, but only before there is a document to answer for.
  useSavingGuard(busy&&!!view);
+ // The attempt whose answer is still missing. Until the server settles it, nothing it sent may change.
+ const [unanswered,setUnanswered]=useState("");
  async function post(action:string,body:unknown){
-   try{return await api<{state:string;consented?:boolean}>(`${base}/${action}`,{method:"POST",headers:activeCode?{"x-access-code":activeCode}:{},body:JSON.stringify(body)});}
-   catch(error){throw error instanceof ApiError&&error.code==="NO_ANSWER"?new ApiError(unconfirmed[action]??error.message,error.code,0):error;}
+   const again=unanswered===action;
+   try{const answer=await api<{state:string;consented?:boolean}>(`${base}/${action}`,{method:"POST",headers:activeCode?{"x-access-code":activeCode}:{},body:JSON.stringify(body)});setUnanswered("");return answer;}
+   catch(error){
+     if(!(error instanceof ApiError))throw error;
+     const {status,code}=error,lost=["NO_ANSWER","BAD_RESPONSE"].includes(code);
+     if(again&&[404,410].includes(status))throw new ApiError(closedAfter[action]??error.message,code,status);
+     // Offline, busy or failing: this try says nothing about the one before it.
+     if(lost||again&&(status===0||status===408||status===429||status>=500)){setUnanswered(action);throw new ApiError(unconfirmed[action]??error.message,code,status);}
+     if(again)setUnanswered("");
+     throw error;
+   }
  }
  async function run(fn:()=>Promise<void>){setBusy(true);setError(null);try{await fn();}catch(e){setError(e as Error);}finally{setBusy(false);}}
  const doc=view?.documents.find(d=>d.id===docId)??view?.documents[0],consented=!!view?.recipient.consented;
@@ -104,7 +120,7 @@ export function Signing({token}:{token:string}) {
    <CardHeader><CardTitle>Your assigned fields</CardTitle></CardHeader>
    <CardContent className="form-stack">
      <p className="text-sm text-muted-foreground">Type or draw signatures and initials · Western European characters in typed values · * required. Only your assigned fields are editable.</p>
-     <fieldset disabled={!consented||busy} className="form-stack">
+     <fieldset disabled={!consented||busy||unanswered==="submit"} className="form-stack">
        {view.fields.map(field => {
          const id = `value-${field.id}`;
          const error = fieldError?.fieldId === field.id ? fieldError.message : null;
@@ -118,12 +134,13 @@ export function Signing({token}:{token:string}) {
              <Input {...attributes} type={field.type === "date" ? "date" : "text"} className={field.type === "signature" ? "typed-signature" : ""} maxLength={500} value={typeof value === "string" && !drawing ? value : ""} placeholder={field.type === "signature" ? "Type your full name, or draw below" : field.type === "initials" ? "Type your initials, or draw below" : ""} onChange={event => updateValue(field.id, event.target.value)}/>}
            {error && <p id={`${id}-error`} className="text-sm text-destructive" role="alert">{error}</p>}
            {(field.type === "signature" || field.type === "initials") &&
-             <DrawingPad fieldId={field.id} disabled={!consented || busy} value={drawing} onChange={value => updateValue(field.id, value)}/>}
+             <DrawingPad fieldId={field.id} disabled={!consented || busy || unanswered==="submit"} value={drawing} onChange={value => updateValue(field.id, value)}/>}
          </div>;
        })}
      </fieldset>
-     <Button size="lg" disabled={!consented || busy} onClick={review}>Review & submit signature</Button>
-     <Button variant="ghost" disabled={busy} onClick={()=>setDeclining(true)}>Decline to sign</Button>
+     {unanswered==="submit"&&<p className="text-sm" role="status">Your fields are locked until we know whether your signature was recorded. Choose “Review & submit signature” to check.</p>}
+     <Button size="lg" disabled={!consented || busy || unanswered==="decline"} onClick={review}>Review & submit signature</Button>
+     <Button variant="ghost" disabled={busy||unanswered==="submit"} onClick={()=>setDeclining(true)}>Decline to sign</Button>
    </CardContent>
  </Card></aside></div>
  <Dialog open={confirm} onOpenChange={open=>{if(!busy)setConfirm(open);}}><DialogContent closeDisabled={busy}><DialogHeader><DialogTitle>Submit your signature?</DialogTitle><DialogDescription>Your {view.fields.length} assigned fields will be saved together. You cannot edit your signature after submission.</DialogDescription></DialogHeader><ErrorNotice error={error}/><DialogFooter><Button variant="outline" disabled={busy} onClick={()=>setConfirm(false)}>Review again</Button><Button disabled={busy} onClick={()=>run(async()=>{key.current??=crypto.randomUUID();const r=await post("submit",{idempotencyKey:key.current,values});setDone(r.state);setConfirm(false);})}>{busy?"Recording signature…":"Confirm & sign"}</Button></DialogFooter></DialogContent></Dialog>

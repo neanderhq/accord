@@ -296,7 +296,7 @@ await scenario("D4", "Template reuse twice and DOCX upload notice", async () => 
     await Promise.all([page.waitForURL(/\/envelopes\//), page.getByRole("button", { name: "Create envelope" }).click()]);
     const id = new URL(page.url()).pathname.split("/").pop();
     created.push(id);
-    await expectText(page, "1. Documents & details");
+    await expectText(page, "Documents & details");
     await page.goto(`${BASE_URL}/settings/templates`);
   }
   state.spare = created[1];
@@ -347,7 +347,7 @@ await scenario("D9", "Draft archive refusal, sender deletion refusal, admin soft
   const spare = await requestJson(page, `/api/envelopes/${state.spare}`);
   const envelope = spare.body;
   await page.goto(`${BASE_URL}/envelopes/${envelope.id}`);
-  await expectText(page, "1. Documents & details");
+  await expectText(page, "Documents & details");
   if (await page.getByRole("button", { name: "Archive", exact: true }).count()) throw new Error("Archive action unexpectedly visible on a draft");
   const archive = await send(page, "POST", "/api/manage/lifecycle", { envelopeId: envelope.id, action: "archive" });
   if (archive.status !== 409) throw new Error(`Draft archive unexpectedly returned ${archive.status}`);

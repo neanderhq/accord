@@ -47,6 +47,18 @@ function DialogOverlay({
   )
 }
 
+// A closing dialog stays on screen for its exit motion. A second click or Enter
+// must not reach it then, or its form would send again.
+function ignoreWhileClosing(event: React.SyntheticEvent<HTMLElement>) {
+  if (event.currentTarget.dataset.state !== "closed") return
+  event.preventDefault()
+  event.stopPropagation()
+}
+const closingGuard = {
+  onClickCapture: ignoreWhileClosing,
+  onSubmitCapture: ignoreWhileClosing,
+}
+
 function DialogContent({
   className,
   children,
@@ -64,6 +76,7 @@ function DialogContent({
       <DialogOverlay data-motion={variant} />
       <DialogPrimitive.Content
         data-slot="dialog-content"
+        {...closingGuard}
         data-motion={variant}
         className={cn(
           "fixed z-50 border bg-background [--background:var(--card)] shadow-lg outline-none",
@@ -152,6 +165,7 @@ function DialogDescription({
 }
 
 export {
+  closingGuard,
   Dialog,
   DialogClose,
   DialogContent,
