@@ -53,6 +53,10 @@ export async function navigationFixture(browser,origin,{role="admin",width=1440,
   }
   if(path==="/api/manage/lifecycle"&&method==="POST"){
    const {envelopeId,action}=request.postDataJSON(),item=state.envelopes.find(e=>e.id===envelopeId),now="2026-12-01T00:00:00Z";
+   if(action==="schedule"){
+    const {reminderDays,retentionDays}=request.postDataJSON();state.schedules=[...(state.schedules??[]),request.postDataJSON()];if(state.failSchedule)return json(route,{error:"Fictional schedule failure."},503);
+    item.lifecycle={reminder_days:3,retention_at:null,...item.lifecycle,...(reminderDays===undefined?{}:{reminder_days:reminderDays}),...(retentionDays===undefined?{}:{retention_at:new Date(Date.now()+retentionDays*86400000).toISOString()})};return json(route,{saved:true});
+   }
    Object.assign(item,action==="archive"?{archived_at:now}:action==="restore"?{archived_at:null}:{deleted_at:now});return json(route,{});
   }
   state.blocked.push(`${method} ${path}`);return json(route,{error:"Non-fixture request blocked."},418);
@@ -169,6 +173,28 @@ try{
  await lifecycle.getByRole("button",{name:"Restore",exact:true}).click();await lifecycle.getByText("Envelope restored.",{exact:true}).waitFor();await matches(2);
  await lifecycle.getByRole("button",{name:"Delete",exact:true}).click();await counts.page.getByLabel("Reason (minimum 3 characters)",{exact:true}).fill("Fictional reason");await counts.page.getByRole("button",{name:"Delete envelope",exact:true}).click();await lifecycle.getByText("Restricted deletion recorded.",{exact:true}).waitFor();await matches(1);await counts.finish();
  pass("the sidebar count matches the active list after archiving, restoring and deleting");
+
+ for(const width of [1440,390]){
+  const f=await fixture({width}),{page,state}=f;Object.assign(state.envelopes[0],{state:"completed"});await f.start();await page.locator(".document-link").click();
+  const drawer=page.locator(".envelope-drawer"),edit=drawer.getByRole("button",{name:"Edit reminder and retention",exact:true}),dialog=page.getByRole("dialog",{name:"Edit reminder and retention",exact:true}),ask=page.getByRole("alertdialog",{name:"Discard unsaved changes?"});
+  const days=dialog.getByLabel("Reminder days",{exact:true}),keep=dialog.getByLabel("Retention days",{exact:true}),save=dialog.getByRole("button",{name:"Save",exact:true}),values=drawer.locator(".envelope-schedule dd");
+  const closed=async()=>{await dialog.waitFor({state:"detached"});assert.equal(await drawer.isVisible(),true);assert.equal(await edit.evaluate(node=>node===document.activeElement),true);};
+  await drawer.getByRole("button",{name:"Lifecycle & retention",exact:true}).click();assert.deepEqual(await values.allInnerTexts(),["After 3 days","Not set"]);assert.equal(await drawer.locator("#reminder-days,#retention-days").count(),0);
+  await edit.click();await days.waitFor();assert.equal(await days.inputValue(),"3");assert.equal(await keep.inputValue(),"");assert.equal(await save.isDisabled(),true);
+  assert.equal(await dialog.evaluate(node=>{const box=node.getBoundingClientRect();return box.left>=0&&box.right<=innerWidth&&box.top>=0&&box.bottom<=innerHeight;}),true);
+  await page.keyboard.press("Escape");await closed();
+  await edit.click();await days.fill("1");
+  for(const leave of [()=>page.keyboard.press("Escape"),()=>dialog.getByRole("button",{name:"Cancel",exact:true}).click(),()=>page.evaluate(()=>history.back())]){await leave();await ask.waitFor();await ask.getByRole("button",{name:"Keep editing"}).click();await ask.waitFor({state:"detached"});assert.equal(await days.inputValue(),"1");}
+  await page.keyboard.press("Escape");await ask.getByRole("button",{name:"Discard changes"}).click();await closed();assert.equal(state.schedules,undefined);
+  await edit.click();assert.equal(await days.inputValue(),"3");await days.fill("31");await save.click();assert.equal(state.schedules,undefined);await days.fill("1");
+  state.failSchedule=true;await save.click();await dialog.getByText("Fictional schedule failure.",{exact:true}).waitFor();assert.equal(await days.inputValue(),"1");
+  state.failSchedule=false;await save.click();await closed();await drawer.getByText("Reminder and retention saved.",{exact:true}).waitFor();assert.deepEqual(await values.allInnerTexts(),["After 1 day","Not set"]);
+  await edit.click();await days.fill("0");await keep.fill("30");await save.click();await closed();const shown=await values.allInnerTexts();assert.equal(shown[0],"Off");assert.match(shown[1],/^\d{4}-\d\d-\d\d \d\d:\d\d UTC$/);
+  // Only the changed setting is sent, so one edit never moves the other.
+  assert.deepEqual(state.schedules.slice(-2).map(({envelopeId,...change})=>change),[{action:"schedule",reminderDays:1},{action:"schedule",reminderDays:0,retentionDays:30}]);
+  await edit.click();assert.equal(await keep.inputValue(),"30");await page.evaluate(()=>history.back());await closed();await page.goBack();await drawer.waitFor({state:"detached"});await f.finish();
+ }
+ pass("reminder and retention show as text and change in a dialog that asks before discarding, keeps failed input and returns focus");
 
  const mobile=await fixture({width:390,reducedMotion:"reduce",role:"read-only"});await mobile.start();assert.equal(await mobile.page.getByRole("link",{name:"Create envelope",exact:true}).count(),0);await mobile.page.getByRole("button",{name:"Toggle menu",exact:true}).click();await mobile.page.locator(".mobile-open .settings-link").click();await mobile.page.getByRole("heading",{name:"Contacts",exact:true}).waitFor();await mobile.page.getByText("Saved contacts",{exact:true}).waitFor();assert.equal(await mobile.page.getByRole("navigation",{name:"Settings navigation"}).getByRole("link").count(),2);assert.equal(await mobile.page.getByRole("button",{name:"Add contact",exact:true}).count(),0);
  const mobileGate=gate();mobile.state.gates.set("/api/manage/templates",mobileGate);await mobile.page.getByRole("navigation",{name:"Settings navigation"}).getByRole("link",{name:"Reusable templates",exact:true}).click();await mobile.page.locator('.settings-content [data-slot="skeleton"]').first().waitFor();assert.equal(await mobile.page.locator('.settings-content [data-slot="skeleton"]').first().evaluate(node=>getComputedStyle(node,"::after").animationName),"none");assert.equal(await mobile.page.locator(".workspace-loading").count(),0);assert.equal(await mobile.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await mobile.page.screenshot({path:`${evidence}/mobile-reduced-motion.png`});mobileGate.release();mobile.state.gates.clear();await mobile.page.getByText("Fixture reusable agreement",{exact:true}).waitFor();await mobile.finish();
