@@ -18,7 +18,7 @@ import { Popover,PopoverContent,PopoverTrigger } from "./ui/popover";
 import { RangeCalendar } from "./range-calendar";
 import { EnvelopeDrawer } from "./composer";
 import { opensEnvelopeDrawer } from "@/lib/envelope-wizard";
-import { listFilters,openEnvelope,openedEntry,replaceAddress,sameFilters,wasOpenedHere,withEnvelope,withFilters,type ListFilters } from "@/lib/envelope-address";
+import { carriesTypedText,keepFilters,listCleared,listFilters,openEnvelope,pushOpenedAddress,replaceAddress,sameFilters,typedText,wasOpenedHere,withEnvelope,type ListFilters } from "@/lib/envelope-address";
 import { envelopeStates,isActiveEnvelope } from "@/lib/ui-types";
 import { formatDay } from "@/lib/dates";
 import { DateField } from "./date-field";
@@ -45,16 +45,24 @@ type DrawerTarget={kind:"create"}|{kind:"detail";id:string};
 // `address` is what opened the drawer: an envelope, or "new". A saved draft then has its own.
 type Drawer={target:DrawerTarget;address:string;draft?:string;session:number};
 
-export function Dashboard(){const overview=usePathname()==="/";const {workspace,loading,demo,refresh}=useWorkspace();const query=useSearchParams(),[filters,setFilters]=useState(()=>listFilters(query)),{search,status,folder,tag,from,to,recipient}=filters,visibility=filters.visibility==="deleted"&&workspace.role!=="admin"?"active":filters.visibility;const [advanced,setAdvanced]=useState(false);const emptyDraft={folder:"all",tag:"all",from:"",to:"",recipient:"all"};const [draft,setDraft]=useState(emptyDraft);const activeFilters=[folder!=="all",tag!=="all",!!from,!!to,recipient!=="all"].filter(Boolean).length;
+export function Dashboard(){const path=usePathname(),overview=path==="/";const {workspace,loading,demo,refresh}=useWorkspace();const list=`${workspace.company.id}:${workspace.userId}:${path}`;const query=useSearchParams(),[filters,setFilters]=useState(()=>listFilters(query,typedText(list))),{search,status,folder,tag,from,to,recipient}=filters,visibility=filters.visibility==="deleted"&&workspace.role!=="admin"?"active":filters.visibility;const [advanced,setAdvanced]=useState(false);const emptyDraft={folder:"all",tag:"all",from:"",to:"",recipient:"all"};const [draft,setDraft]=useState(emptyDraft);const activeFilters=[folder!=="all",tag!=="all",!!from,!!to,recipient!=="all"].filter(Boolean).length;
 function openFilters(open:boolean){if(open)setDraft({folder,tag,from,to,recipient});setAdvanced(open);}
 function applyFilters(){filter(draft);setAdvanced(false);}
 function clearFilters(){setDraft(emptyDraft);filter(emptyDraft);setAdvanced(false);}
-// Filters live in the address, so reload, Back and shared links bring them back.
-function filter(part:Partial<ListFilters>){const next={...filters,...part};setFilters(next);replaceAddress(withFilters(location.href,next));}
+// Filters live in the address and typed text in its history entry, so reload and Back bring both back.
+function filter(part:Partial<ListFilters>){const next={...filters,...part};setFilters(next);keepFilters(next,list);}
 // Read the bar itself: while someone types, the query can be a letter behind.
-useEffect(()=>{const next=listFilters(new URLSearchParams(location.search));setFilters(old=>sameFilters(old,next)?old:next);},[query]);
+useEffect(()=>{
+ const read=()=>{
+  if(location.pathname!==path)return;
+  const query=new URLSearchParams(location.search),next=listFilters(query,typedText(list));setFilters(old=>sameFilters(old,next)?old:next);
+  if(carriesTypedText(query))keepFilters(next,list);
+ };
+ read();window.addEventListener("popstate",read);window.addEventListener(listCleared,read);
+ return()=>{window.removeEventListener("popstate",read);window.removeEventListener(listCleared,read);};
+},[query,path,list]);
 const address=openEnvelope(query),[drawer,setDrawer]=useState<Drawer|null>(null),drawerTrigger=useRef<HTMLAnchorElement|null>(null),drawerSession=useRef(0),left=useRef<string|null>(null);
-function openDrawer(event:MouseEvent<HTMLAnchorElement>,target:DrawerTarget){if(!opensEnvelopeDrawer(event))return;event.preventDefault();drawerTrigger.current=event.currentTarget;history.pushState({...openedEntry},"",withEnvelope(location.href,target.kind==="create"?"new":target.id));}
+function openDrawer(event:MouseEvent<HTMLAnchorElement>,target:DrawerTarget){if(!opensEnvelopeDrawer(event))return;event.preventDefault();drawerTrigger.current=event.currentTarget;pushOpenedAddress(withEnvelope(location.href,target.kind==="create"?"new":target.id));}
 // The address opens the drawer, so clicks, reloads, shared links and Forward all work the same way.
 useEffect(()=>{
  if(address!==left.current)left.current=null;

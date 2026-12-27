@@ -166,7 +166,7 @@ try {
   await details.getByRole("tab",{name:"Activity",exact:true}).click();
   assert.equal(await details.getByRole("tabpanel",{name:"Details",exact:true}).isVisible(),false);
   const activity=details.getByRole("tabpanel",{name:"Activity",exact:true});await activity.getByText("envelope created",{exact:true}).waitFor();
-  assert.equal(await activity.locator("time").evaluate(node=>`${node.textContent} | ${node.title}`),"27 Nov 2026, 00:15:00 | 2026-11-27T00:15:00.000Z");assert.equal(await activity.getByText("Alex Rivera",{exact:true}).count(),1);
+  assert.equal(await activity.locator("time").evaluate(node=>`${node.textContent} | ${node.title}`),"Nov 27, 2026, 00:15:00 | 2026-11-27T00:15:00.000Z");assert.equal(await activity.getByText("Alex Rivera",{exact:true}).count(),1);
   await details.screenshot({path:`${evidence}/desktop-activity.png`});
   await details.getByRole("button",{name:"Close",exact:true}).click();
   const discard=page.getByRole("alertdialog",{name:"Discard unsaved changes?"});await discard.waitFor();await discard.getByRole("button",{name:"Keep editing"}).click();await page.waitForFunction(()=>document.activeElement?.classList.contains("envelope-close"));
@@ -284,7 +284,7 @@ try {
     else assert.equal(await restricted.page.getByRole("link",{name:"Create envelope",exact:true}).count(),0);
     await restricted.page.locator(".document-link").click();const view=restricted.page.getByRole("dialog",{name:restricted.existing.title,exact:true});await view.getByLabel("Title",{exact:true}).waitFor();
     assert.equal(await view.getByLabel("Title",{exact:true}).isDisabled(),true);assert.equal(await view.getByRole("button",{name:"Save draft",exact:true}).count(),0);assert.equal(await view.getByText("Sharing",{exact:true}).count(),0);
-    await view.getByRole("tab",{name:"Activity",exact:true}).click();await view.getByText("envelope created",{exact:true}).waitFor();assert.equal(await view.locator("time").evaluate(node=>`${node.textContent} | ${node.title}`),"27 Nov 2026, 00:15:00 | 2026-11-27T00:15:00.000Z");
+    await view.getByRole("tab",{name:"Activity",exact:true}).click();await view.getByText("envelope created",{exact:true}).waitFor();assert.equal(await view.locator("time").evaluate(node=>`${node.textContent} | ${node.title}`),"Nov 27, 2026, 00:15:00 | 2026-11-27T00:15:00.000Z");
     assert.deepEqual(restricted.state.blocked,[]);assert.deepEqual(restricted.state.errors,[]);await restricted.context.close();
   }
   check("viewer/shared-sender drawers retain ownership and role restrictions");

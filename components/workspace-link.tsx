@@ -1,6 +1,7 @@
 "use client";
 import Link,{useLinkStatus} from "next/link";
 import { useEffect,useRef,type ComponentProps } from "react";
+import { clearTypedText } from "@/lib/envelope-address";
 import { useWorkspaceNavigation } from "./workspace-context";
 
 function NavigationPending({href}:{href:string}){
@@ -9,5 +10,5 @@ function NavigationPending({href}:{href:string}){
  return null;
 }
 export default function WorkspaceLink({children,href,...props}:ComponentProps<typeof Link>){
- return <Link href={href} {...props}>{children}<NavigationPending href={typeof href==="string"?href:href.pathname??""}/></Link>;
+ return <Link href={href} onNavigate={()=>{if(typeof href==="string"&&new URL(href,location.href).href===location.href)clearTypedText();}} {...props}>{children}<NavigationPending href={typeof href==="string"?href:href.pathname??""}/></Link>;
 }

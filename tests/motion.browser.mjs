@@ -83,7 +83,7 @@ async function filters(page,reduced){
  // Reopening shows the applied values; Clear filters resets them and closes the dropdown.
  await click(toggle);await panel.waitFor();
  assert.equal(await page.getByLabel("Recipient",{exact:true}).inputValue(),"Avery");
- assert.equal(await page.getByLabel("Created from",{exact:true}).inputValue(),"1 Jan 2026");
+ assert.equal(await page.getByLabel("Created from",{exact:true}).inputValue(),"Jan 1, 2026");
  await page.getByRole("button",{name:"Clear filters",exact:true}).click();
  await panel.waitFor({state:"detached"});
  assert.doesNotMatch(await toggle.textContent(),/\d/);
