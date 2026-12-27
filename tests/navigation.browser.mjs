@@ -217,7 +217,7 @@ try{
   await edit.click();assert.equal(await days.inputValue(),"3");await days.fill("31");await save.click();assert.equal(state.schedules,undefined);await days.fill("1");
   state.failSchedule=true;await save.click();await dialog.getByText("Fictional schedule failure.",{exact:true}).waitFor();assert.equal(await days.inputValue(),"1");
   state.failSchedule=false;await save.click();await closed();await drawer.getByText("Reminder and retention saved.",{exact:true}).waitFor();assert.deepEqual(await values.allInnerTexts(),["After 1 day","Not set"]);
-  await edit.click();await days.fill("0");await keep.fill("30");await save.click();await closed();const shown=await values.allInnerTexts();assert.equal(shown[0],"Off");assert.match(shown[1],/^\w{3} \d{1,2}, \d{4}, \d\d:\d\d UTC$/);
+  await edit.click();await days.fill("0");await keep.fill("30");await save.click();await closed();const shown=await values.allInnerTexts();assert.equal(shown[0],"Off");assert.match(shown[1],/^\w{3} \d{1,2}, \d{4} at \d{1,2}:\d\d [AP]M UTC$/);
   // Only the changed setting is sent, so one edit never moves the other.
   assert.deepEqual(state.schedules.slice(-2).map(({envelopeId,...change})=>change),[{action:"schedule",reminderDays:1},{action:"schedule",reminderDays:0,retentionDays:30}]);
   await edit.click();assert.equal(await keep.inputValue(),"30");await page.evaluate(()=>history.back());await closed();await page.goBack();await drawer.waitFor({state:"detached"});await f.finish();

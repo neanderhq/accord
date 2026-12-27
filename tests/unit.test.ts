@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync,readFileSync } from "node:fs";
 import Module from "node:module";
 import { Children,createElement,isValidElement } from "react";
 import { Collapse } from "../components/ui/collapse";
@@ -22,7 +22,7 @@ import { returnPath,signedInDestination } from "../lib/login-return";
 import { api,readFile,request } from "../lib/client-api";
 import { managedSignInError } from "../lib/managed-auth-client";
 import { envelopeStep,envelopeTab,listFilters,noFilters,openEnvelope,withEnvelope,withEnvelopeStep,withEnvelopeTab,withFilters } from "../lib/envelope-address";
-import { formatCalendarDay,formatMinuteUtc,formatSecondUtc,parseCalendarDay } from "../lib/dates";
+import { formatCalendarDay,formatMinute,formatMinuteUtc,formatSecondUtc,parseCalendarDay } from "../lib/dates";
 import { counted } from "../lib/utils";
 import { accountMessage, ORIGIN_MESSAGE, recoveryMessage, RequestTimeout, signInMessage, withLoginTimeout } from "../lib/login-feedback";
 import { originTrusted, trustedOrigins } from "../server/origins";
@@ -173,10 +173,18 @@ test("the list address carries filters and step but nothing that can name a clie
 });
 
 test("dates read one way and fields accept that form, day first or ISO",()=>{
- assert.equal(formatCalendarDay("2026-11-27"),"Nov 27, 2026");assert.equal(formatMinuteUtc("2026-11-27T00:15:09.120Z"),"Nov 27, 2026, 00:15 UTC");assert.equal(formatSecondUtc("2026-11-27T00:15:09.120Z"),"Nov 27, 2026, 00:15:09");
+ assert.equal(formatCalendarDay("2026-11-27"),"Nov 27, 2026");assert.equal(formatMinuteUtc("2026-11-27T00:15:09.120Z"),"Nov 27, 2026 at 12:15 AM UTC");assert.equal(formatSecondUtc("2026-11-27T00:15:09.120Z"),"Nov 27, 2026, 00:15:09");
  for(let month=1;month<=12;month++){const day=`2028-${String(month).padStart(2,"0")}-29`;assert.equal(parseCalendarDay(formatCalendarDay(day)),day);}
  for(const text of ["Nov 27, 2026"," november 27 2026 ","27 Nov 2026"," 27 november 2026 ","2026-11-27"])assert.equal(parseCalendarDay(text),"2026-11-27");
  for(const text of ["","31 Feb 2026","Feb 31, 2026","Nov 2026","2026-13-01","11/27/2026","27 Nov","27 Foo 2026"])assert.equal(parseCalendarDay(text),"");
+});
+
+test("every screen writes dates through lib/dates",()=>{
+ assert.match(formatMinute("2026-12-10T16:48:25.000Z"),/^Dec 1[01], 2026 at \d{1,2}:\d\d [AP]M$/);
+ const own=/toLocale(Date|Time)String|DateTimeFormat|to(Date|Time|UTC|GMT)String|(?<!\.size)\.toLocaleString|\{[\w.?!]*(_at|[a-z]At)\}/g;
+ for(const old of ["new Date(v.expiresAt).toLocaleString()","date.toLocaleDateString()","<p>{e.created_at}</p>","<p>Expires {view.expiresAt}</p>"])assert.match(old,new RegExp(own.source));
+ const found=["app","components","lib"].flatMap(folder=>readdirSync(folder,{recursive:true,encoding:"utf8"}).map(name=>`${folder}/${name}`)).filter(file=>/\.tsx?$/.test(file)&&file!=="lib/dates.ts").flatMap(file=>(readFileSync(file,"utf8").replace(/dateTime=\{[^}]*\}/g,"").match(own)??[]).map(text=>`${file}: ${text}`));
+ assert.deepEqual(found,[]);
 });
 
 test("non401 workspace errors retain diagnostics, setup guidance and recovery",()=>{

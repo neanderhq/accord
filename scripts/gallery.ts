@@ -138,6 +138,8 @@ async function captureGallery(origin: string) {
         if (addresses.some(address => !address.toLowerCase().endsWith(".test"))) {
           throw new Error("Gallery contains a non-fictional email domain");
         }
+        const date = text.match(/\b\d{1,2}\/\d{1,2}\/\d{4}\b/);
+        if (date) throw new Error(`Gallery writes a date the old way: ${date[0]}`);
       });
       const bounds = await content.boundingBox();
       assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= viewport.height,

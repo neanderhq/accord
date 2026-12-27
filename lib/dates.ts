@@ -1,9 +1,14 @@
-// The one way the workspace writes dates: Nov 27, 2026, with a 24-hour time.
+// The one way every screen writes dates: Nov 27, 2026 at 4:48 PM. Activity is evidence, so it keeps 24-hour UTC times with seconds.
 const day={day:"numeric",month:"short",year:"numeric"} as const,minute={hour:"2-digit",minute:"2-digit"} as const;
 const write=(options:Intl.DateTimeFormatOptions)=>{const format=new Intl.DateTimeFormat("en-US",{...options,...(options.hour?{hourCycle:"h23"}:{})});return (value:string)=>format.format(new Date(value));};
 export const formatDay=write(day);
-export const formatMinute=write({...day,...minute});
-const utcMinute=write({...day,...minute,timeZone:"UTC"});
+const readable=(timeZone?:string)=>{
+ const date=write({...day,timeZone}),time=new Intl.DateTimeFormat("en-US",{hour:"numeric",minute:"2-digit",timeZone});
+ // Some browsers put a narrow no-break space before AM and PM.
+ return (value:string)=>`${date(value)} at ${time.format(new Date(value)).replace(/\s/g," ")}`;
+};
+export const formatMinute=readable();
+const utcMinute=readable("UTC");
 export const formatMinuteUtc=(value:string)=>`${utcMinute(value)} UTC`;
 export const formatSecondUtc=write({...day,...minute,second:"2-digit",timeZone:"UTC"});
 

@@ -184,6 +184,9 @@ await check("public signing: the one-time email link waits for its answer",async
  await page.goto(origin+path);await page.getByRole("button",{name:"Continue to signing"}).click();await page.locator("[data-ui=auth-brand]").click();await page.waitForTimeout(500);assert.equal(new URL(page.url()).pathname,path,"the page left before its answer");
  hold.release();await page.waitForURL("**/sign/fictional-signing-token");await page.getByRole("heading",{name:"Fictional agreement"}).waitFor();assert.deepEqual(asked,[],"opening the document asked whether to leave");
 });
+await check("public signing: the expiry reads like every other date",async f=>{
+ await signingPage(f);await f.page.getByText(/ · Expires Dec 3[01], 2026 at \d{1,2}:\d\d [AP]M$/).waitFor();
+});
 await check("public signing: a lost email link stays unconfirmed while offline",async f=>{
  const {page,set,context}=f,maybe=page.getByText("We couldn’t confirm that your document opened.",{exact:false}),send=page.getByRole("button",{name:"Continue to signing"});await signingAnswers(f);set("POST /api/public-signing/verify/fictional-verify-token","offline");await page.goto(`${origin}/start/verify/fictional-verify-token`);
  await send.click();await maybe.waitFor();await context.setOffline(true);await send.click();await page.waitForTimeout(200);await maybe.waitFor();assert.equal(await page.getByText(/Couldn’t save/).count(),0);
