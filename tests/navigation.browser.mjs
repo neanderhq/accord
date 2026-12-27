@@ -183,7 +183,9 @@ try{
   await edit.click();await days.waitFor();assert.equal(await days.inputValue(),"3");assert.equal(await keep.inputValue(),"");assert.equal(await save.isDisabled(),true);
   assert.equal(await dialog.evaluate(node=>{const box=node.getBoundingClientRect();return box.left>=0&&box.right<=innerWidth&&box.top>=0&&box.bottom<=innerHeight;}),true);
   await page.keyboard.press("Escape");await closed();
-  await edit.click();await days.fill("1");
+  // An Escape right behind the edit, before the page has drawn it, still asks.
+  await edit.click();await days.evaluate(node=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(node,"1");node.dispatchEvent(new Event("input",{bubbles:true}));node.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));});
+  await ask.getByRole("button",{name:"Keep editing"}).click();await ask.waitFor({state:"detached"});assert.equal(await days.inputValue(),"1");
   for(const leave of [()=>page.keyboard.press("Escape"),()=>dialog.getByRole("button",{name:"Cancel",exact:true}).click(),()=>page.evaluate(()=>history.back())]){await leave();await ask.waitFor();await ask.getByRole("button",{name:"Keep editing"}).click();await ask.waitFor({state:"detached"});assert.equal(await days.inputValue(),"1");}
   await page.keyboard.press("Escape");await ask.getByRole("button",{name:"Discard changes"}).click();await closed();assert.equal(state.schedules,undefined);
   await edit.click();assert.equal(await days.inputValue(),"3");await days.fill("31");await save.click();assert.equal(state.schedules,undefined);await days.fill("1");
