@@ -641,7 +641,7 @@ test("a file may take as long as it keeps arriving, and stops after a silent min
 });
 test("a gateway error without an answer never says a change failed",async t=>{
  let body="",status=502;t.mock.method(globalThis,"fetch",async()=>new Response(body,{status}));
- for(status of [502,504])for(body of ["","<html>Bad gateway</html>"])await assert.rejects(api("/fixture",{method:"POST"}),{code:"NO_ANSWER",message:/may have been saved/});
+ for(status of [500,502,503,504])for(body of ["","<html>Bad gateway</html>"])await assert.rejects(api("/fixture",{method:"POST"}),{code:"NO_ANSWER",message:/may have been saved/});
  body=JSON.stringify({error:"The provider refused.",code:"PROVIDER"});await assert.rejects(api("/fixture",{method:"POST"}),{code:"PROVIDER",message:"The provider refused."});
  body="";status=502;await assert.rejects(api("/fixture"),{code:"REQUEST_FAILED"});
 });

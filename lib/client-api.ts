@@ -33,8 +33,8 @@ export async function readFile(response:Response,arriving:()=>void):Promise<Arra
 export async function api<T>(path:string,init:RequestInit={}):Promise<T> {
  return request(path,{...init,headers:{...(init.body&&!(init.body instanceof File)?{"Content-Type":"application/json"}:{}),...init.headers}},async r=>{
   const unreadable=Symbol(),value=await r.json().catch(error=>{if(error instanceof SyntaxError)return unreadable;throw error;});
-  // A gateway answered in the server's place, so nobody knows whether the change was saved.
-  if([502,504].includes(r.status)&&value===unreadable&&init.method&&init.method!=="GET")throw new ApiError(lostConnection,"NO_ANSWER",0);
+  // The server always explains its own errors. Without that, nobody knows whether the change was saved.
+  if(r.status>=500&&value===unreadable&&init.method&&init.method!=="GET")throw new ApiError(lostConnection,"NO_ANSWER",0);
   if(!r.ok){const error=new ApiError(value?.error??value?.message??`Request failed (HTTP ${r.status}). Reload and try again.`,value?.code??"REQUEST_FAILED",r.status);reportWorkspaceAccess(path,error);throw error;}
   if(value===unreadable)throw new ApiError("The server returned an unreadable response. Reload and try again.","BAD_RESPONSE",r.status);
   return value;

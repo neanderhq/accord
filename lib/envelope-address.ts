@@ -1,5 +1,6 @@
 import { envelopeSections,type EnvelopeSection } from "./envelope-wizard";
 import { parseCalendarDay } from "./dates";
+import { refusedWrites } from "./history-guard";
 import { envelopeStates } from "./ui-types";
 
 // An envelope opened over a list is ?envelope=<id> on that list. Its Activity tab
@@ -18,8 +19,8 @@ const entry=()=>typeof history==="undefined"?null:history.state as Entry;
 export function wasOpenedHere(){return !!entry()?.envelopeOpened;}
 // Next.js keeps its own values and learns the address only when they are not passed in.
 function entryState(opened:boolean){const privateFilters=entry()?.privateFilters;return {...(opened?{envelopeOpened:true}:{}),...(privateFilters?{privateFilters}:{})};}
-// Safari refuses after about 100 writes in a short time. The page then carries on, and callers learn it was not kept.
-function write(kind:"pushState"|"replaceState",state:object,url:string){try{history[kind](state,"",url);return true;}catch{return false;}}
+// The browser may refuse a write (see history-guard). Callers learn that it was not kept.
+function write(kind:"pushState"|"replaceState",state:object,url:string){const before=refusedWrites();history[kind](state,"",url);return refusedWrites()===before;}
 export function replaceAddress(url:string){return write("replaceState",entryState(wasOpenedHere()),url);}
 export function pushOpenedAddress(url:string){return write("pushState",entryState(true),url);}
 
@@ -75,4 +76,4 @@ export function carriesPrivateFilters(query:URLSearchParams){return privateNames
 
 // Choosing the page's own link clears the list, also when the address stays the same.
 export const listCleared="accord:list-cleared";
-export function clearPrivateFilters(){if(!entry()?.privateFilters)return;write("replaceState",{...entryState(wasOpenedHere()),privateFilters:undefined},location.href);window.dispatchEvent(new Event(listCleared));}
+export function clearList(href:string){const next=new URL(href,location.href);if(next.pathname===location.pathname&&!next.search)window.dispatchEvent(new Event(listCleared));}

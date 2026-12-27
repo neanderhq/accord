@@ -18,7 +18,7 @@ import { Popover,PopoverContent,PopoverTrigger } from "./ui/popover";
 import { RangeCalendar } from "./range-calendar";
 import { EnvelopeDrawer } from "./composer";
 import { opensEnvelopeDrawer } from "@/lib/envelope-wizard";
-import { carriesPrivateFilters,keepFilters,listCleared,listFilters,openEnvelope,pushOpenedAddress,replaceAddress,sameFilters,keptFilters,wasOpenedHere,withEnvelope,type ListFilters } from "@/lib/envelope-address";
+import { carriesPrivateFilters,keepFilters,listCleared,listFilters,openEnvelope,pushOpenedAddress,replaceAddress,sameFilters,keptFilters,noFilters,wasOpenedHere,withEnvelope,type ListFilters } from "@/lib/envelope-address";
 import { envelopeStates,isActiveEnvelope } from "@/lib/ui-types";
 import { formatDay } from "@/lib/dates";
 import { DateField } from "./date-field";
@@ -51,7 +51,7 @@ function applyFilters(){filter(draft);setAdvanced(false);}
 function clearFilters(){setDraft(emptyDraft);filter(emptyDraft);setAdvanced(false);}
 // Filters live in the address, or in its history entry when they can name a client, so reload and Back bring them back.
 // Typing filters at once and is written down after a pause: Safari allows few history writes.
-const unwritten=useRef<{filters:ListFilters;list:string;path:string}|null>(null),writing=useRef<ReturnType<typeof setTimeout>>(undefined);
+const unwritten=useRef<{filters:ListFilters;list:string;path:string}|null>(null),writing=useRef<ReturnType<typeof setTimeout>>(undefined),readAddress=useRef(()=>{});
 const keep=useCallback(()=>{
  clearTimeout(writing.current);const waiting=unwritten.current;if(!waiting)return;
  if(location.pathname!==waiting.path||keepFilters(waiting.filters,waiting.list))unwritten.current=null;else writing.current=setTimeout(keep,3000);
@@ -63,20 +63,27 @@ function filter(part:Partial<ListFilters>,typing=false){
 // A click may open an envelope or leave, so write before anything else hears it.
 useEffect(()=>{
  const leaving=["click","blur","beforeunload","pagehide"];for(const name of leaving)window.addEventListener(name,keep,true);
- return()=>{for(const name of leaving)window.removeEventListener(name,keep,true);clearTimeout(writing.current);unwritten.current=null;};
+ // After Back or Forward another entry is showing, so what was waiting belonged to the one before.
+ // Next.js may render before this runs, so it stays registered and reads the address again.
+ const moved=()=>{unwritten.current=null;readAddress.current();};window.addEventListener("popstate",moved);
+ return()=>{for(const name of leaving)window.removeEventListener(name,keep,true);window.removeEventListener("popstate",moved);clearTimeout(writing.current);unwritten.current=null;};
 },[keep]);
 // Read the bar itself: while someone types, the query can be a letter behind.
 useEffect(()=>{
  const read=()=>{
   if(location.pathname!==path)return;
-  keep();if(unwritten.current)return;
+  // What waits to be written is newer than the address. Writing it from here would try again without a pause.
+  if(unwritten.current)return;
   const query=new URLSearchParams(location.search),next=listFilters(query,keptFilters(list));setFilters(old=>sameFilters(old,next)?old:next);
-  if(carriesPrivateFilters(query))keepFilters(next,list);
+  if(carriesPrivateFilters(query)){unwritten.current={filters:next,list,path};keep();}
  };
- // Another entry is showing now, so what was waiting belonged to the one before.
- const replaced=()=>{unwritten.current=null;read();};
- read();window.addEventListener("popstate",replaced);window.addEventListener(listCleared,replaced);
- return()=>{window.removeEventListener("popstate",replaced);window.removeEventListener(listCleared,replaced);};
+ // Nothing typed before may come back. With filters in the address a new entry follows, so the old one keeps them.
+ const cleared=()=>{
+  setFilters(noFilters);unwritten.current={filters:noFilters,list,path};
+  if(location.search){clearTimeout(writing.current);writing.current=setTimeout(keep,3000);}else keep();
+ };
+ readAddress.current=read;read();window.addEventListener(listCleared,cleared);
+ return()=>window.removeEventListener(listCleared,cleared);
 },[query,path,list,keep]);
 const address=openEnvelope(query),[drawer,setDrawer]=useState<Drawer|null>(null),drawerTrigger=useRef<HTMLAnchorElement|null>(null),drawerSession=useRef(0),left=useRef<string|null>(null);
 function openDrawer(event:MouseEvent<HTMLAnchorElement>,target:DrawerTarget){if(!opensEnvelopeDrawer(event))return;event.preventDefault();drawerTrigger.current=event.currentTarget;if(!pushOpenedAddress(withEnvelope(location.href,target.kind==="create"?"new":target.id)))location.assign(event.currentTarget.href);}

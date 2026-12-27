@@ -6,6 +6,8 @@ import { chromium } from "playwright";
 import { PDFDocument } from "pdf-lib";
 import { navigationFixture } from "./navigation.browser.mjs";
 
+// Refuses where a browser does: beneath Next.js, which writes history too.
+async function refusing(page){await page.addInitScript(()=>{window.refusals=0;for(const kind of ["pushState","replaceState"]){const real=History.prototype[kind];History.prototype[kind]=function(...args){if(window.refuse){window.refusals++;throw new DOMException("Too many calls","SecurityError");}return real.apply(this,args);};}});}
 async function pdf(){const file=await PDFDocument.create();file.addPage([600,800]).drawText("Fictional agreement");return file.save({useObjectStreams:false});}
 function gate(){let release;const promise=new Promise(resolve=>{release=resolve;});return {promise,release};}
 const contact={id:"c1",name:"Avery Morgan",email:"avery@client.test"};
@@ -204,9 +206,38 @@ await check("public signing: after a lost signature the fields wait until the se
  set(`POST /api/sign/${token}/submit`,{error:"Fictional busy server.",code:"BUSY"},{status:503});await send.click();await page.waitForTimeout(200);await dialog.getByText(maybe).waitFor();assert.equal(await page.getByText(/Couldn’t save/).count(),0);
  await dialog.getByRole("button",{name:"Review again"}).click();await dialog.waitFor({state:"hidden"});assert.equal(await field.isDisabled(),true);assert.equal(await page.getByRole("button",{name:"Decline to sign"}).isDisabled(),true);await page.getByText("Your fields are locked until we know",{exact:false}).waitFor();
  // The link closed meanwhile.
- set(`POST /api/sign/${token}/submit`,{error:"Signing is closed for this recipient or envelope.",code:"SIGNING_CLOSED"},{status:410});await open.click();await send.click();await dialog.getByText(/Your signature may have been recorded before it closed/).waitFor();
+ set(`POST /api/sign/${token}/submit`,{error:"Signing is closed for this recipient or envelope.",code:"SIGNING_CLOSED"},{status:410});await open.click();await send.click();await dialog.getByText(/Your signature may have been recorded before it closed/).waitFor();assert.equal(await page.getByText("Your fields are locked until we know",{exact:false}).count(),0,"the closed link still asks to check again");assert.equal(await field.isDisabled(),true);
  // A refusal that proves nothing was recorded opens the fields again.
  set(`POST /api/sign/${token}/submit`,{error:"Fictional field problem.",code:"FIELDS_REQUIRED"},{status:400});await send.click();await dialog.getByText("Fictional field problem.").waitFor();await dialog.getByRole("button",{name:"Review again"}).click();await dialog.waitFor({state:"hidden"});assert.equal(await field.isEnabled(),true);
+});
+await check("public signing: a refusal that proves nothing was signed says so and unlocks the fields",async f=>{
+ const {page,set}=f,token=await signingPage(f),field=page.locator("#value-f1"),open=page.getByRole("button",{name:"Review & submit signature"}),dialog=page.getByRole("dialog"),send=dialog.getByRole("button",{name:"Confirm & sign"});await field.fill("Avery Morgan");
+ for(const [status,code,error] of [[429,"CODE_LOCKED","Fictional locked access code."],[500,"INTEGRITY_FAILED","Fictional failed file check."]]){
+  await open.click();set(`POST /api/sign/${token}/submit`,undefined,{status:503});await send.click();await dialog.getByText(/may have been recorded/).waitFor();
+  set(`POST /api/sign/${token}/submit`,{error,code},{status});await send.click();await dialog.getByText(error).waitFor();assert.equal(await dialog.getByText(/may have been recorded/).count(),0);
+  await dialog.getByRole("button",{name:"Review again"}).click();await dialog.waitFor({state:"hidden"});assert.equal(await field.isEnabled(),true);
+ }
+});
+await check("public signing: consent waits while a decline is unanswered",async f=>{
+ const {page,set}=f,token=await signingPage(f,{consented:false}),dialog=page.getByRole("dialog"),agree=page.getByRole("checkbox").first(),confirm=page.getByRole("button",{name:"Confirm consent"});await agree.click();assert.equal(await confirm.isEnabled(),true);
+ await page.getByRole("button",{name:"Decline to sign"}).click();await dialog.getByLabel("Reason").fill("Fictional reason");set(`POST /api/sign/${token}/decline`,"offline");await dialog.getByRole("button",{name:"Confirm decline"}).click();await dialog.getByText(/your decline may have been recorded/).waitFor();
+ await page.keyboard.press("Escape");await dialog.waitFor({state:"hidden"});assert.equal(await confirm.isDisabled(),true);assert.equal(await agree.isDisabled(),true);
+});
+await check("public signing: a closed link says the person may already have signed",async f=>{
+ const {page,set}=f,token=await signingAnswers(f);set(`GET /api/sign/${token}`,{error:"Signing is closed for this recipient or envelope.",code:"SIGNING_CLOSED"},{status:410});await page.goto(`${origin}/sign/${token}`);await page.getByText("You may already have signed it.",{exact:false}).waitFor();
+});
+await check("documents: open in a browser without the newest features",async f=>{
+ const {page}=f,bytes=Buffer.from(await pdf());
+ // What Safari 16.4 and Chrome 111 lack, taken away from the page and from the PDF worker.
+ const older=()=>{
+  for(const [owner,names] of [[Promise,["withResolvers","try"]],[URL,["parse"]],[AbortSignal,["any"]],[Math,["sumPrecise"]],[Array,["fromAsync"]],[Object,["groupBy"]],[Map,["groupBy"]],[Uint8Array,["fromBase64","fromHex"]],[Uint8Array.prototype,["toBase64","toHex","setFromBase64","setFromHex"]],[Map.prototype,["getOrInsert","getOrInsertComputed"]],[WeakMap.prototype,["getOrInsert","getOrInsertComputed"]],[Set.prototype,["union","intersection","difference","symmetricDifference","isSubsetOf","isSupersetOf","isDisjointFrom"]],[ReadableStream.prototype,["values",Symbol.asyncIterator]],[globalThis.Iterator?.prototype??{},["map","filter","take","drop","flatMap","reduce","toArray","forEach","some","every","find"]]])for(const name of names)delete owner[name];
+  delete globalThis.Iterator;
+ };
+ await page.addInitScript(older);let workers=0;
+ await page.route("**/pdfjs/pdf.worker.min.mjs",async route=>{workers++;const answer=await route.fetch();await route.fulfill({response:answer,body:`(${older})();\n${await answer.text()}`});});
+ await page.route("**/document?**",route=>route.fulfill({contentType:"application/pdf",body:bytes}));
+ await signingPage(f);await page.waitForFunction(()=>{const canvas=document.querySelector(".pdf-frame canvas");if(!canvas||canvas.width<=500||document.querySelector('.pdf-frame[aria-busy="true"]'))return false;const data=canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data;for(let index=0;index<data.length;index+=4)if(data[index]<200&&data[index+3]>0)return true;return false;});
+ assert.ok(workers>0,"the PDF worker did not run");assert.equal(await page.locator(".pdf-frame").getByRole("alert").count(),0);
 });
 await check("public signing: a first refusal reads as before, and a lost decline explains a closed link",async f=>{
  const {page,set,context}=f,token=await signingPage(f),dialog=page.getByRole("dialog"),closed={error:"Signing is closed for this recipient or envelope.",code:"SIGNING_CLOSED"};
@@ -243,10 +274,33 @@ await check("search: typing filters at once, writes history once and survives a 
  await search.fill("Fictional nav");await page.locator(".document-link").click();await page.locator(".envelope-drawer").getByLabel("Title",{exact:true}).waitFor();await page.goBack();await page.locator(".envelope-drawer").waitFor({state:"detached"});assert.equal(await search.inputValue(),"Fictional nav");
 });
 await check("search: a refused history write does not stop the page",async f=>{
- const {page,state,start}=f;state.envelopes.push({...structuredClone(state.envelopes[0]),id:"second",title:"Other fictional title"});await start();const search=page.getByLabel("Search envelopes");
- await page.evaluate(()=>{window.refuse=true;for(const kind of ["pushState","replaceState"]){const real=history[kind];history[kind]=function(...args){if(window.refuse)throw new DOMException("Too many calls","SecurityError");return real.apply(this,args);};}});
+ const {page,state,start}=f;state.envelopes.push({...structuredClone(state.envelopes[0]),id:"second",title:"Other fictional title"});await refusing(page);await start();const search=page.getByLabel("Search envelopes");
+ await page.evaluate(()=>{window.refuse=true;});
  await search.fill("Other");await page.waitForTimeout(500);assert.equal(await page.locator(".document-link").count(),1);await search.fill("Fictional nav");await page.waitForTimeout(500);assert.equal(await search.inputValue(),"Fictional nav");assert.equal(await page.locator(".document-link").innerText().then(text=>text.includes("navigation")),true);
- await page.evaluate(()=>{window.refuse=false;});await page.waitForTimeout(3300);await page.reload();await page.locator(".document-link").first().waitFor();assert.equal(await search.inputValue(),"Fictional nav");
+ await page.evaluate(()=>{window.refuse=false;});await page.waitForTimeout(3300);assert.ok(await page.evaluate(()=>window.refusals)<20,"the page kept writing without a pause");await page.reload();await page.locator(".document-link").first().waitFor();assert.equal(await search.inputValue(),"Fictional nav");
+});
+await check("history: filters, menu links and opening an envelope work while the browser refuses writes",async f=>{
+ const {page,state,start}=f;state.envelopes.push({...structuredClone(state.envelopes[0]),id:"second",title:"Other fictional title",state:"completed"});await refusing(page);await start();await page.evaluate(()=>{window.refuse=true;});
+ await page.getByRole("combobox",{name:"Status"}).click();await page.getByRole("option",{name:"Completed"}).click();await page.waitForTimeout(500);assert.equal(await page.locator(".document-link").count(),1);
+ await page.getByRole("link",{name:"Team",exact:true}).first().click();await page.getByRole("heading",{name:"Team",exact:true}).first().waitFor();
+ await page.goto(`${origin}/envelopes`);await page.locator(".document-link").first().waitFor();await page.evaluate(()=>{window.refuse=true;});await page.locator(".document-link").first().click();await page.getByLabel("Title",{exact:true}).waitFor();
+});
+await check("history: an older link with search text loads while the browser refuses writes",async f=>{
+ const {page}=f;await refusing(page);
+ // Refuse as soon as the page is there.
+ await page.addInitScript(()=>{new MutationObserver((_,watch)=>{if(document.querySelector(".app-sidebar")){window.refuse=true;watch.disconnect();}}).observe(document,{childList:true,subtree:true});});
+ await page.goto(`${origin}/envelopes?search=Fictional`);await page.locator(".document-link").first().waitFor();await page.waitForTimeout(1500);assert.equal(await page.getByLabel("Search envelopes").inputValue(),"Fictional");assert.ok(await page.evaluate(()=>window.refusals)<20,`the page tried ${await page.evaluate(()=>window.refusals)} times`);
+});
+await check("search: choosing Envelopes clears the list, also when the browser refuses writes",async f=>{
+ const {page,state,start}=f;state.envelopes.push({...structuredClone(state.envelopes[0]),id:"second",title:"Other fictional title"});await refusing(page);await start();const search=page.getByLabel("Search envelopes"),rows=page.locator(".document-link"),menu=page.getByRole("navigation",{name:"Main navigation"}).getByRole("link",{name:/^Envelopes/});
+ // Kept in history first, then refused: neither may come back.
+ await search.fill("Other");await page.waitForTimeout(500);await page.evaluate(()=>{window.refuse=true;});await menu.click();await page.waitForTimeout(500);assert.equal(await search.inputValue(),"");assert.equal(await rows.count(),2);
+ await search.fill("Fictional nav");await page.waitForTimeout(500);assert.equal(await rows.count(),1);await menu.click();await page.waitForTimeout(500);assert.equal(await search.inputValue(),"");assert.equal(await rows.count(),2);
+ await page.evaluate(()=>{window.refuse=false;});await page.waitForTimeout(3300);assert.equal(await search.inputValue(),"");await page.reload();await rows.first().waitFor();assert.equal(await search.inputValue(),"");
+ // A status in the address goes too, and Back still returns to it.
+ await page.getByRole("combobox",{name:"Status"}).click();await page.getByRole("option",{name:"Completed"}).click();await page.waitForURL("**status=completed");await search.fill("Other");await page.waitForTimeout(500);await menu.click();await page.waitForURL(url=>!url.search);assert.equal(await rows.count(),2);
+ await page.goBack();await page.waitForURL("**status=completed");await page.waitForTimeout(300);assert.equal(await search.inputValue(),"Other");
+ await page.evaluate(()=>{window.refuse=true;});await menu.click();await page.waitForTimeout(500);assert.equal(await search.inputValue(),"");assert.equal(await rows.count(),2);
 });
 // ---- Lost and late connections
 await check("no connection: signing in says so plainly and keeps the email",async f=>{
