@@ -82,7 +82,8 @@ async function requirePdf(page: Page) {
 
 async function captureGallery(origin: string) {
   const browser = await chromium.launch({
-    args: ["--force-color-profile=srgb", "--font-render-hinting=none"],
+    // Repainting only what changed rounds a few corner pixels differently from run to run.
+    args: ["--force-color-profile=srgb", "--font-render-hinting=none", "--disable-partial-raster"],
   });
   try {
     const context = await browser.newContext({
