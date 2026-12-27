@@ -177,6 +177,7 @@ await check("no answer: a large upload is given longer",async f=>{
 await check("saved, refresh failed: the drawer says it was saved",async f=>{
  const {page,set}=f,open=await drawer(f);await open.getByLabel("Title",{exact:true}).fill("Fictional saved title");set("GET /api/workspace","offline");await open.getByRole("button",{name:"Save draft"}).click();await open.getByText("Draft saved to the database").waitFor();await open.getByText(saved).waitFor();
  assert.equal(await open.getByText(offline).count(),0);
+ assert.equal(await open.locator(".envelope-feedback").evaluate(node=>{const boxes=[...node.children].filter(child=>child.offsetHeight).map(child=>child.getBoundingClientRect());return boxes[1].top-boxes[0].bottom;}),12);
 });
 await check("saved, refresh failed: reminder settings close and say they were saved",async f=>{
  const {page,set,state}=f;state.envelopes[0].state="completed";const open=await drawer(f);await open.getByRole("button",{name:/Lifecycle/}).click();await open.getByRole("button",{name:"Edit reminder and retention"}).click();const dialog=page.getByRole("dialog",{name:"Edit reminder and retention"});await dialog.getByLabel("Retention days").fill("90");
