@@ -2,6 +2,7 @@
 import { useEffect,useRef,useState } from "react";
 import { ErrorNotice } from "./app-kit";
 import { counted } from "@/lib/utils";
+import { formatMinuteUtc } from "@/lib/dates";
 import type { EnvelopeView } from "@/lib/ui-types";
 import { AlertDialog,AlertDialogAction,AlertDialogCancel,AlertDialogContent,AlertDialogDescription,AlertDialogFooter,AlertDialogHeader,AlertDialogTitle } from "./ui/alert-dialog";
 import { Button } from "./ui/button";
@@ -11,13 +12,12 @@ import { Label } from "./ui/label";
 
 type Lifecycle=EnvelopeView["lifecycle"];
 export type ScheduleChange={reminderDays?:number;retentionDays?:number};
-export const utcMinute=(date:string)=>`${new Date(date).toISOString().replace("T"," ").slice(0,16)} UTC`;
 // The scheduler waits three days when an envelope has no setting of its own.
 const reminderDays=(lifecycle:Lifecycle)=>lifecycle?.reminder_days??3;
 
 export function EnvelopeScheduleValues({lifecycle}:{lifecycle:Lifecycle}){
  const days=reminderDays(lifecycle);
- return <dl className="envelope-schedule"><dt>Reminder</dt><dd>{days?`After ${counted(days,"day")}`:"Off"}</dd><dt>Retention date</dt><dd>{lifecycle?.retention_at?utcMinute(lifecycle.retention_at):<span className="text-muted-foreground">Not set</span>}</dd></dl>;
+ return <dl className="envelope-schedule"><dt>Reminder</dt><dd>{days?`After ${counted(days,"day")}`:"Off"}</dd><dt>Retention date</dt><dd>{lifecycle?.retention_at?formatMinuteUtc(lifecycle.retention_at):<span className="text-muted-foreground">Not set</span>}</dd></dl>;
 }
 
 // Mounted inside the dialog, so each opening starts from the saved values.

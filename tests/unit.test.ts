@@ -19,7 +19,8 @@ import { inspectPdf, flatten, syntheticPdf, textPlacement, MAX_BYTES } from "../
 import { boundedBody, body, sameOrigin, file, handled } from "../server/http";
 import { AppError } from "../server/errors";
 import { returnPath,signedInDestination } from "../lib/login-return";
-import { envelopeTab,openEnvelope,withEnvelope,withEnvelopeTab } from "../lib/envelope-address";
+import { envelopeStep,envelopeTab,listFilters,noFilters,openEnvelope,withEnvelope,withEnvelopeStep,withEnvelopeTab,withFilters } from "../lib/envelope-address";
+import { formatCalendarDay,formatMinuteUtc,formatSecondUtc,parseCalendarDay } from "../lib/dates";
 import { counted } from "../lib/utils";
 import { accountMessage, ORIGIN_MESSAGE, recoveryMessage, RequestTimeout, signInMessage, withLoginTimeout } from "../lib/login-feedback";
 import { originTrusted, trustedOrigins } from "../server/origins";
@@ -157,6 +158,22 @@ test("an open envelope is a plain id on the list address and counts read natural
  for(const [id,expected] of [["one-2","one-2"],["../manage/backup",null],["a/b",null],["a?b",null],["",null]] as const)assert.equal(openEnvelope(new URLSearchParams({envelope:id})),expected);
  assert.equal(envelopeTab(new URLSearchParams("tab=activity")),"activity");assert.equal(envelopeTab(new URLSearchParams("tab=other")),"details");assert.equal(openEnvelope(null),null);
  assert.deepEqual([0,1,2].map(count=>counted(count,"page")),["0 pages","1 page","2 pages"]);
+});
+
+test("the list address carries search, filters and step, and ignores values it does not know",()=>{
+ const filters={...noFilters,search:"a & b",status:"draft",from:"2026-11-01"},href=withFilters("https://app.test/envelopes?envelope=one&tag=old",filters);
+ assert.equal(href,"/envelopes?envelope=one&search=a+%26+b&status=draft&from=2026-11-01");assert.deepEqual(listFilters(new URL(href,"https://app.test").searchParams),filters);
+ assert.equal(withFilters(`https://app.test${href}`,noFilters),"/envelopes?envelope=one");assert.deepEqual(listFilters(null),noFilters);
+ assert.deepEqual(listFilters(new URLSearchParams("status=other&visibility=all&from=2026-02-31&to=soon")),noFilters);
+ assert.equal(withEnvelopeStep("https://app.test/envelopes?envelope=one","fields"),"/envelopes?envelope=one&step=fields");assert.equal(withEnvelope("https://app.test/envelopes?status=draft&envelope=one&step=fields",null),"/envelopes?status=draft");
+ for(const [step,expected] of [["fields","fields"],["toString","details"],["","details"]] as const)assert.equal(envelopeStep(new URLSearchParams({step})),expected);
+});
+
+test("dates read one way and fields accept that form or the ISO one",()=>{
+ assert.equal(formatCalendarDay("2026-11-27"),"27 Nov 2026");assert.equal(formatMinuteUtc("2026-11-27T00:15:09.120Z"),"27 Nov 2026, 00:15 UTC");assert.equal(formatSecondUtc("2026-11-27T00:15:09.120Z"),"27 Nov 2026, 00:15:09");
+ for(let month=1;month<=12;month++){const day=`2028-${String(month).padStart(2,"0")}-29`;assert.equal(parseCalendarDay(formatCalendarDay(day)),day);}
+ for(const text of ["27 Nov 2026"," 27 november 2026 ","2026-11-27"])assert.equal(parseCalendarDay(text),"2026-11-27");
+ for(const text of ["","31 Feb 2026","2026-13-01","11/27/2026","27 Nov","27 Foo 2026"])assert.equal(parseCalendarDay(text),"");
 });
 
 test("non401 workspace errors retain diagnostics, setup guidance and recovery",()=>{

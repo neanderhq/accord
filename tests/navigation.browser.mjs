@@ -153,18 +153,32 @@ try{
  pass("a failed first request leaves out the workspace name, role and counts until they are known");
 
  const address=await fixture(),shared=address.page,opened=shared.locator(".envelope-drawer"),title=opened.getByLabel("Title",{exact:true}),ask=shared.getByRole("alertdialog",{name:"Discard unsaved changes?"}),at=path=>shared.waitForURL(`${origin}${path}`);
- await address.start();const reads=address.state.documents;await shared.getByLabel("Search envelopes").fill("Fictional");await shared.locator(".document-link").click();await title.waitFor();await at("/envelopes?envelope=fixture-envelope");
- await shared.goBack();await opened.waitFor({state:"detached"});await at("/envelopes");assert.equal(await shared.getByLabel("Search envelopes").inputValue(),"Fictional");
- await shared.goForward();await title.waitFor();await opened.getByRole("tab",{name:"Activity",exact:true}).click();await at("/envelopes?envelope=fixture-envelope&tab=activity");assert.equal(address.state.documents,reads);
+ await address.start();const reads=address.state.documents;await shared.getByLabel("Search envelopes").fill("Fictional");await shared.locator(".document-link").click();await title.waitFor();await at("/envelopes?search=Fictional&envelope=fixture-envelope");
+ await shared.goBack();await opened.waitFor({state:"detached"});await at("/envelopes?search=Fictional");assert.equal(await shared.getByLabel("Search envelopes").inputValue(),"Fictional");
+ await shared.goForward();await title.waitFor();await opened.getByRole("tab",{name:"Activity",exact:true}).click();await at("/envelopes?search=Fictional&envelope=fixture-envelope&tab=activity");assert.equal(address.state.documents,reads);
  await shared.reload();assert.equal(await opened.getByRole("tab",{name:"Activity",exact:true}).getAttribute("aria-selected"),"true");
- await opened.getByRole("tab",{name:"Details",exact:true}).click();await at("/envelopes?envelope=fixture-envelope");await title.fill("Fictional unsaved address");
- for(let i=0;i<2;i++){await shared.evaluate(()=>history.back());await ask.waitFor();await ask.getByRole("button",{name:"Keep editing"}).click();await ask.waitFor({state:"detached"});await at("/envelopes?envelope=fixture-envelope");assert.equal(await title.inputValue(),"Fictional unsaved address");}
- await shared.evaluate(()=>history.back());await ask.getByRole("button",{name:"Discard changes"}).click();await opened.waitFor({state:"detached"});await at("/envelopes");
+ await opened.getByRole("tab",{name:"Details",exact:true}).click();await at("/envelopes?search=Fictional&envelope=fixture-envelope");await title.fill("Fictional unsaved address");
+ for(let i=0;i<2;i++){await shared.evaluate(()=>history.back());await ask.waitFor();await ask.getByRole("button",{name:"Keep editing"}).click();await ask.waitFor({state:"detached"});await at("/envelopes?search=Fictional&envelope=fixture-envelope");assert.equal(await title.inputValue(),"Fictional unsaved address");}
+ await shared.evaluate(()=>history.back());await ask.getByRole("button",{name:"Discard changes"}).click();await opened.waitFor({state:"detached"});await at("/envelopes?search=Fictional");
  await shared.goto(`${origin}/?envelope=fixture-envelope`);await title.waitFor();await opened.getByRole("button",{name:"Close",exact:true}).click();await opened.waitFor({state:"detached"});await at("/");
  await shared.getByRole("link",{name:"Create envelope",exact:true}).click();await at("/?envelope=new");await opened.getByLabel("Envelope title",{exact:true}).fill("Fictional new draft");await opened.evaluate(node=>{window.createDrawer=node;});await opened.getByRole("button",{name:"Continue",exact:true}).click();
  await opened.getByRole("heading",{name:"Documents & details",exact:true}).waitFor();await at("/?envelope=fixture-draft");assert.equal(await opened.evaluate(node=>window.createDrawer===node),true);
  await shared.goBack();await opened.waitFor({state:"detached"});await at("/");await address.finish();
  pass("an open envelope and its Activity tab have an address; reload and Forward restore them, Back closes and still asks before discarding");
+
+ const kept=await fixture(),list=kept.page,search=list.getByLabel("Search envelopes"),chosen=list.getByLabel("Status",{exact:true}),more=list.getByRole("button",{name:/^Additional filters/});
+ Object.assign(kept.state.envelopes[0],{state:"completed"});kept.state.envelopes.push({...structuredClone(kept.state.envelopes[0]),id:"fixture-draft",title:"Fictional other draft",state:"draft"});
+ const showing=async()=>{await list.locator(".document-link").first().waitFor();assert.equal(await search.inputValue(),"Fictional");assert.equal(await chosen.innerText(),"Completed");assert.match(await more.getAttribute("aria-label"),/2 applied/);assert.equal(await list.locator(".document-link").count(),1);};
+ const filtered="/envelopes?search=Fictional&status=completed&from=2026-11-01&to=2026-11-30",entries=()=>list.evaluate(()=>history.length);
+ await kept.start();const before=await entries();await search.focus();await list.keyboard.type("Fictional");assert.equal(await search.inputValue(),"Fictional");await chosen.click();await list.getByRole("option",{name:"Completed",exact:true}).click();
+ await more.click();const from=list.getByLabel("Created from",{exact:true}),to=list.getByLabel("Created to",{exact:true});await from.fill("31 Feb 2026");await list.getByRole("button",{name:"Apply",exact:true}).click();assert.equal(await from.evaluate(node=>node.validationMessage),"Enter a date like 27 Nov 2026.");
+ await from.fill("1 november 2026");await to.fill("2026-11-30");await to.blur();assert.deepEqual([await from.inputValue(),await to.inputValue()],["1 Nov 2026","30 Nov 2026"]);await list.getByRole("button",{name:"Apply",exact:true}).click();
+ await list.waitForURL(url=>url.pathname+url.search===filtered);assert.equal(await entries(),before);await showing();await list.reload();await showing();
+ await list.locator(".document-link").click();const steps=list.locator(".envelope-drawer");await steps.getByRole("button",{name:"Lifecycle & retention",exact:true}).click();await list.waitForURL(url=>url.searchParams.get("step")==="lifecycle");
+ await list.reload();await steps.getByRole("button",{name:"Edit reminder and retention",exact:true}).waitFor();await steps.getByRole("button",{name:"Close",exact:true}).click();await steps.waitFor({state:"detached"});await list.waitForURL(url=>url.pathname+url.search===filtered);await showing();
+ const menu=list.getByRole("navigation",{name:"Main navigation"});await menu.getByRole("link",{name:"Team",exact:true}).click();await list.getByRole("heading",{name:"Team",exact:true}).waitFor();await list.goBack();await showing();
+ await menu.getByRole("link",{name:/Envelopes/}).click();await list.waitForURL(url=>!url.search);await list.waitForFunction(()=>document.querySelectorAll(".document-link").length===2);assert.equal(await search.inputValue(),"");await list.goBack();await showing();await kept.finish();
+ pass("search, filters and the open step live in the address: reload, Back, Close and shared links bring them back");
 
  const counts=await fixture();Object.assign(counts.state.envelopes[0],{state:"completed"});counts.state.envelopes.push({...structuredClone(counts.state.envelopes[0]),id:"fixture-second",title:"Fictional second agreement"},{...structuredClone(counts.state.envelopes[0]),id:"fixture-archived",title:"Fictional archived agreement",archived_at:"2026-11-28T00:00:00Z"});
  const matches=async count=>{await counts.page.waitForFunction(value=>document.querySelector(".app-sidebar [data-count-badge]")?.textContent===value,String(count));assert.equal(await counts.page.locator(".document-link").count(),count);};
@@ -191,7 +205,7 @@ try{
   await edit.click();assert.equal(await days.inputValue(),"3");await days.fill("31");await save.click();assert.equal(state.schedules,undefined);await days.fill("1");
   state.failSchedule=true;await save.click();await dialog.getByText("Fictional schedule failure.",{exact:true}).waitFor();assert.equal(await days.inputValue(),"1");
   state.failSchedule=false;await save.click();await closed();await drawer.getByText("Reminder and retention saved.",{exact:true}).waitFor();assert.deepEqual(await values.allInnerTexts(),["After 1 day","Not set"]);
-  await edit.click();await days.fill("0");await keep.fill("30");await save.click();await closed();const shown=await values.allInnerTexts();assert.equal(shown[0],"Off");assert.match(shown[1],/^\d{4}-\d\d-\d\d \d\d:\d\d UTC$/);
+  await edit.click();await days.fill("0");await keep.fill("30");await save.click();await closed();const shown=await values.allInnerTexts();assert.equal(shown[0],"Off");assert.match(shown[1],/^\d{1,2} \w{3,4} \d{4}, \d\d:\d\d UTC$/);
   // Only the changed setting is sent, so one edit never moves the other.
   assert.deepEqual(state.schedules.slice(-2).map(({envelopeId,...change})=>change),[{action:"schedule",reminderDays:1},{action:"schedule",reminderDays:0,retentionDays:30}]);
   await edit.click();assert.equal(await keep.inputValue(),"30");await page.evaluate(()=>history.back());await closed();await page.goBack();await drawer.waitFor({state:"detached"});await f.finish();

@@ -9,3 +9,4 @@ export type EnvelopeView={id:string;owner_id?:string;title:string;state:string;v
 export type WorkspaceView={company:{id:string;name:string};role:string;userId:string;envelopes:EnvelopeView[];verificationOnly:boolean;developmentLinks:boolean};
 // What the Envelopes list shows first. Archived and deleted ones need a filter.
 export function isActiveEnvelope(envelope:EnvelopeView){return !envelope.archived_at&&!envelope.deleted_at;}
+export const envelopeStates=["draft","sent","viewed","part-signed","completed","declined","voided","expired"];

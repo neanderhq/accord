@@ -1,5 +1,6 @@
 "use client";
 import { Eye,RefreshCw } from "lucide-react";
+import { formatDay } from "@/lib/dates";
 
 import { useEffect, useState } from "react";
 import Link from "./workspace-link";
@@ -126,7 +127,7 @@ export function BulkSend({templates}: {templates: Template[]}) {
         </div>
         {batches.length===0&&<p className="text-sm text-muted-foreground">No batches yet.</p>}
         {batches.map(batch=><details key={batch.id} className="min-w-0 rounded-md border p-3" open={batch.id===batches[0].id}>
-          <summary className="cursor-pointer break-words font-medium">{batch.template_name} · {counted(batch.entries.length,"envelope")} · {new Date(batch.created_at).toLocaleDateString()}</summary>
+          <summary className="cursor-pointer break-words font-medium">{batch.template_name} · {counted(batch.entries.length,"envelope")} · {formatDay(batch.created_at)}</summary>
           <ul className="mt-2 divide-y">
             {batch.entries.map(entry=><li key={entry.envelope_id} className="break-words py-2 text-sm">
               <Link className="text-primary underline" href={`/envelopes/${entry.envelope_id}`}>{entry.name}</Link>

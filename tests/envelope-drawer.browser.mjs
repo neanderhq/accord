@@ -166,7 +166,7 @@ try {
   await details.getByRole("tab",{name:"Activity",exact:true}).click();
   assert.equal(await details.getByRole("tabpanel",{name:"Details",exact:true}).isVisible(),false);
   const activity=details.getByRole("tabpanel",{name:"Activity",exact:true});await activity.getByText("envelope created",{exact:true}).waitFor();
-  assert.equal(await activity.locator("time").textContent(),"2026-11-27T00:15:00.000Z");assert.equal(await activity.getByText("Alex Rivera",{exact:true}).count(),1);
+  assert.equal(await activity.locator("time").evaluate(node=>`${node.textContent} | ${node.title}`),"27 Nov 2026, 00:15:00 | 2026-11-27T00:15:00.000Z");assert.equal(await activity.getByText("Alex Rivera",{exact:true}).count(),1);
   await details.screenshot({path:`${evidence}/desktop-activity.png`});
   await details.getByRole("button",{name:"Close",exact:true}).click();
   const discard=page.getByRole("alertdialog",{name:"Discard unsaved changes?"});await discard.waitFor();await discard.getByRole("button",{name:"Keep editing"}).click();await page.waitForFunction(()=>document.activeElement?.classList.contains("envelope-close"));
@@ -242,7 +242,7 @@ try {
   await freeze.getByRole("button",{name:"Confirm & freeze",exact:true}).click();await freeze.getByRole("button",{name:"Saving…",exact:true}).waitFor();await page.keyboard.press("Escape");
   assert.equal(await freeze.getAttribute("data-state"),"open");assert.equal(await page.locator(".envelope-drawer").getAttribute("data-state"),"open");assert.equal(state.sends,0);
   releaseFreeze();state.hold=null;await freeze.waitFor({state:"hidden"});await drawer.getByText("Sent documents, fields, recipients and routing are frozen.",{exact:false}).waitFor();assert.equal(state.sends,1);
-  assert.equal(state.created,1);assert.equal(state.uploads,1);assert.equal(await page.evaluate(()=>window.drawerSentinel),"preserve-dashboard");assert.match(page.url(),/\/envelopes\?envelope=[\w-]{36}$/);
+  assert.equal(state.created,1);assert.equal(state.uploads,1);assert.equal(await page.evaluate(()=>window.drawerSentinel),"preserve-dashboard");assert.match(page.url(),/\/envelopes\?(?:[^#]*&)?envelope=[\w-]{36}(?:&step=\w+)?$/);
   await drawer.getByRole("button",{name:"Close",exact:true}).click();await drawer.waitFor({state:"hidden"});
   await page.getByRole("button",{name:/^Additional filters/}).click();await page.getByRole("button",{name:"Clear filters",exact:true}).click();await page.getByRole("textbox",{name:"Search envelopes"}).fill("Fixture renamed agreement");await page.locator(".document-link").filter({hasText:"Fixture renamed agreement"}).waitFor();
   assert.ok(state.workspaceReads>2);assert.deepEqual(state.blocked,[]);assert.deepEqual(state.errors,[]);
@@ -284,7 +284,7 @@ try {
     else assert.equal(await restricted.page.getByRole("link",{name:"Create envelope",exact:true}).count(),0);
     await restricted.page.locator(".document-link").click();const view=restricted.page.getByRole("dialog",{name:restricted.existing.title,exact:true});await view.getByLabel("Title",{exact:true}).waitFor();
     assert.equal(await view.getByLabel("Title",{exact:true}).isDisabled(),true);assert.equal(await view.getByRole("button",{name:"Save draft",exact:true}).count(),0);assert.equal(await view.getByText("Sharing",{exact:true}).count(),0);
-    await view.getByRole("tab",{name:"Activity",exact:true}).click();await view.getByText("envelope created",{exact:true}).waitFor();assert.equal(await view.locator("time").textContent(),"2026-11-27T00:15:00.000Z");
+    await view.getByRole("tab",{name:"Activity",exact:true}).click();await view.getByText("envelope created",{exact:true}).waitFor();assert.equal(await view.locator("time").evaluate(node=>`${node.textContent} | ${node.title}`),"27 Nov 2026, 00:15:00 | 2026-11-27T00:15:00.000Z");
     assert.deepEqual(restricted.state.blocked,[]);assert.deepEqual(restricted.state.errors,[]);await restricted.context.close();
   }
   check("viewer/shared-sender drawers retain ownership and role restrictions");
