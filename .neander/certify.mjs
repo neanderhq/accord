@@ -6,9 +6,13 @@ import { setTimeout as pause } from 'node:timers/promises';
 const origin = new URL(process.env.NEANDER_CERTIFICATION_ORIGIN);
 const inbox = process.env.NEANDER_CERTIFICATION_INBOX;
 const mailToken = process.env.NEANDER_CERTIFICATION_MAIL_TOKEN;
+const teammateInbox = process.env.NEANDER_CERTIFICATION_TEAMMATE_INBOX;
+const teammateMailToken = process.env.NEANDER_CERTIFICATION_TEAMMATE_MAIL_TOKEN;
 assert.equal(origin.href, `${origin.origin}/`);
 assert.equal(origin.protocol, 'https:');
 assert.ok(inbox && mailToken, 'Require the disposable staging inbox');
+assert.ok(teammateInbox && teammateMailToken, 'Require the disposable teammate inbox');
+assert.ok(inbox.toLowerCase() !== teammateInbox.toLowerCase(), 'Require a teammate address distinct from the publisher');
 
 let cookie;
 async function app(path, { status = 200, method = 'GET', body, headers = {}, anonymous = false } = {}) {
@@ -32,23 +36,23 @@ function session(response) {
   return value;
 }
 
-async function mailbox(path) {
+async function mailbox(path, token) {
   const response = await fetch(new URL(path, 'https://api.mail.tm'), {
-    headers: { Authorization: `Bearer ${mailToken}` }, redirect: 'error', signal: AbortSignal.timeout(15_000),
+    headers: { Authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(15_000),
   });
   assert.equal(response.status, 200, 'Read the disposable mailbox');
   return response.json();
 }
 
-async function waitForMail(subject, link, timeout = 180_000) {
+async function waitForMail(subject, link, recipient, token, timeout = 180_000) {
   const inspected = new Set();
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
-    for (const listed of (await mailbox('/messages'))['hydra:member']) {
+    for (const listed of (await mailbox('/messages', token))['hydra:member']) {
       if (inspected.has(listed.id) || !subject.test(listed.subject)) continue;
-      const message = await mailbox(`/messages/${encodeURIComponent(listed.id)}`);
+      const message = await mailbox(`/messages/${encodeURIComponent(listed.id)}`, token);
       const content = [message.text, ...(message.html || [])].join('\n');
-      if (message.to.some(item => item.address === inbox) && content.includes(origin.origin + link)) return message.id;
+      if (message.to.some(item => item.address === recipient) && content.includes(origin.origin + link)) return message.id;
       inspected.add(listed.id);
     }
     await pause(3_000);
@@ -63,14 +67,14 @@ assert.equal(ready.headers.has('set-cookie'), false);
 const config = await (await app('/api/auth/managed')).json();
 assert.ok(config.apiKey && config.tenantId && config.projectId && config.authDomain);
 assert.equal(Boolean(config.emulatorUrl), false);
-const seen = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
+const seen = new Set((await mailbox('/messages', mailToken))['hydra:member'].map(message => message.id));
 await app('/api/company-setup', { method: 'POST', body: { action: 'request-link', email: inbox } });
 const mailDeadline = Date.now() + 150_000;
 let verificationCode;
 while (!verificationCode && Date.now() < mailDeadline) {
-  for (const listed of (await mailbox('/messages'))['hydra:member']) {
+  for (const listed of (await mailbox('/messages', mailToken))['hydra:member']) {
     if (seen.has(listed.id)) continue;
-    const message = await mailbox(`/messages/${encodeURIComponent(listed.id)}`);
+    const message = await mailbox(`/messages/${encodeURIComponent(listed.id)}`, mailToken);
     seen.add(listed.id);
     if (!message.to.some(item => item.address === inbox)) continue;
     for (const raw of message.text?.match(/https:\/\/[^\s<>]+/g) || []) {
@@ -110,10 +114,10 @@ try {
   const contacts = await (await app('/api/manage/contacts')).json();
   assert.ok(contacts.some(contact => contact.id === contactId && contact.name === name));
   const invitation = await (await app('/api/manage/invite', {
-    method: 'POST', body: { email: inbox, role: 'admin' },
+    method: 'POST', body: { email: teammateInbox, role: 'admin' },
   })).json();
   assert.equal(invitation.queued, true);
-  messageId = await waitForMail(/^You are invited to Neander E-Signatures$/, '/invite/');
+  messageId = await waitForMail(/^You are invited to Neander E-Signatures$/, '/invite/', teammateInbox, teammateMailToken);
 } finally {
   await app('/api/auth/managed', { method: 'DELETE' });
 }
