@@ -932,7 +932,9 @@ select#bulk-template:not([multiple]):not([size]):dir(rtl) { background-position:
 .document-problem>[data-slot=alert]{width:100%}
 .answer-ink{position:absolute;inset:0;width:100%;height:100%;overflow:visible;color:#14233b;pointer-events:none}
 .answer-ink text{fill:currentColor;font-family:Helvetica,Arial,'Liberation Sans',sans-serif;white-space:pre}
-.answer-ink [data-script]{font-family:'Times New Roman',Tinos,'Liberation Serif',Times,serif;font-style:italic}
+/* Set letter by letter, as the signed PDF does. */
+.answer-ink [data-script]{font-family:'Mr De Haviland',cursive;font-kerning:none;font-variant-ligatures:none;font-feature-settings:'calt' 0,'liga' 0}
+@font-face{font-family:'Mr De Haviland';src:url('/fonts/MrDeHaviland-Regular.ttf') format('truetype');font-display:block}
 /* Signing: the bar on top, the documents in the middle, consent at the bottom */
 .signing-page{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;background:var(--muted)}
 .dark .signing-page{background:var(--background)}
@@ -944,11 +946,13 @@ select#bulk-template:not([multiple]):not([size]):dir(rtl) { background-position:
 .signing-title p{font-size:14px;color:var(--muted-foreground);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .signing-guide{background:var(--card);border-bottom:1px solid var(--border);box-shadow:0 4px 14px rgb(0 0 0/.05)}
 .signing-guide>div,.signing-consent>div{max-width:940px;margin:0 auto;padding:14px 20px;display:grid;gap:12px}
-.signing-steps{margin:0;font-size:14px}
+.signing-steps{justify-content:center;margin:0;font-size:14px}
 .signing-steps [data-done]>span{border-color:transparent;background:var(--sidebar-accent);color:var(--link)}
 .signing-steps [data-done] svg{width:14px;height:14px}
-.signing-act{display:flex;align-items:center;gap:12px 20px}
-.signing-say{flex:1;min-width:0;display:grid;gap:8px;overflow-wrap:anywhere}.signing-say b{font-weight:600}
+/* The words stand in the middle under the steps; the button keeps its place at the right. */
+.signing-act{display:grid;grid-template-columns:minmax(170px,1fr) minmax(0,440px) minmax(170px,1fr);align-items:center;gap:12px 20px}
+.signing-act>[data-slot=button]{justify-self:end}
+.signing-say{grid-column:2;min-width:0;display:grid;gap:8px;text-align:center;overflow-wrap:anywhere}.signing-say b{font-weight:600}
 .signing-act [data-slot=button]{min-height:44px}
 .signing-progress{height:5px;border-radius:3px;background:var(--muted);overflow:hidden}
 .signing-progress i{display:block;height:100%;border-radius:3px;background:var(--primary)}
@@ -979,16 +983,21 @@ button.sign-box::after{content:"";position:absolute;inset:-8px}
 .sign-problem{position:absolute;z-index:6;left:0;top:calc(100% + 6px);width:max-content;max-width:min(280px,80cqw);padding:6px 10px;border-radius:6px;background:#b91c1c;color:#fff;font:500 13px/18px var(--font-body)}
 .sign-box[data-side=right] .sign-problem{left:auto;right:0}
 .signature-pad{width:100%;height:auto;aspect-ratio:640/200;border:1px dashed var(--input);border-radius:8px;touch-action:none;cursor:crosshair}
-.signature-preview{display:flex;flex-wrap:wrap;align-items:center;gap:8px 28px;min-height:72px;padding:12px 16px;border:1px solid var(--border);border-radius:8px;font:italic 28px/1.2 'Times New Roman',Tinos,'Liberation Serif',Times,serif;color:#14233b}
-.signature-preview span{overflow-wrap:anywhere}
+.signature-sample{position:relative;display:block;width:100%;aspect-ratio:220/44;border:1px solid var(--border);border-radius:6px;background:#fff}
+.signature-choice{display:grid;grid-template-columns:auto 72px minmax(0,1fr);align-items:center;gap:12px;padding:10px 10px 10px 14px;border:1px solid var(--input);border-radius:8px;font-size:14px;font-weight:500;cursor:pointer}
+.signature-choice:hover{background:var(--muted)}
+.signature-choice:has([data-state=checked]){border-color:var(--primary);box-shadow:inset 0 0 0 1px var(--primary)}
 @media(prefers-reduced-motion:no-preference){.signing-progress i{transition:width .28s ease}}
 @media(max-width:640px),(max-height:520px){
  .signing-bar{padding:8px 12px 8px 16px}
  .signing-title p>span{display:none}
  .signing-guide>div,.signing-consent>div{padding:12px 16px}
- .signing-act,.signing-consent>div{flex-wrap:wrap}
- .signing-say,.signing-agree{flex-basis:100%}
- .signing-act [data-slot=button],.signing-consent>div>[data-slot=button]{flex:1 1 100%}
+ .signing-act{grid-template-columns:minmax(0,1fr)}
+ .signing-say{grid-column:1}
+ .signing-act>[data-slot=button]{justify-self:stretch}
+ .signing-consent>div{flex-wrap:wrap}
+ .signing-agree{flex-basis:100%}
+ .signing-consent>div>[data-slot=button]{flex:1 1 100%}
  .signing-page[data-agreed] .signing-guide{position:fixed;inset:auto 0 0;z-index:20;border-bottom:0;border-top:1px solid var(--border);box-shadow:0 -4px 14px rgb(0 0 0/.06);padding-bottom:env(safe-area-inset-bottom)}
  .signing-documents{padding:14px 12px 32px}
  .signing-page[data-agreed] .signing-documents{padding-bottom:calc(var(--guide) + 32px)}
@@ -1004,5 +1013,5 @@ button.sign-box::after{content:"";position:absolute;inset:-8px}
 @media(max-height:520px){
  .signing-top,.signing-consent{position:static}
  .signing-page[data-agreed] .signing-steps{display:none}
- .signing-act{flex-wrap:nowrap}.signing-act [data-slot=button]{flex:none}
+ .signing-act{grid-template-columns:minmax(0,1fr) auto}.signing-say{text-align:start}
 }

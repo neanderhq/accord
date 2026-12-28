@@ -5,3 +5,5 @@ Accord was built by Ibrahim Abdelrahman using Neander. This repository begins wi
 The source includes the Active/Archived/Deleted envelope UI and matching CSV visibility filter. Upstream Git history, production records, customer documents, actual signing evidence, private credentials and external scheduler jobs are not imported. Delivery-specific acceptance notes were removed before the first commit.
 
 Accord is inspired by DocuSign workflows and is not affiliated with DocuSign. Existing third-party foundation notices are retained in `public/neander-foundation-LICENSE.txt`.
+
+Typed signatures use the unmodified font Mr De Haviland by Alejandro Paul from [Google Fonts](https://fonts.google.com/specimen/Mr+De+Haviland), under the SIL Open Font License 1.1 in `public/fonts/MrDeHaviland-OFL.txt`. The font is embedded in the signed PDFs. `lib/script-font.ts` holds its glyph measurements; update both together.

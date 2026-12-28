@@ -1,10 +1,12 @@
 "use client";
 import { useEffect,useRef,useState } from "react";
 import { initialsOf,typable,type Mark,type Marks,type Point } from "@/lib/signing";
+import { AnswerInk } from "./answer-ink";
 import { Button } from "./ui/button";
 import { Dialog,DialogContent,DialogDescription,DialogFooter,DialogHeader,DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
+import { RadioGroup,RadioGroupItem } from "./ui/radio-group";
 import { Tabs,TabsContent,TabsList,TabsTrigger } from "./ui/tabs";
 
 const pad={width:640,height:200};
@@ -34,55 +36,47 @@ function drawingProblem(strokes:Strokes,what:string){
  if(Math.max(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys))<40)return `Draw your ${what} a little larger.`;
  return strokes.length>20?`Draw your ${what} with fewer strokes, or type it.`:"";
 }
-const typed=(mark?:Mark)=>mark&&"text" in mark?mark.text:undefined,drawn=(mark?:Mark)=>mark&&"strokes" in mark?mark.strokes:undefined;
+const typed=(mark?:Mark)=>mark&&"text" in mark?mark:undefined,drawn=(mark?:Mark)=>mark&&"strokes" in mark?mark.strokes:undefined;
+/** The writing exactly as the document will have it. */
+const Sample=({type,text}:{type:"signature"|"initials";text:string})=><span className="signature-sample" data-paper=""><AnswerInk type={type} value={typable(text)?text.trim():""} box={{width:220,height:44}}/></span>;
 
-/** Made once, used in every signature and initials field. Asks only for what this person's fields need. */
-export function SignatureDialog({name,needs,marks,filled,onUse,onEmpty,onClose}:{name:string;needs:{signature:boolean;initials:boolean};marks:Marks;filled:boolean;onUse:(marks:Marks)=>void;onEmpty:()=>void;onClose:()=>void}){
- const usable=typable(name)?name:"";
- const [mode,setMode]=useState(drawn(marks.signature)??drawn(marks.initials)?"draw":"type");
- const [text,setText]=useState(typed(marks.signature)??usable),[letters,setLetters]=useState(typed(marks.initials)??initialsOf(usable)),[corrected,setCorrected]=useState(typed(marks.initials)!==undefined);
- const [strokes,setStrokes]=useState<Strokes>(drawn(marks.signature)??[]),[small,setSmall]=useState<Strokes>(drawn(marks.initials)??[]),[problem,setProblem]=useState<{part:string;text:string}|null>(null);
- const wrong=(part:string,message:string)=>{setProblem({part,text:message});document.getElementById(part)?.focus();};
+/** Asks for the kind of field that was pressed. The answer is then used in every field of that kind. */
+export function SignatureDialog({kind,name,marks,filled,onUse,onEmpty,onClose}:{kind:"signature"|"initials";name:string;marks:Marks;filled:boolean;onUse:(marks:Marks)=>void;onEmpty:()=>void;onClose:()=>void}){
+ const usable=typable(name)?name:"",signature=kind==="signature",made=typed(marks.signature);
+ const [mode,setMode]=useState(drawn(marks[kind])||!marks[kind]&&(drawn(marks.signature)||drawn(marks.initials))?"draw":"type");
+ const [text,setText]=useState(made?.name??made?.text??usable),[letters,setLetters]=useState(typed(marks.initials)?.text??initialsOf(text));
+ const [shows,setShows]=useState(made?.name&&made.text!==made.name?"initials":"name");
+ const [strokes,setStrokes]=useState<Strokes>(drawn(marks[kind])??[]),[problem,setProblem]=useState("");
+ const input=useRef<HTMLInputElement>(null),value=signature?text:letters,what=signature?"signature":"initials";
  function use(){
-  const next:Marks={...marks};
-  if(mode==="type"){
-   for(const [part,value,what] of [["signature-text",text,"name"],["signature-initials",letters,"initials"]] as const){
-    if(part==="signature-text"?!needs.signature:!needs.initials)continue;
-    if(!value.trim())return wrong(part,`Type your ${what}.`);
-    if(!typable(value))return wrong(part,"Only Western European characters can be typed. Choose Draw instead.");
-   }
-   if(needs.signature)next.signature={text:text.trim()};
-   if(needs.initials)next.initials={text:letters.trim()};
-  }else{
-   for(const [needed,value,what] of [[needs.signature,strokes,"signature"],[needs.initials,small,"initials"]] as const){
-    const message=needed&&drawingProblem(value,what);if(message)return setProblem({part:what,text:message});
-   }
-   if(needs.signature)next.signature={strokes};
-   if(needs.initials)next.initials={strokes:small};
+  if(mode==="draw"){
+   const message=drawingProblem(strokes,what);if(message)return setProblem(message);
+   return onUse({...marks,[kind]:{strokes}});
   }
-  onUse(next);
+  const message=!value.trim()?`Type your ${signature?"name":"initials"}.`:!typable(value)?"Only Western European characters can be typed. Choose Draw instead.":"";
+  if(message){setProblem(message);return input.current?.focus();}
+  if(!signature)return onUse({...marks,initials:{text:letters.trim()}});
+  // The initials follow the name, so an initials field needs no second question.
+  onUse({signature:{text:shows==="initials"?letters:text.trim(),name:text.trim()},initials:drawn(marks.initials)?marks.initials:{text:letters}});
  }
- const message=(part:string)=>problem?.part===part&&<p id={`${part}-problem`} role="alert" className="text-sm text-destructive">{problem.text}</p>;
- const field=(id:string,label:string,value:string,change:(value:string)=>void,most:number)=><div className="grid gap-2"><Label htmlFor={id}>{label}</Label><Input id={id} className="h-11" autoComplete="off" maxLength={most} value={value} aria-invalid={problem?.part===id||undefined} aria-describedby={problem?.part===id?`${id}-problem`:undefined} onFocus={event=>event.target.select()} onChange={event=>{setProblem(null);change(event.target.value);}}/>{message(id)}</div>;
- const title=needs.signature?"Your signature":"Your initials";
- return <Dialog open onOpenChange={open=>{if(!open)onClose();}}><DialogContent onCloseAutoFocus={event=>event.preventDefault()} onOpenAutoFocus={event=>{const field=document.getElementById(needs.signature?"signature-text":"signature-initials") as HTMLInputElement|null;
+ const change=(next:string)=>{setProblem("");if(signature){setText(next);setLetters(initialsOf(next));}else setLetters(next);};
+ const message=problem&&<p id="signature-problem" role="alert" className="text-sm text-destructive">{problem}</p>;
+ return <Dialog open onOpenChange={open=>{if(!open)onClose();}}><DialogContent onCloseAutoFocus={event=>event.preventDefault()} onOpenAutoFocus={event=>{const field=input.current;
   // The name is filled in already, so a phone does not need its keyboard yet.
   if(field&&(matchMedia("(pointer:fine)").matches||!field.value)){event.preventDefault();field.focus();}}}>
-  <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription>{needs.signature?"Make it once. It is used wherever you sign.":"Make them once. They are used wherever they are needed."}</DialogDescription></DialogHeader>
+  <DialogHeader><DialogTitle>{signature?"Your signature":"Your initials"}</DialogTitle><DialogDescription>{signature?"Make it once. It is used wherever you sign.":"Make them once. They are used wherever they are needed."}</DialogDescription></DialogHeader>
   <form className="grid gap-5" noValidate onSubmit={event=>{event.preventDefault();use();}}>
-   <Tabs value={mode} onValueChange={value=>{setMode(value);setProblem(null);}} className="gap-5">
+   <Tabs value={mode} onValueChange={value=>{setMode(value);setProblem("");}} className="gap-5">
     <TabsList className="grid w-full grid-cols-2 group-data-[orientation=horizontal]/tabs:h-12"><TabsTrigger value="type">Type</TabsTrigger><TabsTrigger value="draw">Draw</TabsTrigger></TabsList>
-    <TabsContent value="type" className="grid gap-4">
-     {needs.signature&&field("signature-text","Full name",text,value=>{setText(value);if(!corrected)setLetters(initialsOf(value));},100)}
-     {needs.initials&&field("signature-initials","Initials",letters,value=>{setCorrected(true);setLetters(value);},10)}
-     <div className="signature-preview" data-paper="" aria-hidden="true">{needs.signature&&<span>{text||" "}</span>}{needs.initials&&<span>{letters||" "}</span>}</div>
+    <TabsContent value="type" className="grid gap-5">
+     <div className="grid gap-2"><Label htmlFor="signature-text">{signature?"Full name":"Initials"}</Label><Input ref={input} id="signature-text" className="h-11" autoComplete="off" maxLength={signature?100:10} value={value} aria-invalid={!!problem||undefined} aria-describedby={problem?"signature-problem":undefined} onFocus={event=>event.target.select()} onChange={event=>change(event.target.value)}/>{message}</div>
+     {signature?<div className="grid gap-2"><p id="signature-shows" className="text-sm font-medium">Show in the document</p>
+      <RadioGroup value={shows} onValueChange={setShows} aria-labelledby="signature-shows" className="gap-2">{([["name","Full name",text],["initials","Initials",letters]] as const).map(([id,label,sample])=><label key={id} className="signature-choice"><RadioGroupItem value={id} aria-label={label}/><span>{label}</span><Sample type="signature" text={sample}/></label>)}</RadioGroup></div>
+     :<Sample type="initials" text={letters}/>}
     </TabsContent>
-    <TabsContent value="draw" className="grid gap-4">
-     {needs.signature&&<div className="grid gap-2"><p className="text-sm font-medium">Signature</p><DrawingPad label="Draw your signature here" strokes={strokes} onChange={value=>{setProblem(null);setStrokes(value);}}/>{message("signature")}</div>}
-     {needs.initials&&<div className="grid gap-2"><p className="text-sm font-medium">Initials</p><DrawingPad label="Draw your initials here" strokes={small} onChange={value=>{setProblem(null);setSmall(value);}}/>{message("initials")}</div>}
-    </TabsContent>
+    <TabsContent value="draw" className="grid gap-2"><DrawingPad label={`Draw your ${what} here`} strokes={strokes} onChange={value=>{setProblem("");setStrokes(value);}}/>{message}</TabsContent>
    </Tabs>
-   <DialogFooter>{filled&&<Button type="button" variant="ghost" className="sm:mr-auto min-h-11" onClick={onEmpty}>Remove from this field</Button>}<Button type="button" variant="outline" className="min-h-11" onClick={onClose}>Cancel</Button><Button type="submit" className="min-h-11">{needs.signature?"Use this signature":"Use these initials"}</Button></DialogFooter>
+   <DialogFooter className="max-[400px]:[&>button]:w-full">{filled&&<Button type="button" variant="ghost" className="sm:mr-auto sm:-ml-4 min-h-11" onClick={onEmpty}>Remove from this field</Button>}<Button type="button" variant="outline" className="min-h-11" onClick={onClose}>Cancel</Button><Button type="submit" className="min-h-11">{signature?"Use this signature":"Use these initials"}</Button></DialogFooter>
   </form>
  </DialogContent></Dialog>;
 }

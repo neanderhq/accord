@@ -1,8 +1,10 @@
-import { PDFDocument, PDFName, PDFArray, StandardFonts, rgb, degrees } from "pdf-lib";
+import { PDFDocument, PDFName, PDFArray, type PDFRef, StandardFonts, rgb, degrees } from "pdf-lib";
 import { isDrawing,parseDrawing } from "../lib/drawing";
 import { hash } from "./crypto";
 import { AppError } from "./errors";
 import { fitText } from "../lib/field-text";
+import { placeScript,scriptSize } from "../lib/script-font";
+import { drawScript,embedScript } from "./script-font";
 import { formatCalendarDay } from "../lib/dates";
 import { PDF_COPY, type Field } from "../lib/model";
 import { tidyPages } from "./pdf-pages";
@@ -67,10 +69,11 @@ async function openForSigning(bytes: Uint8Array) {
 }
 export async function flatten(bytes: Uint8Array, fields: Field[], values: Record<string,string|boolean>) {
   const pdf=await openForSigning(bytes);
-  const font=await pdf.embedFont(StandardFonts.Helvetica), script=await pdf.embedFont(StandardFonts.TimesRomanItalic);
+  const font=await pdf.embedFont(StandardFonts.Helvetica);
+  let script:PDFRef|undefined;
   for (const f of fields) {
     const v=values[f.id]; if(v === undefined || v === false || v === "") continue;
-    const page=pdf.getPage(f.page), chosen=f.type === "signature" || f.type === "initials" ? script : font;
+    const page=pdf.getPage(f.page);
     const rotationValue=((page.getRotation().angle%360)+360)%360;
     if(typeof v==="string" && isDrawing(v)) {
       const placement=textPlacement(f,rotationValue);
@@ -87,11 +90,16 @@ export async function flatten(bytes: Uint8Array, fields: Field[], values: Record
       lines.forEach((line,i)=>page.drawText(line,{...placement.point(3,last+(lines.length-1-i)*lead),size,font,rotate:degrees(rotation),color:rgb(.08,.14,.23)}));
       continue;
     }
-    const width=chosen.widthOfTextAtSize(text, 1);
-    const size=Math.min(f.type === "signature" ? 22 : 12, placement.height-4, (placement.width-6)/Math.max(width,1));
+    if(f.type==="signature"||f.type==="initials") {
+      const line=placeScript(text,placement,scriptSize(f.type));
+      drawScript(page,script??=await embedScript(pdf),line,placement.point(line.x,line.y),rotation);
+      continue;
+    }
+    const width=font.widthOfTextAtSize(text, 1);
+    const size=Math.min(12, placement.height-4, (placement.width-6)/Math.max(width,1));
     const baseline=Math.max(2,(placement.height-size)/2);
     const origin=placement.point(3,baseline);
-    page.drawText(text,{...origin,size,font:chosen,rotate:degrees(rotation),color:rgb(.08,.14,.23) });
+    page.drawText(text,{...origin,size,font,rotate:degrees(rotation),color:rgb(.08,.14,.23) });
   }
   if(pdf.catalog.has(PDFName.of("AcroForm"))) pdf.getForm().flatten();
   // pdf-lib can create empty annotation arrays while drawing text. Clean only

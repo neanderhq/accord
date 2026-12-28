@@ -3,8 +3,8 @@ import { displayedBox,SIDE,tooLong,type Box } from "./field-text";
 import { TYPABLE,type Field,type Geometry } from "./model";
 import { placeOnPage } from "./page-place";
 export type Point=[number,number];
-/** A signature or initials the signer made once: typed text, or strokes in points of the drawing pad, from its lower left. */
-export type Mark={text:string}|{strokes:Point[][]};
+/** A signature or initials the signer made once: typed text with the full name it comes from, or strokes in points of the drawing pad, from its lower left. */
+export type Mark={text:string;name?:string}|{strokes:Point[][]};
 export type Marks={signature?:Mark;initials?:Mark};
 export type Answers=Record<string,string|boolean>;
 type SigningDocument={id:string;name:string;geometry:Geometry[]};
