@@ -150,3 +150,16 @@ export async function retryDelivery(p:Principal,input:unknown){
 }
 export async function revokeShare(p:Principal,envelopeId:string,userId:string){return transaction(async c=>{const e=await envelope(c,p,envelopeId,true);await c.query('DELETE FROM envelope_shares WHERE envelope_id=$1 AND user_id=$2',[e.id,userId]);await audit(c,e,p,'share_revoked',{userId});return {revoked:true};});}
 export async function shareList(p:Principal,envelopeId:string){return transaction(async c=>{const e=await envelope(c,p,envelopeId);return (await c.query('SELECT s.user_id FROM envelope_shares s WHERE s.envelope_id=$1',[e.id])).rows;});}
+// With email off nobody receives their link, so the people who manage the envelope pass it on themselves.
+export async function signingLink(p:Principal,input:unknown){const v=z.object({envelopeId:uid,recipientId:uid}).parse(input);return transaction(async c=>{
+ const e=await envelope(c,p,v.envelopeId,true);
+ if(mailConfigured())fail(409,'EMAIL_ON','Signing links are sent by email. Use Reissue this link if a recipient lost theirs.');
+ if(!['sent','viewed','part-signed'].includes(e.state))fail(409,'SIGNING_CLOSED','Signing is closed.');
+ const r=(await c.query('SELECT id,status,token_hash FROM recipients WHERE id=$1 AND envelope_id=$2 FOR UPDATE',[v.recipientId,e.id])).rows[0];
+ if(!r||['signed','declined'].includes(r.status))fail(409,'RECIPIENT_UNAVAILABLE','This recipient has already answered.');
+ const jobs=(await c.query("SELECT payload FROM delivery_jobs WHERE envelope_id=$1 AND recipient_id=$2 AND kind IN ('signing_request','link_reissue') ORDER BY created_at DESC,id",[e.id,r.id])).rows;
+ const current=jobs.map(j=>unseal<{actionUrl?:string;tokenHash?:string}>(j.payload)).find(j=>j.tokenHash===r.token_hash);
+ if(!current?.actionUrl)fail(409,'LINK_UNAVAILABLE','This link can’t be read any more. Choose Reissue this link, then copy it.');
+ await audit(c,e,p,'signing_link_copied',{recipientId:r.id});
+ return {url:current.actionUrl};
+});}

@@ -756,6 +756,12 @@ input[type=file]::file-selector-button:hover{background:var(--muted)}
 .team-role [data-slot=select-trigger]{width:140px}
 .team-empty{text-align:center;color:var(--muted-foreground);padding:32px 16px!important}
 .team-field{display:grid;gap:8px}
+.content-area .team-invitations{margin-top:24px}
+.team-invitations-notice{display:grid;gap:8px;justify-items:start;font-size:14px}
+.team-invitations-notice:has(p,label,button,[role=alert]){padding:12px 24px;border-bottom:1px solid var(--shell-border)}
+.team-invitations-notice .copied-link{width:100%}
+.copied-link:empty{display:none}
+.copied-link{display:grid;gap:8px;font-size:14px}
 @media(max-width:720px){.team-toolbar{flex-direction:column;align-items:stretch}.team-toolbar-actions{justify-content:space-between}.team-table{display:block;overflow-x:auto}}
 
 /* Email delivery banner across the top of the workspace */

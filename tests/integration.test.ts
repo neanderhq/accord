@@ -883,6 +883,22 @@ test("staff activity returns bounded pages in stable order and rechecks envelope
  assert.deepEqual(auditRows,[51,51,51,22,0],"Only the requested page and one lookahead reach the app");
 });
 
+test("while email is off, the people who manage an envelope can copy each recipient's current signing link",async()=>{
+ const draft=await makeDraft("parallel"),[avery,jordan]=draft.rs,{id}=draft.e,copy=(p:Principal,recipientId:string)=>f.signingLink(p,{envelopeId:id,recipientId});
+ await denied(copy(sender(),avery.id),"SIGNING_CLOSED");await workflow.sendEnvelope(sender(),id,{version:draft.e.version,confirmed:true,expiresInDays:7});
+ const {url}=await copy(sender(),avery.id),access={token:url.split("/sign/")[1]};
+ assert.equal((await workflow.signingView(access)).recipient.id,avery.id);assert.equal((await copy(admin(),avery.id)).url,url,"copying does not replace the link");
+ await workflow.shareEnvelope(sender(),id,users["a:read-only"].userId);
+ for(const key of ["a:read-only","a:other-sender","b:admin"])await assert.rejects(copy(users[key],avery.id),(error:unknown)=>[403,404].includes((error as {status:number}).status),key);
+ await f.rotateRecipient(sender(),{envelopeId:id,recipientId:avery.id,reason:"Fictional reason"});
+ const next=(await copy(sender(),avery.id)).url;assert.notEqual(next,url);assert.equal((await workflow.signingView({token:next.split("/sign/")[1]})).recipient.id,avery.id);
+ const events=JSON.stringify((await getPool().query("SELECT event,actor,data FROM audit_events WHERE envelope_id=$1",[id])).rows);
+ assert.equal((events.match(/signing_link_copied/g)??[]).length,3);for(const link of [url,next])assert.equal(events.includes(link.split("/sign/")[1]),false,"the link stays out of the activity record");
+ const settings={AWS_REGION:"ap-south-1",AWS_SES_CONFIGURATION_SET:"fixture",NEANDER_EMAIL_FROM:"signed@example.com"},before=Object.fromEntries(Object.keys(settings).map(key=>[key,process.env[key]]));
+ try{Object.assign(process.env,settings);await denied(copy(sender(),avery.id),"EMAIL_ON");}
+ finally{for(const [key,value] of Object.entries(before))if(value===undefined)delete process.env[key];else process.env[key]=value;}
+ await workflow.voidEnvelope(sender(),id,{version:(await workflow.getEnvelope(sender(),id)).version,reason:"Fictional reason"});await denied(copy(sender(),jordan.id),"SIGNING_CLOSED");
+});
 test("real role, owner/share, cross-company and removed-member denials cover records, private bytes, links, mutations and export scope",async()=>{
  const f=await makeDraft("parallel"),read=users["a:read-only"],other=users["a:other-sender"],cross=users["b:admin"];
  await denied(workflow.createEnvelope(read,"Denied draft"),"READ_ONLY");await denied(workflow.getEnvelope(read,f.e.id),"NOT_FOUND");await denied(workflow.getEnvelope(other,f.e.id),"NOT_FOUND");await denied(workflow.getEnvelope(cross,f.e.id),"NOT_FOUND");await denied(workflow.senderDocument(cross,f.e.id,f.e.documents[0].id),"NOT_FOUND");
