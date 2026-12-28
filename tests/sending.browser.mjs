@@ -310,7 +310,9 @@ await check("a reload brings back the draft that was just made on the page of it
  await wait(()=>new URL(page.url()).searchParams.has("envelope"),"the address doesn’t name the draft");await page.reload();await button(form,"Remove Studio agreement.pdf").waitFor();assert.equal(state.created,1);
 },{list:[]});
 for(const [width,dark] of [[1440,false],[390,true],[320,false]])await check(`zoom while placing: larger, smaller and back, and a field lands where it is put (${width}px)`,async({page,state,show})=>{
- const drawer=await show();await cont(drawer);await drawn(drawer);const zoom=drawer.getByRole("group",{name:"Zoom"}),sheet=()=>drawer.locator(".document-page").first().boundingBox(),before=await sheet();
+ const drawer=await show();await cont(drawer);await drawn(drawer);
+ assert.deepEqual(await drawer.locator(".place-tools button").evaluateAll(all=>all.filter(tool=>{const word=document.createRange();word.selectNodeContents(tool);return word.getBoundingClientRect().right>tool.getBoundingClientRect().right-4;}).map(tool=>tool.textContent)),[],"a field name touches the edge of its button");
+ const zoom=drawer.getByRole("group",{name:"Zoom"}),sheet=()=>drawer.locator(".document-page").first().boundingBox(),before=await sheet();
  await button(zoom,"Zoom in").click();await button(zoom,"Zoom in").click();await wait(async()=>Math.abs((await sheet()).width/before.width-1.5)<.02,"the page is not one and a half times as large");if(process.env.SHOTS)await page.screenshot({path:`${process.env.SHOTS}/zoom-place-${width}.png`});
  const box=await zoom.boundingBox();assert.ok(box.x>=0&&box.x+box.width<=width&&box.y+box.height<=page.viewportSize().height,"the zoom control is not on the screen");assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,"the whole page became wider");
  await button(drawer,"Signature").click();const area=await drawer.locator(".place-desk").boundingBox(),spot=[area.x+area.width/2,area.y+area.height/2],place=await layer(drawer).boundingBox();await page.mouse.click(...spot);await wait(async()=>await boxes(drawer).count()===1,"the field was not placed");

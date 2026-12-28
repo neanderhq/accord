@@ -1200,7 +1200,7 @@ main.content-area .draft-editor{border:1px solid var(--border);border-radius:12p
  .envelope-drawer .draft-summary [data-variant=link],.content-area .draft-summary [data-variant=link],.envelope-drawer .place-field [data-variant=link],.content-area .place-field [data-variant=link]{min-height:24px}
  .draft-sent{padding:32px 16px}
 }
-@media(max-width:359px){.place-tools button{gap:4px;padding:0 5px;font-size:13px}}
+@media(max-width:359px){.place-tools button{gap:4px;padding:0 5px;font-size:12px}.place-tools svg{width:14px;height:14px}}
 @media(max-width:700px){
  .envelope-view .draft-heading :is(h1,[data-slot=dialog-title]){flex-basis:calc(100% - 110px)}
  .envelope-view .draft-heading>.status{order:1}
