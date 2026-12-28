@@ -4,12 +4,13 @@ import { flushSync } from "react-dom";
 import { ChevronDown,CircleAlert,Eye,GripVertical,LoaderCircle,Lock,LockOpen,Plus,Trash2,Upload,UserRound,X } from "lucide-react";
 import { personColor } from "@/lib/avatar";
 import { addPerson,copyTimeNames,newCopy,personLabel,REMINDER_DAYS,reminderDays } from "@/lib/envelope-wizard";
-import { copyTimes,DOCX_NOTICE,fromDocx,MAX_COPIES,MAX_NOTE,pdfNotice,type CopyTime } from "@/lib/model";
+import { copyTimes,DOCX_NOTICE,fromDocx,MAX_COPIES,MAX_NOTE,MAX_SUBJECT,pdfNotice,usualSubject,type CopyTime } from "@/lib/model";
 import { personInitials } from "@/lib/person";
 import type { CopyPerson,DocumentView,EnvelopeView,RecipientView } from "@/lib/ui-types";
 import type { UploadResult } from "@/lib/uploads";
 import { counted } from "@/lib/utils";
 import { Choice } from "./app-kit";
+import { PersonInput,useContacts } from "./person-input";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import { Input } from "./ui/input";
@@ -32,8 +33,8 @@ function focusAfter(change:()=>void,id:string) {flushSync(change);document.getEl
 const uploadStates={waiting:"Waiting…",uploading:"Uploading…",added:"Added",refused:"Not added.",unconfirmed:"Not confirmed. It may have been added all the same.","not-tried":"Not added yet. Choose it again."};
 const reminders=[{value:"1",label:"Every day"},{value:"3",label:"Every 3 days"},{value:"7",label:"Every week"},{value:"0",label:"Never"}];
 
-export function DraftDetails({draft,problems,busy,uploads,fileProblems,emailOff,onChange,onTitle,onFiles,onForget,onView,onRemoveFile,onRemovePerson,say}:{
-  draft:EnvelopeView;problems:Record<string,string>;busy:boolean;uploads:UploadResult[];fileProblems:Record<string,string>;emailOff:boolean;
+export function DraftDetails({draft,mine,problems,busy,uploads,fileProblems,emailOff,onChange,onTitle,onFiles,onForget,onView,onRemoveFile,onRemovePerson,say}:{
+  draft:EnvelopeView;mine:boolean;problems:Record<string,string>;busy:boolean;uploads:UploadResult[];fileProblems:Record<string,string>;emailOff:boolean;
   onChange:(change:Partial<EnvelopeView>)=>void;onTitle:(title:string)=>void;onFiles:(files:File[])=>void;onForget:(index:number)=>void;
   onView:(document:DocumentView)=>void;onRemoveFile:(document:DocumentView)=>void;onRemovePerson:(person:RecipientView,index:number)=>void;say:(text:string)=>void;
 }) {
@@ -45,6 +46,8 @@ export function DraftDetails({draft,problems,busy,uploads,fileProblems,emailOff,
   const copies=draft.copies??[],patchCopy=(id:string,change:Partial<CopyPerson>)=>onChange({copies:copies.map(copy=>copy.id===id?{...copy,...change}:copy)});
   const addCopy=()=>{const copy=newCopy();focusAfter(()=>onChange({copies:[...copies,copy]}),`copy-name-${copy.id}`);};
   const removeCopy=(copy:CopyPerson,index:number)=>{const rest=copies.filter(other=>other.id!==copy.id);focusAfter(()=>onChange({copies:rest}),rest.length?`copy-name-${rest[Math.min(index,rest.length-1)].id}`:"add-copy");say(`${copy.name.trim()||copy.email.trim()||"The empty row"} removed.`);};
+  // Nobody is offered twice, except in the row where they already are.
+  const {contacts,load}=useContacts(),suggest=(own:string)=>({contacts,onFocus:load,taken:[...recipients,...copies].map(person=>person.email).filter(email=>email!==own)});
   const patch=(id:string,change:Partial<RecipientView>)=>onChange({recipients:recipients.map(person=>person.id===id?{...person,...change}:person)});
   const problem=(id:string)=>problems[id]?{"aria-invalid":true,"aria-describedby":`${id}-problem`}:{};
   const said=(id:string)=>problems[id]&&<p className="draft-problem" id={`${id}-problem`}>{problems[id]}</p>;
@@ -83,8 +86,8 @@ export function DraftDetails({draft,problems,busy,uploads,fileProblems,emailOff,
           <div className="person-row" data-ordered={ordered||undefined}>
             {ordered&&<button type="button" className="person-grip" aria-label={`Move ${name}, signs as number ${index+1}. Use the arrow keys.`} {...people.grip(person.id)}><GripVertical aria-hidden="true"/></button>}
             {ordered&&<PersonDot person={person} index={index} ordered/>}
-            <div><Input id={`name-${person.id}`} aria-label="Name" placeholder="Full name" autoComplete="off" maxLength={100} value={person.name} onChange={event=>patch(person.id,{name:event.target.value})} {...problem(`name-${person.id}`)}/>{said(`name-${person.id}`)}</div>
-            <div className="person-email"><Input id={`email-${person.id}`} aria-label="Email" type="email" placeholder="Email" autoComplete="off" maxLength={200} value={person.email} onChange={event=>patch(person.id,{email:event.target.value})} {...problem(`email-${person.id}`)}/>{said(`email-${person.id}`)}</div>
+            <div><PersonInput {...suggest(person.email)} id={`name-${person.id}`} aria-label="Name" placeholder="Full name" maxLength={100} value={person.name} onType={name=>patch(person.id,{name})} onPick={({name,email})=>patch(person.id,{name,email})} {...problem(`name-${person.id}`)}/>{said(`name-${person.id}`)}</div>
+            <div className="person-email"><PersonInput {...suggest(person.email)} id={`email-${person.id}`} aria-label="Email" type="email" placeholder="Email" maxLength={200} value={person.email} onType={email=>patch(person.id,{email})} onPick={({name,email})=>patch(person.id,{name,email})} {...problem(`email-${person.id}`)}/>{said(`email-${person.id}`)}</div>
             <div className="person-buttons">
               {typed||kept?<Button type="button" variant="ghost" size="icon" data-locked="" aria-label={`Remove the access code for ${name}`} title="Remove the access code" onClick={()=>patch(person.id,{accessCode:person.has_access_code?null:undefined})}><Lock/></Button>
                 :<Button type="button" variant="ghost" size="icon" aria-label={`Protect with an access code for ${name}`} title="Protect with an access code" onClick={()=>focusAfter(()=>patch(person.id,{accessCode:""}),`code-${person.id}`)}><LockOpen/></Button>}
@@ -105,8 +108,8 @@ export function DraftDetails({draft,problems,busy,uploads,fileProblems,emailOff,
     </section>
     {copies.length>0&&<section aria-labelledby="draft-copies"><h2 id="draft-copies">Who only gets a copy?</h2>
       <ul className="people-rows">{copies.map((copy,index)=>{const name=copy.name.trim()||copy.email.trim()||`Copy ${index+1}`;return <li key={copy.id} role="group" aria-label={`Copy for ${name}`}><div className="person-row copy-row">
-        <div><Input id={`copy-name-${copy.id}`} aria-label="Name" placeholder="Name (optional)" autoComplete="off" maxLength={100} value={copy.name} onChange={event=>patchCopy(copy.id,{name:event.target.value})}/></div>
-        <div className="person-email"><Input id={`copy-email-${copy.id}`} aria-label="Email" type="email" placeholder="Email" autoComplete="off" maxLength={200} value={copy.email} onChange={event=>patchCopy(copy.id,{email:event.target.value})} {...problem(`copy-email-${copy.id}`)}/>{said(`copy-email-${copy.id}`)}</div>
+        <div><PersonInput {...suggest(copy.email)} id={`copy-name-${copy.id}`} aria-label="Name" placeholder="Name (optional)" maxLength={100} value={copy.name} onType={name=>patchCopy(copy.id,{name})} onPick={({name,email})=>patchCopy(copy.id,{name,email})}/></div>
+        <div className="person-email"><PersonInput {...suggest(copy.email)} id={`copy-email-${copy.id}`} aria-label="Email" type="email" placeholder="Email" maxLength={200} value={copy.email} onType={email=>patchCopy(copy.id,{email})} onPick={({name,email})=>patchCopy(copy.id,{name,email})} {...problem(`copy-email-${copy.id}`)}/>{said(`copy-email-${copy.id}`)}</div>
         <div className="copy-time"><Choice label={`When ${name} gets it`} value={copy.gets} onChange={value=>patchCopy(copy.id,{gets:value as CopyTime})} options={copyTimes.map(value=>({value,label:copyTimeNames[value]}))}/></div>
         <div className="person-buttons"><Button type="button" variant="ghost" size="icon" aria-label={`Remove ${name}`} title="Remove" onClick={()=>removeCopy(copy,index)}><Trash2/></Button></div>
       </div></li>;})}</ul>
@@ -115,6 +118,7 @@ export function DraftDetails({draft,problems,busy,uploads,fileProblems,emailOff,
     </section>}
     <section aria-labelledby="draft-message"><h2 id="draft-message">Message</h2>
       <div className="draft-field"><Label htmlFor="envelope-title">Envelope name</Label><Input id="envelope-title" maxLength={160} placeholder="Filled in from your first file" value={draft.title} onChange={event=>onTitle(event.target.value)} {...problem("envelope-title")}/>{said("envelope-title")}<p className="draft-help">People see this name in their email and when they sign.</p></div>
+      <div className="draft-field"><Label htmlFor="envelope-subject">Email subject <span>(optional)</span></Label><Input id="envelope-subject" autoComplete="off" maxLength={MAX_SUBJECT} placeholder={usualSubject(draft.title.trim()||"your envelope name")} value={draft.subject??""} onChange={event=>onChange({subject:event.target.value})}/><p className="draft-help">Replies to the email go to {mine?"you":"the envelope’s owner"}.</p></div>
       <div className="draft-field"><Label htmlFor="envelope-note">Note <span>(optional)</span></Label><Textarea id="envelope-note" maxLength={MAX_NOTE} placeholder="Hi, please sign by Friday. Call me with any questions." value={draft.note??""} onChange={event=>onChange({note:event.target.value})}/></div>
       <details className="draft-more" open={more||!!problems.tags||undefined}><summary><ChevronDown aria-hidden="true"/>More options</summary><div className="draft-options">
         <div className="draft-field"><Label>Remind people who haven’t signed</Label><Choice label="Remind people who haven’t signed" value={days} onChange={value=>onChange({lifecycle:{...draft.lifecycle,reminder_days:Number(value)}})} options={reminders.some(option=>option.value===days)?reminders:[...reminders,{value:days,label:`Every ${days} days`}]}/>{emailOff&&<p className="draft-help">Email is switched off in this workspace, so nobody is reminded for now.</p>}</div>

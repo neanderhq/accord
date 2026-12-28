@@ -13,7 +13,7 @@ const progress:Record<string,string>={
   retry:"Delivery hit a temporary problem. A retry is queued.",
   uncertain:"Delivery is uncertain. Check your inbox before requesting another email.",
   verification_only:"Verification queued in this test workspace. Email delivery is off.",
-  qa_blocked:"Email delivery is off for this synthetic address.",
+  qa_blocked:"No email is sent to this test address.",
   not_configured:"Email delivery is currently unavailable. Try again later or contact the sender.",
   disabled:"Email delivery is currently unavailable. Try again later or contact the sender.",
   cancelled:"This verification was withdrawn. Request a fresh email from an active signing link.",

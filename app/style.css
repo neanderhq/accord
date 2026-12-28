@@ -1145,8 +1145,9 @@ main.content-area .draft-editor{border:1px solid var(--border);border-radius:12p
 .file-version [data-slot=button][data-variant=outline][aria-pressed=true]{border-color:var(--primary);background:color-mix(in srgb,var(--primary) 12%,var(--card));color:var(--foreground)}
 .activity-more{min-height:44px;justify-self:start}
 .draft-form .audit-list{margin:0;outline:none}
-.draft-form .audit-list li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:4px 16px;overflow-wrap:anywhere}
+.draft-form .audit-list li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 16px;overflow-wrap:anywhere}
 .draft-form .audit-list time{white-space:nowrap}
+@media(max-width:480px){.draft-form .audit-list li{grid-template-columns:minmax(0,1fr)}.draft-form .audit-list time{order:2;white-space:normal}}
 .audit-list .audit-detail{order:1;grid-column:1/-1;flex-basis:100%}
 .correct-code[data-slot=button]{height:auto;min-height:0;padding:0;font-size:inherit}
 .evidence h3{font-size:14px;font-weight:600}
@@ -1210,3 +1211,64 @@ main.content-area .draft-editor{border:1px solid var(--border);border-radius:12p
  .file-version{grid-area:auto;margin:8px -40px 0 0}
  .file-version [data-slot=button]{flex:1;min-height:44px}
 }
+/* Zoom: − 100% +, over the lower right corner of the pages. The signing page has it under its bar. */
+.zoom{display:flex;align-items:center;border:1px solid var(--border);border-radius:99px;background:var(--card);box-shadow:0 2px 10px rgb(0 0 0/.12)}
+.zoom button{display:grid;place-items:center;min-width:44px;height:44px;border-radius:99px;font-size:13px;font-weight:500;font-variant-numeric:tabular-nums;cursor:pointer}
+.zoom button:hover:not([aria-disabled]){background:var(--muted)}
+.zoom button:focus-visible{outline:2px solid var(--ring);outline-offset:-2px}
+.zoom button[aria-disabled]{cursor:default}
+.zoom button:not(:nth-child(2))[aria-disabled]{opacity:.4}
+.zoom svg{width:16px;height:16px}
+.document-preview .zoom{position:absolute;right:24px;bottom:20px;z-index:4}
+.place{position:relative}
+.place>.zoom{position:absolute;right:24px;bottom:20px;z-index:4}
+.signing-top>.zoom{position:absolute;right:20px;top:calc(100% + 12px)}
+.place-desk .document{width:calc(min(700px,100%)*var(--zoom,1));max-width:none}
+.document-preview .document{width:calc(min(760px,100%)*var(--zoom,1));max-width:none}
+.document-preview-pages{padding-bottom:76px}
+.signing-documents[data-zoomed]{max-width:none;grid-template-columns:minmax(0,1fr);overflow-x:auto}
+.signing-documents[data-zoomed]>*{width:min(700px,100%);margin-inline:auto}
+.signing-documents[data-zoomed]>.document{width:calc(min(700px,100%)*var(--zoom))}
+.place-hint{left:0}
+@media(max-width:700px){
+ .place>.zoom,.document-preview .zoom{right:12px;bottom:12px}
+ .place-hint{bottom:52px}
+ .signing-top>.zoom{right:12px;top:calc(100% + 8px)}
+}
+/* Saved contacts under a name or email field */
+.suggest{position:relative;min-width:0}
+.suggest>ul{position:absolute;z-index:30;top:calc(100% + 4px);left:0;width:max(100%,min(300px,calc(100vw - 64px)));margin:0;padding:4px;border:1px solid var(--border);border-radius:8px;background:var(--popover);color:var(--popover-foreground);box-shadow:0 8px 24px rgb(0 0 0/.16);list-style:none}
+.person-email .suggest>ul{left:auto;right:0}
+.suggest li{display:grid;min-height:44px;align-content:center;padding:4px 10px;border-radius:6px;cursor:pointer;overflow-wrap:anywhere}
+.suggest li:is(:hover,[aria-selected=true]){background:var(--accent);color:var(--accent-foreground)}
+.suggest b{font-weight:500}.suggest small{font-size:13px;line-height:18px;color:var(--muted-foreground)}
+/* Settings */
+.settings-section>.task-done:not(:empty){margin-bottom:16px}
+.settings-card>.task-done:not(:empty),.team-saved:not(:empty){padding:16px 20px 0}
+.settings-card>.task-error:not(:empty){padding:16px 20px 0}
+.settings-section .field-help{font-size:13px;line-height:18px;color:var(--muted-foreground)}
+.settings-widget h3{margin-top:12px;font-size:14px;font-weight:600}
+.email-guide{display:grid;gap:4px;margin:6px 0 12px;padding-left:20px;list-style:decimal;font-size:14px;line-height:20px}
+.settings-widget:has(.email-guide) p{font-size:14px;line-height:20px;max-width:70ch}
+.logo-field{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.logo-preview{display:grid;place-items:center;width:64px;height:64px;padding:6px;border:1px solid var(--border);border-radius:8px;background:#fff}
+.logo-preview img{max-width:100%;max-height:100%;object-fit:contain}
+.share-list{display:grid;gap:2px;margin:0;padding:0;list-style:none}
+.share-list li{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;overflow-wrap:anywhere}
+.delivery-detail{display:block;margin-top:2px;font-size:13px;line-height:18px;color:var(--muted-foreground);white-space:normal;overflow-wrap:anywhere}
+.delivery-table td{vertical-align:top}
+.delivery-table td:nth-child(-n+3){min-width:170px;white-space:normal}
+.no-matches{display:grid;justify-items:center;padding-bottom:40px}
+.no-matches .empty-state{width:100%;padding-bottom:16px}
+.signing-people [data-problem]{color:var(--destructive)}
+.settings-section fieldset.form-stack,[data-slot=dialog-content] fieldset.form-stack{padding-top:14px;border-top:1px solid var(--border)}
+.form-stack legend{float:left;width:100%;font-weight:600}
+/* On a phone each row is a block, so that nothing hides to the right. */
+@media(max-width:720px){
+ .settings-table thead{display:none}
+ .settings-table tr{display:block;padding:12px 0}
+ .settings-table :is(td,td:first-child,td:last-child){display:block;padding:3px 16px;overflow-wrap:anywhere}
+ .settings-table td:has(>[aria-hidden=true]:only-child){display:none}
+ .settings-table .settings-row-actions{margin-left:-12px}
+}
+.section-actions{flex-wrap:wrap}

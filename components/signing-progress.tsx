@@ -1,6 +1,6 @@
 "use client";
 import { useEffect,useRef,useState,type ReactNode } from "react";
-import { Bell,Check,Copy,Ellipsis,ExternalLink,RefreshCw,UserPen } from "lucide-react";
+import { Bell,Check,Copy,Ellipsis,ExternalLink,KeyRound,RefreshCw,UserPen } from "lucide-react";
 import { copyText } from "@/lib/copy-text";
 import { formatMinute } from "@/lib/dates";
 import { canCorrect,canSignNow,eventTime,underWay } from "@/lib/envelope-story";
@@ -21,6 +21,7 @@ function stateOf(envelope:EnvelopeView,person:RecipientView,emailOff:boolean){
   if(!underWay(envelope))return envelope.state==="draft"?"Not asked yet":"Did not sign";
   const before=signingTurn(envelope,person);
   if(before)return `Gets ${emailOff?"a link":"the email"} when ${before.name} has signed`;
+  if(person.locked)return "Locked: too many wrong access codes";
   const code=person.has_access_code?". Also needs the access code":"";
   if(person.mail_problem)return `${person.mail_problem==="failed"?"The email did not arrive":"The email may not have arrived"}${code}`;
   return `${person.status==="viewed"?"Opened, can sign now":"Can sign now"}${code}`;
@@ -43,9 +44,10 @@ export function SigningPeople({envelope,workspace,canManage,disabled=false,view}
     return emailOff?"There is a new link to copy. The one before no longer works.":`${person.name} gets an email with a new link. The one before no longer works.`;
   });
   return <div className="signing-people"><ul>{envelope.recipients.map((person,index)=>{
-    const turn=now.includes(person),shareable=turn&&emailOff,correctable=!!view&&canManage&&canCorrect(envelope,person);
-    return <li key={person.id} tabIndex={-1} data-task-area=""><PersonDot person={person} index={index} ordered={ordered}/><div><b>{person.name||"No name yet"}</b>{view&&<p>{person.email||"No email yet"}</p>}<p>{stateOf(envelope,person,emailOff)}</p></div>
+    const turn=now.includes(person)&&!person.locked,shareable=turn&&emailOff,correctable=!!view&&canManage&&canCorrect(envelope,person);
+    return <li key={person.id} tabIndex={-1} data-task-area=""><PersonDot person={person} index={index} ordered={ordered}/><div><b>{person.name||"No name yet"}</b>{view&&<p>{person.email||"No email yet"}</p>}<p data-problem={person.locked||undefined}>{stateOf(envelope,person,emailOff)}</p></div>
       {person.status==="signed"?<Check aria-hidden="true"/>:(turn&&(shareable||view)||correctable)&&<span>
+        {person.locked&&correctable&&<Button type="button" variant="outline" id={`person-code-${person.id}`} disabled={off} aria-label={`Set a new access code for ${person.name}`} onClick={event=>view.onCorrect(person,event.currentTarget)}><KeyRound/>Set a new code</Button>}
         {shareable&&<Button type="button" variant="outline" disabled={off} aria-label={`Copy link for ${person.name}`} onClick={()=>run(person,async()=>{setCopied({...await copyText(signingLinkOf(envelope,person)),to:person.name,person:person.id});})}><Copy/>Copy link</Button>}
         {shareable&&!view&&<Button type="button" disabled={off} aria-label={`Open signing page for ${person.name}`} onClick={()=>open(person)}><ExternalLink/>Open signing page</Button>}
         {view&&turn&&!emailOff&&!person.mail_problem&&<Button type="button" variant="outline" disabled={off} aria-label={`Send a reminder to ${person.name}`} onClick={()=>run(person,async()=>{await remind(envelope,person);return `${person.name} gets a reminder.`;})}><Bell/>Send a reminder</Button>}

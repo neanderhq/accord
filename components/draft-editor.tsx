@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { Check,Send } from "lucide-react";
 import { savedNotRefreshed } from "@/lib/client-api";
 import { envelopeStep,replaceAddress,withEnvelopeStep } from "@/lib/envelope-address";
-import { detailsProblems,draftStepNames,draftStepOf,draftSteps,emptyDraft,envelopeDraftPayload,missingFields,namedByFile,openDraft,personLabel,reminderDays,sameSaved,unsaved,type DraftStep } from "@/lib/envelope-wizard";
+import { changedParts,detailsProblems,draftStepNames,draftStepOf,draftSteps,emptyDraft,envelopeDraftPayload,missingFields,namedByFile,openDraft,personLabel,reminderDays,sameSaved,unsaved,type DraftStep } from "@/lib/envelope-wizard";
 import { titleFromFile } from "@/lib/file-name";
 import type { DocumentView,EnvelopeView,RecipientView,WorkspaceView } from "@/lib/ui-types";
 import { uploadEach,type UploadResult } from "@/lib/uploads";
@@ -33,12 +33,12 @@ export function DraftEditor({initial,workspace,onSent,onDeleted,...session}:{ini
   const [busy,setBusy]=useState<Busy>(""),running=useRef<Busy>(""),[state,setState]=useState<"idle"|"saving"|"saved"|"failed">("idle"),[problem,setProblem]=useState<Error|null>(null);
   // Only what was wrong on the last Continue is marked, not a field that has just appeared.
   const [marked,setMarked]=useState<string[]>([]),[uploads,setUploads]=useState<UploadResult[]>([]),[fileProblems,setFileProblems]=useState<Record<string,string>>({}),[removal,setRemoval]=useState<Removal|null>(null),[asking,setAsking]=useState(false),[viewing,setViewing]=useState<DocumentView|null>(null);
-  const [placing,setPlacing]=useState<Placing>({person:"",tool:null,selected:""}),[days,setDays]=useState(7),[decision,setDecision]=useState<CodeDecision>({removed:{},reason:""}),[said,setSaid]=useState(""),[over,setOver]=useState(false);
+  const [placing,setPlacing]=useState<Placing>({person:"",tool:null,selected:""}),[days,setDays]=useState(7),[decision,setDecision]=useState<CodeDecision>({removed:{},reason:""}),[said,setSaid]=useState(""),[over,setOver]=useState(false),[latest,setLatest]=useState<EnvelopeView|null>(null);
   const named=useRef(!!initial&&!namedByFile(initial)),tail=useRef<Promise<unknown>>(Promise.resolve()),body=useRef<HTMLDivElement>(null),heading=useRef<HTMLHeadingElement>(null),problemRegion=useRef<HTMLDivElement>(null),leaving=useRef(false),asker=useRef<HTMLElement|null>(null),acted=useRef(false);
   const waiting=!!draft.id&&unsaved(draft,saved),typed=!draft.id&&unsaved(draft,saved);
   const emailOff=workspace.verificationOnly,conflict=code(problem)==="VERSION_CONFLICT"||code(problem)==="FROZEN";
   useEnvelopeGuard({dirty:!leaving.current&&(waiting||typed),busy:!!busy,...(draft.id?{save:saveAll}:{})},session.onGuardChange);
-  const release=useConfirmationPresence(asking,false,setAsking,session.onConfirmationPresence);
+  const release=useConfirmationPresence(asking,false,setAsking,session.onConfirmationPresence),releaseLatest=useConfirmationPresence(!!latest,false,open=>{if(!open)setLatest(null);},session.onConfirmationPresence);
 
   function put(next:{draft:EnvelopeView;saved:EnvelopeView}){live.current=next;setView(next);}
   function change(values:Partial<EnvelopeView>){if(running.current==="send")return;acted.current=false;put({...live.current,draft:{...live.current.draft,...values}});}
@@ -82,12 +82,16 @@ export function DraftEditor({initial,workspace,onSent,onDeleted,...session}:{ini
   const autosave=useEffectEvent(()=>{if(!running.current)void save();});
   useEffect(()=>{if(!waiting||busy)return;const timer=setTimeout(()=>autosave(),1500);return()=>clearTimeout(timer);},[draft,waiting,busy]);
   useEffect(()=>{if(state!=="failed")return;const back=()=>autosave();window.addEventListener("online",back);return()=>window.removeEventListener("online",back);},[state]);
+  // Somebody else changed the draft. What is typed here gives way to it, so say first what that is.
   async function openLatest(){
     try{
       const latest=await queue(()=>api<EnvelopeView>(`/api/envelopes/${draft.id}`));
-      if(latest.state!=="draft"){leaving.current=true;onSent(latest,null);return;}
-      named.current=!namedByFile(latest);put({draft:openDraft(latest),saved:latest});setState("idle");setProblem(null);
+      if(latest.state==="draft"&&changedParts(live.current.draft,live.current.saved).length){asker.current=document.activeElement as HTMLElement;setLatest(latest);}else takeLatest(latest);
     }catch(error){setProblem(error as Error);}
+  }
+  function takeLatest(latest:EnvelopeView){
+    if(latest.state!=="draft"){leaving.current=true;onSent(latest,null);return;}
+    named.current=!namedByFile(latest);put({draft:openDraft(latest),saved:latest});setState("idle");setProblem(null);requestAnimationFrame(()=>heading.current?.focus({preventScroll:true}));
   }
 
   async function upload(files:File[]){
@@ -126,8 +130,8 @@ export function DraftEditor({initial,workspace,onSent,onDeleted,...session}:{ini
   function show(next:DraftStep,focus=""){
     setEntered(draftStepNames.indexOf(next)<draftStepNames.indexOf(step)?"back":"forward");
     flushSync(()=>setStep(next));
-    // The page for a new envelope keeps its own address. Everywhere else a reload opens the same step.
-    if(initial||session.onGuardChange)replaceAddress(withEnvelopeStep(location.href,next));
+    // A reload opens the same step.
+    replaceAddress(withEnvelopeStep(location.href,next));
     if(body.current)body.current.scrollTop=0;
     const target=focus?document.getElementById(focus):null;
     if(target){target.scrollIntoView({block:"center"});if(target.matches("h2"))target.tabIndex=-1;target.focus({preventScroll:true});}else heading.current?.focus({preventScroll:true});
@@ -185,7 +189,7 @@ export function DraftEditor({initial,workspace,onSent,onDeleted,...session}:{ini
     <div ref={body} className="draft-body" data-step={step} data-over={over||undefined} {...drop}>
       <h2 ref={heading} tabIndex={-1} className="sr-only">{draftSteps[step]}</h2>
       <div key={step} className="draft-step" data-draft-enter={entered}>
-        {step==="details"?<DraftDetails draft={draft} problems={problems} busy={!!busy} uploads={uploads} fileProblems={fileProblems} emailOff={emailOff} say={setSaid} onChange={change} onTitle={title=>{named.current=!!title;change({title});}} onFiles={files=>void upload(files)} onForget={at=>setUploads(old=>old.filter((_,index)=>index!==at))} onView={setViewing} onRemoveFile={document=>askToRemove({document})} onRemovePerson={(person,index)=>askToRemove({person,index})}/>
+        {step==="details"?<DraftDetails draft={draft} mine={!draft.owner_id||draft.owner_id===workspace.userId} problems={problems} busy={!!busy} uploads={uploads} fileProblems={fileProblems} emailOff={emailOff} say={setSaid} onChange={change} onTitle={title=>{named.current=!!title;change({title});}} onFiles={files=>void upload(files)} onForget={at=>setUploads(old=>old.filter((_,index)=>index!==at))} onView={setViewing} onRemoveFile={document=>askToRemove({document})} onRemovePerson={(person,index)=>askToRemove({person,index})}/>
           :step==="fields"?<DraftFields draft={draft} placing={placing} onPlacing={next=>setPlacing(old=>({...old,...next}))} onFields={fields=>change({fields})} say={setSaid}/>
           :<DraftReview draft={draft} busy={!!busy} emailOff={emailOff} days={days} onDays={setDays} decision={decision} onDecision={setDecision} onView={setViewing} onChange={(next,focus)=>void openStep(next,focus)}/>}
       </div>
@@ -194,6 +198,7 @@ export function DraftEditor({initial,workspace,onSent,onDeleted,...session}:{ini
     <footer className="draft-footer">{position>0&&<Button type="button" variant="outline" disabled={!!busy} onClick={()=>void openStep(draftStepNames[position-1])}>Back</Button>}<p title={message}>{message}</p>{step==="review"?<Button type="button" disabled={!!busy||undecided} onClick={()=>void send()}><Send/>{busy==="send"?"Sending…":"Send"}</Button>:<Button type="button" disabled={!!busy} onClick={()=>void openStep(draftStepNames[position+1])}>{busy==="step"?"Saving…":"Continue"}</Button>}</footer>
     <DocumentPreview file={viewing} url={file=>`/api/envelopes/${draft.id}/documents?file=${file.id}`} onClose={()=>setViewing(null)} onConfirmationPresence={session.onConfirmationPresence}>{(file,page)=><PageFields file={file} page={page} fields={draft.fields} recipients={draft.recipients}/>}</DocumentPreview>
     <AlertDialog open={asking} onOpenChange={setAsking}><AlertDialogContent onCloseAutoFocus={event=>{event.preventDefault();if(release()&&asker.current?.isConnected)asker.current.focus({preventScroll:true});}}><AlertDialogHeader><AlertDialogTitle>{removal&&`Remove ${"document" in removal?removal.document.name:personLabel(removal.person,removal.index)}?`}</AlertDialogTitle><AlertDialogDescription>{removal&&`${counted(fieldsOf(removal),"field")} placed ${"document" in removal?"on this file":"for this person"} will be removed too.`}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep</AlertDialogCancel><AlertDialogAction onClick={()=>{if(removal)remove(removal);}}>Remove</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+    <AlertDialog open={!!latest} onOpenChange={open=>{if(!open)setLatest(null);}}><AlertDialogContent onCloseAutoFocus={event=>{event.preventDefault();if(releaseLatest()&&asker.current?.isConnected)asker.current.focus({preventScroll:true});}}><AlertDialogHeader><AlertDialogTitle>Open the latest version?</AlertDialogTitle><AlertDialogDescription>This draft was changed somewhere else. Your last changes aren’t saved and will be lost: {changedParts(draft,saved).join(", ")}.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep my changes here</AlertDialogCancel><AlertDialogAction onClick={()=>{if(latest)takeLatest(latest);}}>Open the latest version</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
   </div>;
 }
 const recipientsReady=(draft:EnvelopeView)=>draft.recipients.length>1?"Everyone has a signature field.":"The signature field is there.";

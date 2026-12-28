@@ -1,7 +1,7 @@
 "use client";
 import { useCallback,useEffect,useRef,useState } from "react";
-import { useRouter } from "next/navigation";
-import { replaceAddress,withEnvelopeStep } from "@/lib/envelope-address";
+import { useRouter,useSearchParams } from "next/navigation";
+import { openEnvelope,replaceAddress,withEnvelope,withEnvelopeStep } from "@/lib/envelope-address";
 import { underWay } from "@/lib/envelope-story";
 import { envelopePermissions,type EnvelopeGuard } from "@/lib/envelope-wizard";
 import type { EnvelopeView as Envelope,WorkspaceView } from "@/lib/ui-types";
@@ -41,8 +41,9 @@ export function EnvelopeDrawer({target,addressed,workspace,onLeave,onCreated,onC
 }
 
 export function CreateEnvelope() {
-  const w=useWorkspace();
-  return <EnvelopeEditor workspace={w.workspace} onSaved={w.refresh}/>;
+  // Once there is a draft, the address names it, so a reload or Back opens it again.
+  const w=useWorkspace(),query=useSearchParams(),[id]=useState(()=>openEnvelope(query));
+  return <EnvelopeEditor id={id??undefined} workspace={w.workspace} onSaved={w.refresh} onCreated={made=>replaceAddress(withEnvelope(location.href,made))}/>;
 }
 export function Composer({id}:{id:string}) {
   const w=useWorkspace();
@@ -60,7 +61,7 @@ export function EnvelopeEditor({id,initialEnvelope,...props}:{id?:string;workspa
   if(creating&&!["admin","sender"].includes(workspace.role))return <div className="draft-editor"><EnvelopeTopBar title="Send for signature" description="You can’t send envelopes." onDismiss={onDismiss}/><div className="draft-body"><div className="draft-form"><p>Your role can open envelopes, but not send new ones. Ask an administrator to change your role.</p></div></div></div>;
   if(creating||(e&&editable&&!e.lifecycle?.deleted_at))return <DraftEditor {...props} initial={e??undefined} onSent={(envelope,problem)=>{
     setE(envelope);setSent({problem});
-    if(id||onDismiss)replaceAddress(withEnvelopeStep(location.href,"details"));
+    replaceAddress(withEnvelopeStep(location.href,"details"));
   }} onDeleted={()=>{onSaved?.(true);if(onDismiss)onDismiss();else router.push("/envelopes");}}/>;
   if(!e)return <div className="draft-editor">{onDismiss&&<EnvelopeTopBar title={workspace.envelopes.find(envelope=>envelope.id===id)?.title??(error?"Envelope unavailable":"Loading envelope…")} description={error?"This envelope could not be opened.":"Loading saved documents and recipients."} onDismiss={onDismiss}/>}<div className="envelope-loading"><ErrorNotice error={error}/>{!error&&<ContentLoader page label="Loading envelope"/>}</div></div>;
   if(sent)return <EnvelopeSent envelope={e} workspace={workspace} canManage={canManage} error={sent.problem} onDismiss={onDismiss} onDetails={()=>{setPassed(true);setSent(null);}}/>;

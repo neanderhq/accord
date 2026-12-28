@@ -102,7 +102,8 @@ for(const [width,dark] of [[1440,false],[390,true],[320,false]])await check(`a w
   const [envelope]=list,jordan=envelope.recipients[1],asked=[];state.answers.set("POST manage/recipient-correct",request=>{const change=request.postDataJSON();asked.push(change);if(state.refuse)return {status:409,body:{error:"Jordan Lee has already signed, so this can’t be changed.",code:"RECIPIENT_UNAVAILABLE"}};const moved=change.email!==jordan.email;Object.assign(jordan,{name:change.name,email:change.email});return {body:{emailed:moved,newLink:moved}};});
   const drawer=await show();assert.equal(await button(drawer,"More for Avery Morgan").count(),0,"someone who has signed can be changed");let dialog=await correct(page,drawer,"Jordan Lee");
   assert.equal(await saving(page).isDisabled(),true);assert.equal(await dialog.getByLabel("Email",{exact:true}).inputValue(),"jordan@client.test");await dialog.getByText("The same address keeps the same link.").waitFor();
-  await dialog.getByLabel("Email",{exact:true}).fill("jordan.lee@");await saving(page).click();await dialog.getByText("Enter a full email address.").waitFor();await focusOn(page,"correct-email");await page.keyboard.type("client.test");
+  // Typed like a person does: an instant fill leaves the browser remembering the whole text as selected.
+  await dialog.getByLabel("Email",{exact:true}).click({clickCount:3});await page.keyboard.type("jordan.lee@");await saving(page).click();await dialog.getByText("Enter a full email address.").waitFor();await focusOn(page,"correct-email");await page.keyboard.type("client.test");
   await dialog.getByText("The new address gets an email with a new link. The one before stops working.").waitFor();await look(page,`correct-${width}`);
   // What is typed is not lost without a question.
   await page.keyboard.press("Escape");await page.getByRole("alertdialog").waitFor();await page.getByRole("button",{name:"Keep editing"}).click();await page.getByRole("alertdialog").waitFor({state:"detached"});
@@ -159,8 +160,8 @@ await check("archived and deleted envelopes say so and come back from the page o
 },()=>({list:[sentEnvelope("completed",{lifecycle:{archived_at:"2026-12-24T10:00:00Z",retention_at:"2027-12-20T09:05:00Z"}})]}));
 await check("activity: the newest first, five at the start, all on request, older ones below",async({page,drawer,show})=>{
   await page.route("**/api/envelopes/*/activity?*",route=>route.fulfill({contentType:"application/json",body:JSON.stringify({events:[{id:"old",event:"template_used",actor:"Alex Rivera",created_at:"2026-12-01T00:00:00Z",data:{}}],nextActivityCursor:null})}));
-  await show();const list=drawer.getByRole("list",{name:"Envelope activity"}),names=()=>list.locator("strong").allInnerTexts();assert.deepEqual(await names(),["completed","signed","consented","viewed","sent"]);assert.equal(await list.locator("time").first().getAttribute("title"),"2026-12-23T14:12:01.000Z");
-  await button(drawer,"Show all").click();assert.equal((await names()).length,7);assert.equal(new URL(page.url()).searchParams.get("tab"),"activity");await button(drawer,"Load older activity").click();await wait(async()=>(await names()).at(-1)==="template used","older entries are not at the end");
+  await show();const list=drawer.getByRole("list",{name:"Envelope activity"}),names=()=>list.locator("strong").allInnerTexts();assert.deepEqual(await names(),["Everyone has signed, and the signed files were made","Avery Morgan signed","Avery Morgan agreed to sign electronically","Avery Morgan saw the documents for the first time","Alex Rivera sent the envelope"]);assert.equal(await list.locator("time").first().getAttribute("title"),"2026-12-23T14:12:01.000Z");
+  await button(drawer,"Show all").click();assert.equal((await names()).length,7);assert.equal(new URL(page.url()).searchParams.get("tab"),"activity");await button(drawer,"Load older activity").click();await wait(async()=>(await names()).at(-1)==="Alex Rivera made this from a template","older entries are not at the end");
 },()=>({list:[sentEnvelope("completed",{nextActivityCursor:"fixture-cursor"})]}));
 await check("while people sign, the page keeps up by itself and leaves an open dialog alone",async({page,list,show})=>{
   await page.clock.install();const drawer=await show(),dialog=await part(page,drawer,"Void envelope","Void this envelope?");await dialog.getByLabel("Reason",{exact:true}).fill("Still typing");
@@ -186,4 +187,26 @@ await check("nothing on the page runs twice: every action waits while one is run
   for(const name of ["Send a reminder","Send a reminder to Jordan Lee","More for this envelope","Change reminders and retention"])assert.equal(await button(drawer,name).isDisabled(),true,name);await page.keyboard.press("Escape");await page.waitForTimeout(250);assert.equal(await drawer.getAttribute("data-state"),"open");
   state.hold.release();state.hold=null;await drawer.getByText("Jordan Lee gets a reminder.").waitFor();assert.equal(state.calls.filter(call=>call==="POST manage/reminder").length,1);
 },()=>({email:true,list:[sentEnvelope("part-signed")]}));
+
+// Somebody locked out, reminders, templates and the list
+for(const width of [1440,390,320])await check(`somebody locked out is shown in the list and gets a new code in one step (${width}px)`,async({page,state,list,show,start})=>{
+  const [one]=list,jordan=one.recipients[1],asked=[];state.answers.set("POST manage/recipient-correct",request=>{asked.push(request.postDataJSON());delete jordan.locked;one.locked=false;return {body:{emailed:false,newLink:false}};});
+  await start();await page.getByText("Signer locked out").first().waitFor();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);if(process.env.SHOTS)await page.screenshot({path:`${process.env.SHOTS}/locked-list-${width}.png`});const drawer=await show();await drawer.getByText("Locked: too many wrong access codes").waitFor();assert.equal(await button(drawer,"Send a reminder").count(),0,"a locked person is reminded");await look(page,`locked-${width}`);
+  await button(drawer,"Set a new access code for Jordan Lee").click();const dialog=page.getByRole("dialog",{name:"Set a new access code",exact:true});await dialog.getByLabel("New access code").fill("654321");await look(page,`locked-code-${width}`);await saving(page).click();await dialog.waitFor({state:"detached"});assert.equal(asked[0].accessCode,"654321");await drawer.getByText("Locked: too many wrong access codes").waitFor({state:"detached"});
+},()=>{const one=sentEnvelope("part-signed",{locked:true});Object.assign(one.recipients[1],{locked:true,has_access_code:true});return {width,touch:width<500,email:true,list:[one]};});
+await check("deleting an envelope first names the templates that stop working",async({page,show})=>{
+  const drawer=await show(),dialog=await part(page,drawer,"Delete","Delete this envelope?");await dialog.getByText("The template “Studio terms” uses its files, so it can’t be used until the envelope is restored.").waitFor();
+},()=>({list:[sentEnvelope("completed",{templates:["Studio terms"]})]}));
+await check("a change from elsewhere keeps the typed reason and offers to load the newest state",async({page,state,list,show})=>{
+  const drawer=await show(),dialog=await part(page,drawer,"Void envelope","Void this envelope?");await dialog.getByLabel("Reason",{exact:true}).fill("Wrong price list");state.answers.set("POST void",{status:409,body:{error:"This envelope changed.",code:"VERSION_CONFLICT"}});await button(dialog,"Void envelope").click();
+  list[0].version=5;state.answers.clear();await button(dialog,"Reload").click();await wait(async()=>await button(dialog,"Reload").count()===0,"the newest state was not loaded");assert.equal(await dialog.getByLabel("Reason",{exact:true}).inputValue(),"Wrong price list");
+},()=>({list:[sentEnvelope("sent")]}));
+await check("the list tells no match from no envelopes, and clears the filters",async({page,start})=>{
+  await start();const search=page.getByRole("textbox",{name:"Search envelopes"}).or(page.getByRole("searchbox",{name:"Search envelopes"}));await search.fill("nothing like this");await page.getByText("No envelope fits the search and filters.").waitFor();assert.equal(await page.getByText("No envelopes here yet").count(),0);await page.getByRole("button",{name:"Clear search and filters"}).click();await page.locator(".document-link").first().waitFor();assert.equal(await search.inputValue(),"");
+});
+await check("saving as a template asks what each person is, and refuses the same word twice",async({page,state,list,show})=>{
+  let saved;state.answers.set("POST manage/template-save",request=>{saved=request.postDataJSON();return {body:{id:"t1"}};});const drawer=await show(),dialog=await part(page,drawer,"Save as a template"),save=button(dialog,"Save template");
+  await dialog.getByLabel("Template name").fill("Studio terms");await dialog.getByLabel("What is Avery Morgan?").fill("Client");assert.equal(await save.isDisabled(),true);await dialog.getByLabel("What is Jordan Lee?").fill("client");await dialog.getByText("Somebody else has this role already.",{exact:false}).waitFor();assert.equal(await save.isDisabled(),true);
+  await dialog.getByLabel("What is Jordan Lee?").fill("Owner, Studio");await save.click();await dialog.getByText("Template saved.",{exact:false}).waitFor();assert.deepEqual(saved.roles.map(({name})=>name),["Client","Owner, Studio"]);void list;
+},()=>({list:[sentEnvelope("sent")]}));
 await finish();

@@ -1,6 +1,7 @@
 "use client";
 import { useRef,useState } from "react";
 import { Ellipsis,History,Layers,Trash2,Users } from "lucide-react";
+import { templatesStop } from "@/lib/envelope-story";
 import type { EnvelopeView } from "@/lib/ui-types";
 import { api,ErrorNotice } from "./app-kit";
 import { EnvelopeActivity } from "./envelope-activity";
@@ -28,6 +29,7 @@ export function DraftMenu({envelope,busy,save,onBusy,onDeleted,onConfirmationPre
   <Dialog open={open} onOpenChange={next=>{if(!working)setOpen(next);}}><DialogContent className="envelope-confirmation" closeDisabled={working} onCloseAutoFocus={event=>{event.preventDefault();if(release())if(gone.current)onDeleted();else trigger.current?.focus();}}>
     <DialogHeader><DialogTitle>{titles[part][0]}</DialogTitle><DialogDescription>{titles[part][1]}</DialogDescription></DialogHeader>
     {part!=="delete"&&<div className="form-stack">{part==="share"?<EnvelopeSharing id={envelope.id} busy={working} run={run} onError={setError}/>:part==="template"?<EnvelopeTemplate envelope={envelope} busy={working} run={run} before={saved}/>:activity?<EnvelopeActivity id={envelope.id} initial={{events:activity.events,nextActivityCursor:activity.nextActivityCursor??null}}/>:!error&&<p>Loading the activity…</p>}</div>}
+    {part==="delete"&&templatesStop(envelope)&&<p className="draft-problem">{templatesStop(envelope)}</p>}
     <ErrorNotice error={error}/>{notice&&<p className="notice" role="status">{notice}</p>}
     {part==="delete"&&<DialogFooter><Button type="button" variant="outline" disabled={working} onClick={()=>setOpen(false)}>Keep the draft</Button><Button type="button" variant="destructive" disabled={working} onClick={()=>run(async()=>{await api("/api/manage/lifecycle",{method:"POST",body:JSON.stringify({envelopeId:envelope.id,action:"delete"})});gone.current=true;setOpen(false);})}>{working?"Deleting…":"Delete draft"}</Button></DialogFooter>}
   </DialogContent></Dialog></>;

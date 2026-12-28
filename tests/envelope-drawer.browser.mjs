@@ -76,7 +76,7 @@ await check("on a phone the drawer fills the screen, scrolls inside and never si
 for(const role of ["read-only","sender"])await check(`${role==="sender"?"a colleague’s draft":"a draft without the right to send"} can be read, not changed`,async({page,state,drawer,start,show})=>{
  await start();assert.equal(await page.getByRole("link",{name:"Create envelope",exact:true}).count(),role==="sender"?1:0);await show();
  assert.equal(await drawer.locator("input").count(),0);await drawer.getByText("This draft hasn’t been sent yet.").waitFor();for(const name of ["Continue","Send","Add file","More for this draft","More for this envelope"])assert.equal(await button(drawer,name).count(),0,name);
- await drawer.getByText("envelope created",{exact:true}).waitFor();assert.equal(state.calls.some(call=>!call.startsWith("GET")),false);
+ await drawer.getByText("envelope created").waitFor();assert.equal(state.calls.some(call=>!call.startsWith("GET")),false);
 },()=>({role,list:[envelope("Fixture draft",role==="sender"?{owner_id:"another-fixture-owner"}:{})]}));
 
 await check("a draft that was deleted can only be brought back, by an administrator",async({state,list,drawer,show})=>{
