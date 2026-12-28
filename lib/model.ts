@@ -19,7 +19,7 @@ export function pdfNotice(converter=""){
 export const terminal = ["completed", "declined", "expired", "voided"];
 export const fieldTypes = ["signature", "initials", "name", "date", "text", "checkbox"] as const;
 export type Geometry = { x: number; y: number; width: number; height: number; rotation: number };
-export const recipientInput = z.object({ id: z.uuid(), name: z.string().trim().min(1).max(100), email: z.email().max(200).refine(v => process.env.NODE_ENV==="production" || v.toLowerCase().endsWith(".test"), "Verification mode accepts synthetic .test addresses only"), order: z.number().int().min(1).max(10), accessCode: z.string().regex(/^.{6,64}$/).optional() });
+export const recipientInput = z.object({ id: z.uuid(), name: z.string().trim().min(1).max(100), email: z.email().max(200).refine(v => process.env.NODE_ENV==="production" || v.toLowerCase().endsWith(".test"), "This test workspace accepts only addresses that end with .test."), order: z.number().int().min(1).max(10), accessCode: z.string().regex(/^.{6,64}$/).optional() });
 export const MAX_LABEL = 60;
 const oneLine = /^[^\r\n]*$/;
 export const fieldInput = z.object({ id: z.uuid(), documentId: z.uuid(), recipientId: z.uuid(), type: z.enum(fieldTypes), page: z.number().int().min(0).max(49), x: z.number().finite(), y: z.number().finite(), width: z.number().finite().min(12).max(2000), height: z.number().finite().min(12).max(2000), required: z.boolean(),
@@ -29,6 +29,9 @@ export type Field = z.infer<typeof fieldInput>;
 export const bySender = (field: Field) => field.value !== undefined;
 export const isEmail = (value: string) => z.email().max(200).safeParse(value.trim()).success;
 export const MAX_NOTE = 500;
+export const MAX_SUBJECT = 150;
+/** The subject of the email that asks people to sign, unless the sender writes one. */
+export const usualSubject = (title: string) => `Signature requested: ${title}`;
 // A draft keeps what has been typed so far. Sending checks each person with `recipientInput`.
 export const draftRecipientInput = z.object({ id: z.uuid(), name: z.string().trim().max(100).regex(oneLine), email: z.string().trim().max(200).regex(oneLine), order: z.number().int().min(1).max(10), accessCode: z.string().regex(/^.{6,64}$/).nullable().optional() });
 /** Every page of a certificate, A4 upright. */
@@ -38,8 +41,8 @@ export const copyTimes = ["signed", "sent", "both"] as const;
 export type CopyTime = typeof copyTimes[number];
 export const MAX_COPIES = 10;
 export const copyInput = z.object({ id: z.uuid(), name: z.string().trim().max(100).regex(oneLine), email: z.string().trim().toLowerCase().max(200).regex(oneLine), gets: z.enum(copyTimes) });
-// Left out means unchanged: the note, the order of the files, the reminder and who gets a copy.
-export const draftInput = z.object({ version: z.number().int().positive(), title: z.string().trim().min(1).max(160), routing: z.enum(["parallel", "sequential"]), folder: z.string().trim().max(60).default(""), tags: z.array(z.string().trim().min(1).max(30)).max(10).default([]), recipients: z.array(draftRecipientInput).max(10), fields: z.array(fieldInput).max(200), note: z.string().trim().max(MAX_NOTE).optional(), documentOrder: z.array(z.uuid()).max(10).optional(), reminderDays: z.number().int().min(0).max(30).optional(), copies: z.array(copyInput).max(MAX_COPIES).optional() });
+// Left out means unchanged: the note, the email subject, the order of the files, the reminder and who gets a copy.
+export const draftInput = z.object({ version: z.number().int().positive(), title: z.string().trim().min(1).max(160), routing: z.enum(["parallel", "sequential"]), folder: z.string().trim().max(60).default(""), tags: z.array(z.string().trim().min(1).max(30)).max(10).default([]), recipients: z.array(draftRecipientInput).max(10), fields: z.array(fieldInput).max(200), note: z.string().trim().max(MAX_NOTE).optional(), subject: z.string().trim().max(MAX_SUBJECT).regex(oneLine).optional(), documentOrder: z.array(z.uuid()).max(10).optional(), reminderDays: z.number().int().min(0).max(30).optional(), copies: z.array(copyInput).max(MAX_COPIES).optional() });
 export function fieldInside(f: Field, p: Geometry) { return f.x >= p.x && f.y >= p.y && f.x + f.width <= p.x + p.width + 0.01 && f.y + f.height <= p.y + p.height + 0.01; }
 // The characters the signed PDF can print.
 export const TYPABLE=/^[\x20-\x7e\u00a0-\u00ff\u2018\u2019\u201c\u201d\u2013\u2014\u2026\u20ac]*$/;

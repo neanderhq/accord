@@ -9,6 +9,7 @@ const copy: Record<string, { heading: string; action: string }> = {
   link_reissue: { heading: "Your new signing link", action: "Review and sign" },
   reminder: { heading: "Reminder: your signature is still needed", action: "Review and sign" },
   signing_start_verification: { heading: "Confirm your email", action: "Continue to signing" },
+  signing_cancelled: { heading: "You no longer need to sign", action: "Open" },
   sent_copy: { heading: "A copy for you", action: "View documents" },
   external_completion_copy: { heading: "Signed PDFs are ready", action: "Download PDFs" },
   completion_copy: { heading: "Your signed documents are ready", action: "Download documents" },
@@ -51,7 +52,7 @@ export function renderEmail(v: {
   const suffix = v.text.match(/(?::[ \t]+|\n\n)(https?:\/\/\S+)\s*$/);
   const url = webUrl(v.actionUrl ?? suffix?.[1]);
   const body = url && suffix?.[1] === url ? v.text.slice(0, suffix.index) : v.text;
-  const title = v.subject.replace(/^(Reminder: )?(Signature requested|Completed documents|Envelope \w+): /, "");
+  const title = v.subject.replace(/^(Reminder: )?(Signature requested|No signature needed|Completed documents|Envelope \w+): /, "");
   const detail = title !== v.subject && !body.includes(title) ? title : "";
   const c = copy[v.kind] ?? { heading: v.subject, action: "Open" };
   const company = v.company?.trim() || PRODUCT_NAME;
@@ -63,7 +64,7 @@ export function renderEmail(v: {
   const logo = v.logo && /^(https:|data:image\/(png|jpeg|webp);base64,)/.test(v.logo)
     ? `<img src="${escapeHtml(v.logo)}" alt="" height="32" style="height:32px;max-width:100%;margin:0 0 12px"/>`
     : "";
-  const footer = `Sent by ${PRODUCT_NAME} on behalf of ${company}. This link is personal: please do not forward this email. If you were not expecting it, you can ignore it.`;
+  const footer = `Sent by ${PRODUCT_NAME} on behalf of ${company}. ${url ? "This link is personal: please do not forward this email. " : ""}If you were not expecting it, you can ignore it.`;
   const wrap = "overflow-wrap:anywhere;word-wrap:break-word;word-break:break-word";
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(v.subject)}</title>
 <style>[data-email-action]:focus{outline:2px solid #1d4ed8;outline-offset:3px}</style></head>

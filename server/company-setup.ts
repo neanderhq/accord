@@ -18,6 +18,10 @@ const setupInput=z.object({
 const requestInput = z.object({ action: z.literal("request-link"), email: emailInput });
 const existingCompany = "SELECT 1 FROM companies WHERE id<>'aaca0000-0000-4000-8000-000000000001' LIMIT 1";
 
+export const companyExists=async()=>!!(await getPool().query(existingCompany)).rowCount;
+// Nobody could sign in yet. People may already use the sample company, so it counts here.
+export const nobodyYet=async()=>!(await getPool().query(`(${existingCompany}) UNION ALL (SELECT 1 FROM staff_identities LIMIT 1)`)).rowCount;
+
 async function identityRequest(action: string, input: Record<string, unknown>) {
   const { apiKey, tenantId, emulatorUrl } = authConfiguration();
   const authority = emulatorUrl ? emulatorUrl + "/identitytoolkit.googleapis.com" : "https://identitytoolkit.googleapis.com";
@@ -45,7 +49,7 @@ export async function setupCompany(input:unknown,meta:{ip?:string;ua?:string}={}
   const value = z.discriminatedUnion("action", [requestInput, setupInput]).parse(input);
   if (value.action === "request-link") {
     await consumeLimit("first-company-link", 5);
-    if ((await getPool().query(existingCompany)).rowCount) fail(409, "SETUP_COMPLETE", "A company already exists. Ask an administrator for an invitation.");
+    if (await companyExists()) fail(409, "SETUP_COMPLETE", "A company already exists. Ask an administrator for an invitation.");
     if (value.email === await publisherEmail()) {
       const next = new URL("/login?entry=setup", process.env.BETTER_AUTH_URL);
       const result = await identityRequest("sendOobCode", {

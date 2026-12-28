@@ -15,7 +15,7 @@ import type { ReissueCodeRequirement } from "../lib/ui-types";
 
 export type Principal = { userId: string; companyId: string; ip?: string; ua?: string };
 export type Access = { token: string; code?: string; ip?: string; ua?: string };
-type Envelope = { id:string;company_id:string;owner_id:string;title:string;state:string;version:number;routing:string;fields:Field[];expires_at:Date|null;sent_at:Date|null;completed_at:Date|null;folder:string;tags:string[];reason:string|null;note:string;document_order:string[] };
+type Envelope = { id:string;company_id:string;owner_id:string;title:string;state:string;version:number;routing:string;fields:Field[];expires_at:Date|null;sent_at:Date|null;completed_at:Date|null;folder:string;tags:string[];reason:string|null;note:string;subject:string;document_order:string[] };
 type Recipient = { id:string;envelope_id:string;name:string;email:string;routing_order:number;status:string;access_verifier:string|null;attempts:number;consent_at:Date|null;values:Record<string,string|boolean>;submission_key:string|null;submission_hash:string|null };
 const id = (v: string) => z.uuid().parse(v);
 export async function member(c: PoolClient, p: Principal, write=false, lock=true) {
@@ -64,6 +64,16 @@ async function reissueCodeRequirements(c:PoolClient,e:Envelope) {
   return rows;
 }
 const activityPageSize=50;
+type ActivityRow={actor:string;event:string;data:Record<string,unknown>;created_at:Date};
+/** Adds the names behind the ids. Someone who was corrected later keeps the name they had at that moment. */
+async function named<T extends ActivityRow>(c:PoolClient,envelopeId:string,events:T[]) {
+  const people=new Map((await c.query<{id:string;name:string}>("SELECT id::text,name FROM recipients WHERE envelope_id=$1 UNION ALL SELECT id::text,coalesce(nullif(name,''),email) FROM completion_copies WHERE envelope_id=$1",[envelopeId])).rows.map(r=>[r.id,r.name]));
+  const changes=(await c.query<{at:Date;id:string;name:string|null}>("SELECT created_at AS at,data->>'recipientId' AS id,data->'from'->>'name' AS name FROM audit_events WHERE envelope_id=$1 AND event='recipient_corrected' ORDER BY created_at,id",[envelopeId])).rows;
+  const other=(e:ActivityRow)=>e.data?.recipientId??e.data?.userId??(e.event==="owner_reassigned"?e.data?.to:undefined);
+  const staff=new Map((await c.query<{id:string;name:string}>('SELECT id,name FROM "user" WHERE id=ANY($1::text[])',[events.flatMap(e=>[e.actor,other(e)]).filter(id=>typeof id==="string")])).rows.map(u=>[u.id,u.name]));
+  const name=(id:unknown,at:Date)=>typeof id!=="string"?null:changes.find(change=>change.id===id&&change.at>at)?.name??people.get(id)??staff.get(id)??null;
+  return events.map(e=>({...e,actor_name:name(e.actor.replace(/^(recipient|copy|completion):/,""),e.created_at),about:name(other(e),e.created_at)}));
+}
 async function activityPage(c:PoolClient,envelopeId:string,before:string|null=null) {
   // Resolve the cursor in PostgreSQL so the timestamp retains microsecond precision.
   const boundary=before===null?"":`AND (created_at,id) < (
@@ -77,7 +87,7 @@ async function activityPage(c:PoolClient,envelopeId:string,before:string|null=nu
     WHERE envelope_id=$1 ${boundary}
     ORDER BY created_at DESC,id DESC LIMIT $2
   `,params);
-  const events=rows.slice(0,activityPageSize).reverse();
+  const events=await named(c,envelopeId,rows.slice(0,activityPageSize).reverse());
   return {events,nextActivityCursor:rows.length>activityPageSize?events[0].id:null};
 }
 export async function getEnvelopeActivity(p:Principal,envelopeId:string,before:string|null) {
@@ -92,7 +102,7 @@ const outputOrder="array_position(ARRAY['signed_pdf','certificate','receipt'],ki
 export const isOpen=(state:string)=>["sent","viewed","part-signed"].includes(state);
 export async function details(c:PoolClient,e:Envelope) {
   const docs=(await c.query("SELECT id,name,sha256,size,geometry,EXISTS(SELECT 1 FROM source_files s WHERE s.document_id=documents.id) AS converted,coalesce((SELECT converter FROM source_files s WHERE s.document_id=documents.id),'') AS converter FROM documents WHERE envelope_id=$1 ORDER BY "+documentOrder,[e.id])).rows;
-  const rs=(await c.query("SELECT id,name,email,routing_order,status,consent_at,signed_at,access_verifier IS NOT NULL AS has_access_code FROM recipients WHERE envelope_id=$1 ORDER BY routing_order,id",[e.id])).rows;
+  const rs=(await c.query("SELECT id,name,email,routing_order,status,consent_at,signed_at,access_verifier IS NOT NULL AS has_access_code,access_verifier IS NOT NULL AND attempts>=5 AND signed_at IS NULL AS locked FROM recipients WHERE envelope_id=$1 ORDER BY routing_order,id",[e.id])).rows;
   if(isOpen(e.state))for(const problem of await mailProblems(c,e.company_id,e.id))Object.assign(rs.find(r=>r.id===problem.recipient_id)??{},{mail_problem:problem.status});
   const activity=await activityPage(c,e.id);
   const outs=(await c.query("SELECT id,document_id,name,kind,sha256,size,pages FROM outputs WHERE envelope_id=$1 ORDER BY "+outputOrder,[e.id])).rows;
@@ -101,7 +111,8 @@ export async function details(c:PoolClient,e:Envelope) {
   const requirements=e.state==="draft"&&lifecycle?.predecessor_id?await reissueCodeRequirements(c,e):[];
   const copies=(await c.query(`SELECT ${copyColumns} FROM completion_copies WHERE envelope_id=$1 ORDER BY position,id`,[e.id])).rows;
   const claimed=isOpen(e.state)&&!!(await c.query("SELECT 1 FROM signing_link_claims WHERE envelope_id=$1",[e.id])).rowCount;
-  return {...e,lifecycle,copies,started_by_signer:claimed,documents:docs,recipients:rs,...activity,outputs:outs,deliveries,
+  const templates=(await c.query("SELECT name FROM templates WHERE source_envelope_id=$1 AND deleted_at IS NULL ORDER BY name,id",[e.id])).rows.map(t=>t.name);
+  return {...e,lifecycle,copies,templates,started_by_signer:claimed,documents:docs,recipients:rs,...activity,outputs:outs,deliveries,
     ...(requirements.length?{reissueCodeRequirements:requirements}:{})};
 }
 export const envelopeReadFilter = `e.company_id=$1
@@ -114,13 +125,15 @@ export async function workspace(p:Principal) {return transaction(async c=>{
   const m=await member(c,p);
   const company=(await c.query("SELECT id,name FROM companies WHERE id=$1",[p.companyId])).rows[0];
   const envelopes=(await c.query(`SELECT e.*,l.archived_at,l.deleted_at,u.name AS owner_name,(SELECT count(*)::int FROM documents d WHERE d.envelope_id=e.id) AS document_count,
-    (SELECT jsonb_agg(jsonb_build_object('name',r.name,'email',r.email,'status',r.status) ORDER BY r.routing_order) FROM recipients r WHERE r.envelope_id=e.id) AS recipients
+    (SELECT jsonb_agg(jsonb_build_object('name',r.name,'email',r.email,'status',r.status) ORDER BY r.routing_order) FROM recipients r WHERE r.envelope_id=e.id) AS recipients,
+    EXISTS(SELECT 1 FROM recipients r WHERE r.envelope_id=e.id AND r.attempts>=5 AND r.access_verifier IS NOT NULL AND r.status NOT IN ('signed','declined')) AS locked
     FROM envelopes e JOIN "user" u ON u.id=e.owner_id LEFT JOIN envelope_lifecycle l ON l.envelope_id=e.id
     WHERE ${envelopeReadFilter} ORDER BY e.created_at DESC`,[p.companyId,p.userId,m.role])).rows;
   // One certain failure outweighs an email that may have arrived.
   const problems=new Map<string,string>();
   for(const {envelope_id,status} of await mailProblems(c,p.companyId))if(problems.get(envelope_id)!=="failed")problems.set(envelope_id,status);
   for(const e of envelopes)if(problems.has(e.id))e.mail_problem=problems.get(e.id);
+  for(const e of envelopes)if(!isOpen(e.state))delete e.locked;
   // The signed-in person's own details, for the user menu.
   const user=(await c.query('SELECT name,email FROM "user" WHERE id=$1',[p.userId])).rows[0];
   return {company,role:m.role,userId:p.userId,user,envelopes,verificationOnly:!mailConfigured(),developmentLinks:process.env.NODE_ENV!=="production"&&process.env.DEV_VERIFICATION_LINKS==="1"};
@@ -189,15 +202,15 @@ export async function saveDraft(p:Principal,envelopeId:string,input:unknown) {co
   await c.query("DELETE FROM recipients WHERE envelope_id=$1",[e.id]);
   // No code leaves the one that is set; null takes it away.
   for(const r of v.recipients) await c.query("INSERT INTO recipients(id,envelope_id,name,email,routing_order,access_verifier) VALUES($1,$2,$3,$4,$5,$6)",[r.id,e.id,r.name,r.email.toLowerCase(),r.order,r.accessCode ? verifier(r.accessCode) : r.accessCode===null ? null : previous.find(p=>p.id===r.id)?.access_verifier??null]);
-  const note=v.note??e.note,order=v.documentOrder??e.document_order;
+  const note=v.note??e.note,subject=v.subject??e.subject,order=v.documentOrder??e.document_order;
   if(v.documentOrder){
     const kept=(await c.query<{id:string}>("SELECT id FROM documents WHERE envelope_id=$1",[e.id])).rows.map(d=>d.id);
     if(new Set(order).size!==order.length||order.length!==kept.length||order.some(d=>!kept.includes(d)))fail(400,"DOCUMENTS_INVALID","Reload the envelope: its files changed.");
   }
   if(v.reminderDays!==undefined)await c.query("INSERT INTO envelope_lifecycle(envelope_id,reminder_days) VALUES($1,$2) ON CONFLICT(envelope_id) DO UPDATE SET reminder_days=excluded.reminder_days",[e.id,v.reminderDays]);
   if(v.copies)await saveCopies(c,e,p,v.copies);
-  await c.query("UPDATE envelopes SET title=$2,routing=$3,folder=$4,tags=$5,fields=$6,note=$7,document_order=$8,version=version+1 WHERE id=$1",[e.id,v.title,v.routing,v.folder,JSON.stringify(v.tags),JSON.stringify(v.fields),note,order]);
-  Object.assign(e,{title:v.title,routing:v.routing,folder:v.folder,tags:v.tags,fields:v.fields,note,document_order:order,version:e.version+1});await audit(c,e,p,"draft_saved",{version:e.version});return details(c,e);
+  await c.query("UPDATE envelopes SET title=$2,routing=$3,folder=$4,tags=$5,fields=$6,note=$7,document_order=$8,subject=$9,version=version+1 WHERE id=$1",[e.id,v.title,v.routing,v.folder,JSON.stringify(v.tags),JSON.stringify(v.fields),note,order,subject]);
+  Object.assign(e,{title:v.title,routing:v.routing,folder:v.folder,tags:v.tags,fields:v.fields,note,subject,document_order:order,version:e.version+1});await audit(c,e,p,"draft_saved",{version:e.version});return details(c,e);
 });}
 /** Takes a file, and the fields on it, out of a draft. The file itself is deleted. */
 export async function removeDocument(p:Principal,envelopeId:string,input:unknown) {const v=z.object({version:z.number().int().positive(),documentId:z.uuid()}).parse(input);return transaction(async c=>{
@@ -279,7 +292,7 @@ export async function freezeDraft(c:PoolClient,p:Principal,e:Envelope,expiresInD
   const rs=(await c.query("SELECT * FROM recipients WHERE envelope_id=$1",[e.id])).rows as Recipient[];
     const unreachable=rs.find(r=>!recipientInput.shape.name.safeParse(r.name).success||!recipientInput.shape.email.safeParse(r.email).success);
     if(unreachable) fail(400,"RECIPIENT_INVALID",`Enter a name and a full email address for ${unreachable.name||unreachable.email||"every person"}.`);
-    if(process.env.NODE_ENV!=="production" && rs.some(r=>!r.email.endsWith(".test"))) fail(400,"SYNTHETIC_ONLY","Only synthetic .test recipients are allowed in verification mode.");
+    if(process.env.NODE_ENV!=="production" && rs.some(r=>!r.email.endsWith(".test"))) fail(400,"SYNTHETIC_ONLY","This test workspace accepts only addresses that end with .test.");
     const copies=(await c.query<{name:string;email:string}>("SELECT name,email FROM completion_copies WHERE envelope_id=$1 ORDER BY position,id",[e.id])).rows;
     const wrong=copies.find(copy=>!recipientInput.shape.email.safeParse(copy.email).success);
     if(wrong) fail(400,"COPY_EMAIL_INVALID",`Enter a full email address for ${wrong.name||wrong.email||"everyone"} who gets a copy.`);
@@ -307,7 +320,7 @@ export async function freezeDraft(c:PoolClient,p:Principal,e:Envelope,expiresInD
     return {id:e.id,state:"sent",version:e.version+1,message:dispatch?"Sent. Signing emails are on their way.":"Ready for signing. No email was sent."};
 }
 export async function voidEnvelope(p:Principal,envelopeId:string,input:unknown) {const v=z.object({version:z.number().int(),reason:z.string().trim().min(3).max(500)}).parse(input);return transaction(async c=>{
-  const e=await envelope(c,p,envelopeId,true);if(e.version!==v.version) fail(409,"VERSION_CONFLICT","Reload the envelope before voiding.");if(terminal.includes(e.state)||e.state==="draft") fail(409,"TERMINAL","Only active sent envelopes can be voided.");
+  const e=await envelope(c,p,envelopeId,true);if(e.version!==v.version) fail(409,"VERSION_CONFLICT","This envelope was changed somewhere else. Reload it before you void it.");if(terminal.includes(e.state)||e.state==="draft") fail(409,"TERMINAL","This envelope is already closed, so there is nothing to void.");
   await c.query("UPDATE envelopes SET state='voided',reason=$2,version=version+1 WHERE id=$1",[e.id,v.reason]);await c.query("UPDATE recipients SET token_hash=NULL WHERE envelope_id=$1 AND status<>'signed'",[e.id]);await audit(c,e,p,"voided",{reason:v.reason});return {state:"voided"};
 });}
 export async function verificationLinks(p:Principal,envelopeId:string,kind:"sign"|"complete"="sign") {
@@ -370,16 +383,16 @@ async function checkRecipientCode(c:PoolClient,e:Envelope,r:Pick<Recipient,"id"|
   const attempts=completion?(await c.query(`SELECT count(*)::int AS attempts FROM audit_events
     WHERE envelope_id=$1 AND actor=$2 AND event='code_failed' AND data->>'scope'='completion'`,[e.id,actor])).rows[0].attempts:r.attempts;
   if(attempts>=5) return new AppError(429,"CODE_LOCKED",completion
-    ?"Access code locked after five failed attempts. Contact the sender for your completed files."
-    :"Access code locked after five failed attempts. Ask the sender to void and recreate the envelope.");
+    ?"This is locked after five wrong access codes. Ask the sender for your completed files."
+    :"This is locked after five wrong access codes. Ask the sender to set a new one for you.");
   if(!a.code) return new AppError(401,"CODE_REQUIRED","Enter the recipient access code.");
   if(verifyCode(a.code,r.access_verifier)) return null;
   if(!completion) await c.query("UPDATE recipients SET attempts=attempts+1 WHERE id=$1",[r.id]);
   const attempt=attempts+1;
   await audit(c,e,{...a,userId:actor},"code_failed",completion?{attempt,scope:"completion"}:{attempt});
   return attempt>=5
-    ?new AppError(429,"CODE_LOCKED","Access code incorrect. Five failed attempts lock this link.")
-    :new AppError(401,"CODE_INVALID","Access code incorrect. Five failed attempts lock this link.");
+    ?new AppError(429,"CODE_LOCKED",`That code isn’t right, and this is now locked after five wrong ones. Ask the sender ${completion?"for your completed files":"to set a new one for you"}.`)
+    :new AppError(401,"CODE_INVALID",`That code isn’t right. ${5-attempt===1?"One try is":`${5-attempt} tries are`} left.`);
 }
 async function signing<T>(a:Access,fn:(c:PoolClient,e:Envelope,r:Recipient)=>Promise<T>,duplicate?:{key:string;digest:string}) {
   const {digest,record:found}=await resolvePublicLink(a,async(c,digest)=>
@@ -403,7 +416,7 @@ async function signing<T>(a:Access,fn:(c:PoolClient,e:Envelope,r:Recipient)=>Pro
     }
     const denied=await checkRecipientCode(c,e,r,a);
     if(denied) return {error:denied};
-    if(e.routing==="sequential" && (await c.query("SELECT 1 FROM recipients WHERE envelope_id=$1 AND routing_order<$2 AND status<>'signed'",[e.id,r.routing_order])).rowCount) return {error:new AppError(409,"WAITING_FOR_RECIPIENT","An earlier recipient must sign first.")};
+    if(e.routing==="sequential" && (await c.query("SELECT 1 FROM recipients WHERE envelope_id=$1 AND routing_order<$2 AND status<>'signed'",[e.id,r.routing_order])).rowCount) return {error:new AppError(409,"WAITING_FOR_RECIPIENT",`Somebody else signs first. ${mailConfigured()?"We will email you when you can sign.":"The sender will tell you when you can sign."}`)};
     return {value:await fn(c,e,r)};
   });
   if("error" in result) throw result.error;return result.value;
@@ -609,7 +622,9 @@ export async function submit(a:Access,input:unknown) {
     // The final signature and completion commit together; keep both events but send completion mail only.
     await audit(c,e,{...a,userId:`recipient:${r.id}`},"signed",{fields:assigned.map(f=>f.id),idempotencyKey:v.idempotencyKey},{completionPending:!remaining});
     if(!remaining) {await complete(c,e,{...a,userId:`recipient:${r.id}`});return {state:"completed",idempotent:false};}
-    await c.query("UPDATE envelopes SET state='part-signed',version=version+1 WHERE id=$1",[e.id]);return {state:"part-signed",idempotent:false};
+    await c.query("UPDATE envelopes SET state='part-signed',version=version+1 WHERE id=$1",[e.id]);
+    // The email to the next person has waited for this signature, so it goes out with the next run.
+    await c.query("UPDATE delivery_jobs SET next_at=clock_timestamp() WHERE envelope_id=$1 AND status='waiting'",[e.id]);return {state:"part-signed",idempotent:false};
   },{key:v.idempotencyKey,digest});
 }
 export async function decline(a:Access,reason:string) {z.string().trim().min(3).max(500).parse(reason);return signing(a,async(c,e,r)=>{

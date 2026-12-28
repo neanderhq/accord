@@ -59,3 +59,9 @@ export function envelopeArrival(query:{get(name:string):string|null}|null,worksp
   if(part)return envelopeParts(workspace,envelope).flat().includes(part)?{part}:{};
   return step==="recipients"||step==="signing"?{area:"people"}:step==="fields"?{area:"documents"}:{};
 }
+/** What deleting an envelope does to the templates that were made from it. */
+export function templatesStop({templates=[]}:Pick<EnvelopeView,"templates">):string {
+  if(!templates.length)return "";
+  const named=names(templates.map(name=>({name:`“${name}”`})));
+  return `The ${templates.length===1?"template":"templates"} ${named} ${templates.length===1?"uses":"use"} its files, so ${templates.length===1?"it":"they"} can’t be used until the envelope is restored.`;
+}

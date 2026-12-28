@@ -84,7 +84,7 @@ async function list(c:PoolClient,companyId:string) {
       coalesce(m.active AND m.role='admin',false) AS publisher_active
       FROM published_signing_links l JOIN templates t ON t.id=l.template_id
       LEFT JOIN memberships m ON m.company_id=l.company_id AND m.user_id=l.owner_id
-      WHERE l.company_id=$1 ORDER BY l.created_at DESC,l.id`,[companyId],
+      WHERE l.company_id=$1 AND t.deleted_at IS NULL ORDER BY l.created_at DESC,l.id`,[companyId],
   );
   return rows.map(link=>({...link,titleHint:link.active&&link.publisher_active?signingTitleHint(link.id):undefined}));
 }
@@ -94,8 +94,12 @@ export async function listPublications(p:Principal) {
 async function cancelPending(c:PoolClient,linkId:string) {
   await c.query("UPDATE signing_link_claims SET cancelled_at=clock_timestamp() WHERE link_id=$1 AND used_at IS NULL AND cancelled_at IS NULL",[linkId]);
 }
+// A visitor has to confirm an email address first, which only a development copy can do without email.
+const testVerification=()=>process.env.NODE_ENV!=="production"&&process.env.TEAM_ESIGN_DEV_DATABASE==="1"&&process.env.DEV_VERIFICATION_LINKS==="1";
+export const verificationPossible=()=>testVerification()||mailConfigured();
 export async function managePublication(p:Principal,input:unknown) {
   const v=publishInput.parse(input);
+  if(v.action==="publish"&&!verificationPossible())fail(409,"EMAIL_OFF","A signing link needs email, because visitors confirm their address first. Publish it once email is turned on.");
   const publications=await transaction(async c=>{
     // Match team administration's company-first order when changing publisher authority.
     // Allow foreign-key checks for new delivery jobs while the company row is locked.
@@ -294,7 +298,7 @@ export async function publicSigningPage(input:string,visitor:Visitor,titleHint:s
 export async function requestSigningVerification(input:string,body:unknown,visitor:Visitor) {
   const id=idInput.parse(input);
   const v=externalRecipient.extend({retryReceipt:idInput.optional()}).parse(body);
-  const synthetic=process.env.NODE_ENV!=="production"&&process.env.TEAM_ESIGN_DEV_DATABASE==="1"&&process.env.DEV_VERIFICATION_LINKS==="1";
+  const synthetic=testVerification();
   if(visitor.ip)await consumeLimit(`public-signing-ip:${visitor.ip}`,15);
   await consumeLimit(`public-signing-link:${id}`,30);
   await consumeLimit(`public-signing-email:${id}:${v.email}`,3);

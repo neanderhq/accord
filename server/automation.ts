@@ -6,6 +6,7 @@ import type { PoolClient } from "pg";
 import { transaction } from "./db";
 import { hash,newToken } from "./crypto";
 import { fail } from "./errors";
+import { usualSubject } from "../lib/model";
 import { renderEmail } from "./email-template";
 import { authConfiguration } from "./auth";
 import { mailConfigured, providerSend } from "./managed-mail";
@@ -23,7 +24,7 @@ export function publicOrigin(){
  }
  return url.origin;
 }
-export async function queueMail(c:PoolClient,v:{companyId:string;envelopeId?:string;recipientId?:string;senderUserId?:string;kind:string;key:string;email:string;subject:string;text:string;actionUrl?:string;tokenHash?:string;actionTokenId?:string;signingClaimId?:string}) {
+export async function queueMail(c:PoolClient,v:{companyId:string;envelopeId?:string;recipientId?:string;senderUserId?:string;kind:string;key:string;email:string;subject:string;text:string;actionUrl?:string;tokenHash?:string;actionTokenId?:string;signingClaimId?:string;replyTo?:string}) {
  // Returns true only when a new job was queued (the event key dedupes repeats).
  return ((await c.query("INSERT INTO delivery_jobs(company_id,envelope_id,recipient_id,kind,event_key,payload,created_at) VALUES($1,$2,$3,$4,$5,$6,clock_timestamp()) ON CONFLICT(event_key) DO NOTHING",[v.companyId,v.envelopeId??null,v.recipientId??null,v.kind,v.key,seal(v)])).rowCount??0)>0;
 }
@@ -31,9 +32,9 @@ export async function queueSigning(c:PoolClient,e:any,r:any,kind='signing_reques
  const token=newToken(),digest=hash(token);
  await c.query("UPDATE recipients SET token_hash=$2 WHERE id=$1",[r.id,digest]);
  const actionUrl=`${publicOrigin()}/sign/${token}`;
- const {name:sender}=(await c.query('SELECT name FROM "user" WHERE id=$1',[e.owner_id])).rows[0];
- await queueMail(c,{companyId:e.company_id,envelopeId:e.id,recipientId:r.id,kind,key:`${kind}:${e.id}:${r.id}:${suffix}`,
-   email:r.email,subject:`Signature requested: ${e.title}`,text:`${sender} asks you to sign “${e.title}”.${e.note?`\n\nNote from ${sender}:\n${e.note}`:''}\n\n${actionUrl}`,actionUrl,tokenHash:digest});
+ const {name:sender,email:replyTo}=(await c.query('SELECT name,email FROM "user" WHERE id=$1',[e.owner_id])).rows[0];
+ await queueMail(c,{companyId:e.company_id,envelopeId:e.id,recipientId:r.id,kind,replyTo,key:`${kind}:${e.id}:${r.id}:${suffix}`,
+   email:r.email,subject:e.subject||usualSubject(e.title),text:`${sender} asks you to sign “${e.title}”.${e.note?`\n\nNote from ${sender}:\n${e.note}`:''}\n\n${actionUrl}`,actionUrl,tokenHash:digest});
 }
 export type MailProblem={id:string;recipient_id:string;envelope_id:string;status:'failed'|'uncertain'};
 // People still asked to sign whose newest signing email failed or may not have arrived. An email that is
@@ -95,6 +96,15 @@ export async function queueStatus(c:PoolClient,e:any,event:string,eventId:string
      subject:`Envelope ${event}: ${e.title}`,
      text:`"${e.title}" is now ${event}. The activity record keeps every step. View the envelope: ${actionUrl}`,actionUrl});
   }
+  // Everybody who was asked to sign learns that it is over. The reason stays with the sender.
+  if(event==='voided'){
+   const {name:sender}=(await c.query('SELECT name FROM "user" WHERE id=$1',[e.owner_id])).rows[0];
+   for(const r of (await c.query(`SELECT r.id,r.email,r.status FROM recipients r WHERE r.envelope_id=$1 AND (
+      EXISTS(SELECT 1 FROM delivery_jobs j WHERE j.recipient_id=r.id AND j.kind IN ('signing_request','link_reissue','reminder') AND j.status IN ('provider_accepted','uncertain'))
+      OR EXISTS(SELECT 1 FROM signing_link_claims a WHERE a.envelope_id=r.envelope_id)) ORDER BY r.routing_order,r.id`,[e.id])).rows)
+    if(r.email.trim().toLowerCase()!==owner?.email.trim().toLowerCase())await queueMail(c,{companyId:e.company_id,envelopeId:e.id,recipientId:r.id,kind:'signing_cancelled',key:`cancelled:${e.id}:${r.id}`,email:r.email,
+     subject:`No signature needed: ${e.title}`,text:`${sender} cancelled “${e.title}”. ${r.status==='signed'?'Your signature is no longer used.':'You don’t have to sign it any more, and the link in the earlier email no longer works.'}`});
+  }
  }
  if(event==='completed')for(const r of recipients){
   const token=newToken(),actionUrl=`${publicOrigin()}/complete/${token}`;
@@ -129,7 +139,7 @@ export async function deliveryEligibility(c:PoolClient,job:any,payload:any):Prom
   // One that waited overnight may leave on the day of another reminder.
   if(String(job.event_key).startsWith('scheduled:')&&(await c.query(`SELECT 1 FROM delivery_attempts a JOIN delivery_jobs j ON j.id=a.job_id
     WHERE j.recipient_id=$1 AND j.kind='reminder' AND j.id<>$2 AND a.status IN ('provider_accepted','uncertain') AND a.created_at>=${startOfDay}`,[job.recipient_id,job.id])).rowCount)return 'cancelled';
-  if(job.kind==='completion_copy'&&e.state!=='completed')return 'cancelled';
+  if(job.kind==='completion_copy'&&e.state!=='completed'||job.kind==='signing_cancelled'&&e.state!=='voided')return 'cancelled';
   if(job.kind==='sent_copy'&&(!['sent','viewed','part-signed'].includes(e.state)||!(await c.query('SELECT 1 FROM completion_copies WHERE envelope_id=$1 AND sent_token_hash=$2 AND revoked_at IS NULL',[e.id,payload.tokenHash])).rowCount))return 'cancelled';
   if(job.kind==='external_completion_copy'){
    if(e.state!=='completed')return 'cancelled';
@@ -172,16 +182,21 @@ async function scheduleJobs(c:PoolClient){
  const result={expired:0,archived:0,reminders:0,mail:0,webhooks:0};
  for(const e of (await c.query("SELECT * FROM envelopes WHERE state IN ('sent','viewed','part-signed') AND expires_at<=clock_timestamp() ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED")).rows){await c.query("UPDATE envelopes SET state='expired',version=version+1 WHERE id=$1",[e.id]);const a=(await c.query("INSERT INTO audit_events(company_id,envelope_id,actor,event) VALUES($1,$2,'scheduler','expired') RETURNING id",[e.company_id,e.id])).rows[0];await queueStatus(c,e,'expired',a.id);result.expired++;}
  for(const e of (await c.query("SELECT e.* FROM envelopes e JOIN envelope_lifecycle l ON l.envelope_id=e.id WHERE e.state IN ('completed','declined','expired','voided') AND l.retention_at<=clock_timestamp() AND l.archived_at IS NULL AND l.deleted_at IS NULL LIMIT 100 FOR UPDATE OF e SKIP LOCKED")).rows){await c.query('UPDATE envelope_lifecycle SET archived_at=clock_timestamp() WHERE envelope_id=$1',[e.id]);await c.query("INSERT INTO audit_events(company_id,envelope_id,actor,event) VALUES($1,$2,'scheduler','retention_archived')",[e.company_id,e.id]);result.archived++;}
- // Reminder jobs reuse the current encrypted link, never rotate it. Each run takes the people who have waited longest and
- // have no reminder from today or still on its way, so nobody is passed over however many are waiting.
+ // Reminder jobs reuse the current encrypted link, never rotate it. The days count from the moment a person can sign, and
+ // again from each reminder. Each run takes the people who have waited longest and have no reminder from today or still on
+ // its way, so nobody is passed over however many are waiting.
  const candidates=(await c.query(`WITH latest AS (
-    SELECT DISTINCT ON (j.recipient_id) j.recipient_id,j.payload,j.created_at,min(j.created_at) OVER (PARTITION BY j.recipient_id) AS waiting_since
+    SELECT DISTINCT ON (j.recipient_id) j.recipient_id,e.routing,j.payload,j.created_at,min(j.created_at) OVER (PARTITION BY j.recipient_id) AS waiting_since
     FROM delivery_jobs j JOIN envelopes e ON e.id=j.envelope_id
     WHERE j.kind IN ('signing_request','link_reissue') AND e.state IN ('sent','viewed','part-signed') AND e.expires_at>clock_timestamp()
     ORDER BY j.recipient_id,j.created_at DESC
   ) SELECT r.id,latest.payload FROM latest JOIN recipients r ON r.id=latest.recipient_id LEFT JOIN envelope_lifecycle l ON l.envelope_id=r.envelope_id
   WHERE r.status NOT IN ('signed','declined') AND r.attempts<5 AND coalesce(l.reminder_days,3)>0
-    AND latest.created_at<clock_timestamp()-coalesce(l.reminder_days,3)*interval '1 day'
+    AND NOT EXISTS (SELECT 1 FROM recipients earlier WHERE latest.routing='sequential' AND earlier.envelope_id=r.envelope_id AND earlier.routing_order<r.routing_order AND earlier.status<>'signed')
+    AND greatest(latest.created_at,
+      (SELECT max(earlier.signed_at) FROM recipients earlier WHERE latest.routing='sequential' AND earlier.envelope_id=r.envelope_id AND earlier.routing_order<r.routing_order),
+      (SELECT max(sent.created_at) FROM delivery_jobs sent WHERE sent.recipient_id=r.id AND sent.kind='reminder' AND sent.status<>'cancelled')
+    )<clock_timestamp()-coalesce(l.reminder_days,3)*interval '1 day'
     AND NOT EXISTS (SELECT 1 FROM delivery_jobs sent WHERE sent.recipient_id=r.id AND sent.kind='reminder'
       AND (sent.created_at>=${startOfDay} OR sent.status IN ('pending','processing','retry','not_configured','disabled','waiting')))
   ORDER BY latest.waiting_since,r.id LIMIT $1`,[mailClaimsPerTick])).rows;

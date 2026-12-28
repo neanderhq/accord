@@ -1,6 +1,7 @@
 import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
 
-type Message = { email:string; subject:string; text:string; html:string };
+// Replies go to `replyTo`, the person who sent the envelope. Without it they go to the address the email comes from.
+type Message = { replyTo?:string; email:string; subject:string; text:string; html:string };
 type Send = (command:SendEmailCommand) => Promise<{ MessageId?:string }>;
 let ses:SESv2Client|undefined;
 
@@ -16,12 +17,13 @@ function sendNative(command:SendEmailCommand) {
 
 export async function providerSend(message:Message, send:Send=sendNative) {
   if(!mailConfigured())return {status:"not_configured",detail:"Neander managed email is not provisioned"};
-  if(message.email.toLowerCase().endsWith(".test"))return {status:"qa_blocked",detail:"Synthetic .test address"};
+  if(message.email.toLowerCase().endsWith(".test"))return {status:"qa_blocked",detail:"Test address, so nothing was sent"};
   try {
     const result=await send(new SendEmailCommand({
       FromEmailAddress:process.env.NEANDER_EMAIL_FROM!,
       ConfigurationSetName:process.env.AWS_SES_CONFIGURATION_SET!,
       Destination:{ToAddresses:[message.email]},
+      ...(message.replyTo?{ReplyToAddresses:[message.replyTo]}:{}),
       Content:{Simple:{
         Subject:{Data:message.subject,Charset:"UTF-8"},
         Body:{Text:{Data:message.text,Charset:"UTF-8"},Html:{Data:message.html,Charset:"UTF-8"}},
