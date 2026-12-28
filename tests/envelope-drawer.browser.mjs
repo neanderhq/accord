@@ -60,6 +60,7 @@ async function fixtureContext({role="admin",width=1440,height=960,previewDocumen
       }
       if(action==="documents"&&method==="POST"){
         if(state.hold)await state.hold;
+        if(state.refuse?.includes(decodeURIComponent(request.headers()["x-file-name"])))return json(route,{error:"“fake.pdf” is damaged or not a PDF.",code:"PDF_INVALID"},400);
         if(state.failUpload){state.failUpload=false;return json(route,{error:"Fixture upload failed. Try again."},400);}
         assert.equal(Number(request.headers()["x-envelope-version"]),e.version);state.uploads++;state.uploadTypes.push(request.headers()["content-type"]);e.version++;
         e.documents.push({...document,id:randomUUID(),name:decodeURIComponent(request.headers()["x-file-name"])});return json(route,e);
@@ -308,8 +309,14 @@ try {
   await chooser.setFiles([{name:"Fictional PDF.pdf",mimeType:"application/pdf",buffer:bytes},{name:"Fictional DOCX.docx",mimeType:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",buffer:Buffer.from("Fictional intercepted DOCX")}]);
   await wait(()=>uploads.state.uploads===2,"Multiple uploads did not finish");await uploadDrawer.getByText(/Documents saved privately;/).waitFor();
   assert.deepEqual(uploads.state.uploadTypes,["application/pdf","application/vnd.openxmlformats-officedocument.wordprocessingml.document"]);
-  assert.match(await uploadDrawer.locator("#upload-files").textContent(),/Fictional PDF.pdf, Fictional DOCX.docx/);
-  await uploadDrawer.getByLabel("Add private PDFs or DOCX").setInputFiles({name:"Too large.pdf",mimeType:"application/pdf",buffer:Buffer.alloc(8*1024*1024+1)});await uploadDrawer.getByText("Too large.pdf exceeds 8 MB",{exact:true}).waitFor();assert.equal(uploads.state.uploads,2);
+  const results=()=>uploadDrawer.locator("#upload-files li").allInnerTexts().then(rows=>rows.map(row=>row.replace(/\s+/g," ")));
+  assert.deepEqual(await results(),["Fictional PDF.pdf Added","Fictional DOCX.docx Added"]);
+  await uploadDrawer.getByLabel("Add private PDFs or DOCX").setInputFiles({name:"Too large.pdf",mimeType:"application/pdf",buffer:Buffer.alloc(8*1024*1024+1)});await uploadDrawer.getByText("“Too large.pdf” is larger than 8 MB. Make it smaller or split it.",{exact:true}).waitFor();assert.equal(uploads.state.uploads,2);
+  uploads.state.refuse=["fake.pdf"];
+  await uploadDrawer.getByLabel("Add private PDFs or DOCX").setInputFiles(["fake.pdf","Müller & Co's contract.pdf"].map(name=>({name,mimeType:"application/pdf",buffer:bytes})));
+  await uploadDrawer.getByText("1 of 2 files saved privately; review each page before placing fields.",{exact:true}).waitFor();assert.equal(uploads.state.uploads,3);
+  assert.deepEqual(await results(),["fake.pdf Not added “fake.pdf” is damaged or not a PDF.","Müller & Co's contract.pdf Added"]);
+  check("each chosen file gets its own result and a refused one does not stop the others");
   for(const width of [1280,1024,768,320]){await uploads.page.setViewportSize({width,height:900});await layout(uploadDrawer);}
   await uploadDrawer.getByLabel("Title",{exact:true}).fill("Saved from Activity");await uploadDrawer.getByRole("tab",{name:"Activity",exact:true}).click();
   let releaseActivitySave;uploads.state.hold=new Promise(resolve=>{releaseActivitySave=resolve;});await uploadDrawer.getByRole("button",{name:"Save draft",exact:true}).click();

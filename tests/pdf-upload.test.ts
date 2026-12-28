@@ -2,12 +2,17 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFObject, PDFPage, PDFRawStream, PDFRef, PDFStream, PDFString, StandardFonts, decodePDFRawStream, degrees, rgb } from "pdf-lib";
 import { MAX_BYTES, flatten, inspectPdf, preparePdf, syntheticPdf } from "../server/pdf";
 import { hash } from "../server/crypto";
 import { fromDocx, pdfNotice, type Field } from "../lib/model";
 import { MAX_FILE_NAME, checkFileName } from "../lib/file-name";
 import { file as fileResponse } from "../server/http";
+import { ApiError } from "../lib/client-api";
+import { MAX_UPLOAD, uploadEach, uploadNotice, type UploadResult } from "../lib/uploads";
+import { UploadResults } from "../components/upload-results";
 import { paintedPages } from "./helpers/signing-pdf";
 
 const fixture = (name: string) => readFileSync(new URL(`fixtures/pdf/${name}.pdf`, import.meta.url));
@@ -228,4 +233,23 @@ test("a download carries the exact name and a plain one", () => {
   assert.equal(value, "inline; filename=\"M_ller _ Co_s _final_.pdf\"; filename*=UTF-8''M%C3%BCller%20%26%20Co%27s%20%28final%29.pdf");
   assert.equal(decodeURIComponent(value.split("UTF-8''")[1]), "Müller & Co's (final).pdf");
   assert.doesNotMatch(header("a\"; x=1\r\nSet-Cookie: a\ud800.pdf"), /[\r\n]|x=1/);
+});
+test("one refused file does not stop the files after it, and every file gets a result", async () => {
+  const sent: string[] = [], seen: UploadResult[][] = [], pick = (name: string, size = 10) => new File([new Uint8Array(size)], name);
+  const refusal = new ApiError("“fake.pdf” is damaged or not a PDF.", "PDF_INVALID", 400);
+  const results = await uploadEach([pick("fake.pdf"), pick("big.pdf", MAX_UPLOAD + 1), pick("agreement.pdf")], async file => { sent.push(file.name); if (file.name === "fake.pdf") throw refusal; }, value => seen.push(value));
+  assert.deepEqual(sent, ["fake.pdf", "agreement.pdf"], "a file over the limit is not sent at all");
+  assert.deepEqual(results, [{ name: "fake.pdf", state: "refused", problem: refusal.message }, { name: "big.pdf", state: "refused", problem: "“big.pdf” is larger than 8 MB. Make it smaller or split it." }, { name: "agreement.pdf", state: "added" }]);
+  assert.deepEqual(seen[0].map(result => result.state), ["waiting", "waiting", "waiting"]); assert.equal(seen[1][0].state, "uploading");
+  assert.equal(uploadNotice(results), "1 of 3 files saved privately; review each page before placing fields.");
+  assert.match(uploadNotice(results.slice(2)), /^Documents saved privately/); assert.equal(uploadNotice(results.slice(0, 2)), "");
+  const markup = renderToStaticMarkup(createElement(UploadResults, { results }));
+  assert.match(markup, /role="status"/); assert.equal(markup.match(/<li /g)!.length, 3); assert.match(markup, /fake\.pdf<\/span> <strong>Not added<\/strong><p>“fake\.pdf” is damaged/); assert.match(markup, /agreement\.pdf<\/span> <strong>Added/);
+});
+test("a lost connection or a changed envelope stops the rest and says which files were not tried", async () => {
+  for (const problem of [new ApiError("The connection was lost.", "NO_ANSWER", 0), new ApiError("This envelope changed.", "VERSION_CONFLICT", 409), new ApiError("You were signed out.", "SIGN_IN_REQUIRED", 401)]) {
+    let last: UploadResult[] = [], sent = 0;
+    await assert.rejects(uploadEach(["a.pdf", "b.pdf", "c.pdf"].map(name => new File(["x"], name)), async () => { if (++sent === 2) throw problem; }, value => { last = value; }), problem);
+    assert.equal(sent, 2); assert.deepEqual(last.map(result => result.state), ["added", problem.code === "NO_ANSWER" ? "unconfirmed" : "refused", "not-tried"]); assert.equal(last[1].problem, undefined, "the page already shows this error");
+  }
 });

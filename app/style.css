@@ -561,6 +561,13 @@ html body { background: var(--background); color: var(--foreground); }
 .upload-box .choose-files svg{color:inherit}
 .content-area .upload-input[type=file]{position:absolute;width:1px;height:1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .upload-feedback{overflow-wrap:anywhere}
+.upload-results{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.upload-results li{display:grid;grid-template-columns:16px minmax(0,1fr);gap:8px;align-items:start}
+.upload-results svg{width:16px;height:16px;margin-top:2px;color:var(--muted-foreground)}
+.upload-results strong{font-weight:500}
+.upload-results p{margin:2px 0 0}
+.upload-results .upload-name{color:var(--foreground)}
+.upload-results li[data-state=refused] :is(svg,strong){color:var(--destructive)}
 .envelope-editor .preview-surface{position:relative;min-width:0}
 .envelope-editor .preview-surface>:is(.pdf-frame,.preview-empty){padding-top:56px}
 .envelope-editor .preview-toolbar{position:absolute;top:4px;inset-inline:12px;z-index:1;flex-wrap:nowrap;align-items:center;justify-content:space-between;gap:16px;margin:0;padding:0;border:0;border-radius:0;background:transparent;pointer-events:none}
