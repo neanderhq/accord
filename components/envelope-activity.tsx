@@ -6,6 +6,13 @@ import { api,ApiError,ErrorNotice } from "./app-kit";
 import { Button } from "./ui/button";
 
 const FEW=5;
+/** What a line says beyond its name, where the name alone leaves the main thing out. */
+function detail({event,data}:ActivityPage["events"][number]) {
+  if(event!=="recipient_corrected")return null;
+  const {from,to}=data as {from?:{name:string;email:string};to?:{name:string;email:string}};
+  if(!from||!to)return null;
+  return `${from.name===to.name?from.name:`${from.name} → ${to.name}`} · ${from.email===to.email?to.email:`${from.email} → ${to.email}`}`;
+}
 /** What happened, newest first. With `onAll` only the last few show until the person asks for the rest. */
 export function EnvelopeActivity({id,initial,all=true,onAll}:{id:string;initial:ActivityPage;all?:boolean;onAll?:()=>void}) {
   const [activity,setActivity]=useState<ActivityPage|null>(initial);
@@ -50,7 +57,7 @@ export function EnvelopeActivity({id,initial,all=true,onAll}:{id:string;initial:
   const entries=activity?.events.toReversed()??[],few=!all&&(entries.length>FEW||!!activity?.nextActivityCursor);
   return <>
       {activity&&<>
-        <ul ref={list} tabIndex={-1} className="audit-list" aria-label="Envelope activity">{(few?entries.slice(0,FEW):entries).map(v=><li key={v.id}><strong>{v.event.replaceAll("_"," ")}</strong><span>{v.actor}</span><time dateTime={v.created_at} title={new Date(v.created_at).toISOString()}>{formatSecondUtc(v.created_at)}</time></li>)}</ul>
+        <ul ref={list} tabIndex={-1} className="audit-list" aria-label="Envelope activity">{(few?entries.slice(0,FEW):entries).map(v=><li key={v.id}><strong>{v.event.replaceAll("_"," ")}</strong>{detail(v)&&<span className="audit-detail">{detail(v)}</span>}<span>{v.actor}</span><time dateTime={v.created_at} title={new Date(v.created_at).toISOString()}>{formatSecondUtc(v.created_at)}</time></li>)}</ul>
         {!entries.length&&<p>No recorded activity yet.</p>}
         {few&&<Button type="button" variant="outline" className="activity-more" onClick={()=>{onAll?.();list.current?.focus({preventScroll:true});}}>Show all</Button>}
       </>}

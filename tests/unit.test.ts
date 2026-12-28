@@ -16,7 +16,7 @@ import { PDFDocument, PDFDict, PDFName, PDFString, degrees, PDFArray, PDFRawStre
 import { fieldInput, recipientInput, draftInput, fieldInside, isTodaySomewhere, validateValues, valuesInput, type Field } from "../lib/model";
 import { DRAW_PREFIX, parseDrawing } from "../lib/drawing";
 import { areaOnPage,newFieldSize,placeOnPage,pageSize } from "../lib/page-place";
-import { answerFrom,inReadingOrder,initialsOf,openFields,typable,type Answers } from "../lib/signing";
+import { answerFrom,inReadingOrder,initialsOf,openFields,typable,type Answers,senderTextProblem } from "../lib/signing";
 import { hash, verifier, verifyCode, newToken } from "../server/crypto";
 import { inspectPdf, flatten, syntheticPdf, textPlacement, MAX_BYTES } from "../server/pdf";
 import { boundedBody, body, sameOrigin, file, handled } from "../server/http";
@@ -711,6 +711,14 @@ test("a gateway error without an answer never says a change failed",async t=>{
  body=JSON.stringify({error:"The provider refused.",code:"PROVIDER"});await assert.rejects(api("/fixture",{method:"POST"}),{code:"PROVIDER",message:"The provider refused."});
  body="";status=502;await assert.rejects(api("/fixture"),{code:"REQUEST_FAILED"});
 });
+test("the sender's own text is kept in a draft and checked before sending, and a file with nothing else still needs a signer",()=>{
+ const own=field({type:"text",height:24,value:""}),problem=(value:string)=>senderTextProblem({...own,value});
+ assert.equal(senderTextProblem(field()),null);assert.equal(problem(" "),"Type the text that goes here.");assert.match(problem("Łódź")!,/Western European/);assert.match(problem("word ".repeat(80))!,/too long for its space/);assert.equal(problem("$5,000"),null);
+ assert.equal(fieldInput.safeParse({...own,value:"Łódź"}).success,true);assert.equal(fieldInput.safeParse(field({value:"x"})).success,false);assert.equal(fieldInput.safeParse(field({label:"x".repeat(61)})).success,false);assert.equal(fieldInput.parse(field({label:" Job title "})).label,"Job title");
+ const file={id:own.documentId,name:"A.pdf",size:1,sha256:"0",geometry:[{x:0,y:0,width:600,height:800,rotation:0}]},draft={...emptyDraft(),documents:[file],fields:[own]},missing=missingFields(draft);
+ assert.deepEqual([missing.documents.length,missing.texts],[1,[own]]);assert.deepEqual(missingFields({...draft,fields:[{...own,value:"$5,000"}]}).texts,[]);
+ const kept=envelopeDraftPayload({...draft,fields:[{...own,value:"$5 "},field({type:"text",label:" "})]}).fields;assert.equal(kept[0].value,"$5");assert.equal("label" in kept[1]||"value" in kept[1],false);
+});
 const field=(v:Partial<Field>={}):Field=>({id:randomUUID(),documentId:randomUUID(),recipientId:randomUUID(),type:"signature",page:0,x:10,y:20,width:150,height:35,required:true,...v});
 test("SHA-256 is calculated from actual bytes and code verifiers are salted",()=>{
  assert.equal(hash(Buffer.from("abc")),"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
@@ -1219,7 +1227,10 @@ test("the steps of a draft ask for files, reachable people, a name, and a signat
  assert.deepEqual(messages(withPerson({email:"avery@example.com"})),[]);assert.equal(messages(withPerson({email:"avery@example.com"}),true).length,1);
  assert.deepEqual(messages(withPerson({accessCode:"12345"})),["Use 6 characters or more."]);assert.deepEqual(messages(withPerson({accessCode:""})),["Use 6 characters or more."]);
  assert.deepEqual(messages(withPerson({accessCode:"",has_access_code:true})),[],"the code that is already set stays");assert.deepEqual(messages(withPerson({accessCode:null,has_access_code:true})),[]);
- assert.deepEqual(messages({...drawerEnvelope,copy_email:"records@"}),["Enter a full email address."]);assert.equal(messages({...drawerEnvelope,tags:["x".repeat(31)]}).length,1);
+ const copy=(email:string,name="",id=email)=>({id,name,email,gets:"signed" as const}),copied=(...copies:ReturnType<typeof copy>[])=>detailsProblems({...drawerEnvelope,copies});
+ assert.deepEqual(copied(copy("records@"),copy("","Rui"),copy("","","empty")),[["copy-email-records@","Enter a full email address."],["copy-email-","Enter a full email address."]],"an empty row does not count");
+ assert.deepEqual(copied(copy("a@client.test"),copy("A@client.test ")),[["copy-email-A@client.test ","This address is listed twice."]]);assert.equal(messages({...drawerEnvelope,copies:[copy("a@example.com")]},true).length,1);
+ assert.equal(messages({...drawerEnvelope,tags:["x".repeat(31)]}).length,1);
  const signature:Field={id:"fixture-field",documentId:"fixture-document",recipientId:"fixture-recipient",type:"signature",page:0,x:20,y:20,width:180,height:40,required:true};
  const names=(fields:Field[],documents=drawerEnvelope.documents)=>{const missing=missingFields({...drawerEnvelope,documents,fields});return [missing.people.map(other=>other.name),missing.documents.map(file=>file.name)];};
  assert.deepEqual(names([]),[["Avery Morgan"],["Fixture.pdf"]]);assert.deepEqual(names([signature]),[[],[]]);
@@ -1291,8 +1302,8 @@ test("the menu of a sent envelope offers what each person may do in each state, 
  for(const state of ["sent","viewed","part-signed"])assert.deepEqual(parts(state),["share","template","schedule","evidence","void"]);
  for(const state of ["completed","declined","expired","voided"]){assert.deepEqual(parts(state),["share","template","schedule","evidence","archive","delete"]);assert.deepEqual(parts(state,"sender"),["share","template","schedule","evidence","archive"]);}
  assert.ok(parts("completed","admin",{lifecycle:{archived_at:"2026-12-23T12:00:00Z"}}).includes("restore"));assert.ok(!parts("completed","admin",{lifecycle:{deleted_at:"2026-12-23T12:00:00Z"}}).includes("delete"));
- assert.ok(parts("sent","admin",{copy_email:"files@client.test"}).includes("copy"));assert.ok(parts("sent","admin",{},{developmentLinks:true}).includes("links"));
- assert.deepEqual(parts("sent","read-only",{copy_email:"files@client.test"},{developmentLinks:true}),["evidence"]);assert.deepEqual(parts("draft"),[]);
+ assert.ok(parts("sent","admin",{copies:[{id:"c",name:"",email:"files@client.test",gets:"signed"}]}).includes("copy"));assert.ok(parts("sent","admin",{},{developmentLinks:true}).includes("links"));
+ assert.deepEqual(parts("sent","read-only",{copies:[{id:"c",name:"",email:"files@client.test",gets:"signed"}]},{developmentLinks:true}),["evidence"]);assert.deepEqual(parts("draft"),[]);
  const arrives=(query:string,state="completed",role:WorkspaceView["role"]="admin")=>envelopeArrival(new URLSearchParams(query),{...drawerWorkspace,role},inState(state));
  assert.deepEqual(arrives("tab=activity"),{area:"activity"});assert.deepEqual(arrives("step=recipients"),{area:"people"});assert.deepEqual(arrives("step=signing"),{area:"people"});assert.deepEqual(arrives("step=fields"),{area:"documents"});
  assert.deepEqual(arrives("step=sharing"),{part:"share"});assert.deepEqual(arrives("step=lifecycle"),{part:"schedule"});assert.deepEqual(arrives("step=lifecycle","completed","read-only"),{});assert.deepEqual(arrives("step=other"),{});
@@ -1348,13 +1359,13 @@ test("drawer links keep modified clicks and new-tab behavior while ordinary clic
 
 
 test("a draft saves what can be kept, leaves the rest on the screen and sends an access code only once",()=>{
- const person=drawerEnvelope.recipients[0],saved:EnvelopeView={...drawerEnvelope,note:"",copy_email:"records@client.test",folder:"Old",lifecycle:{reminder_days:3}};
+ const person=drawerEnvelope.recipients[0],saved:EnvelopeView={...drawerEnvelope,note:"",copies:[{id:"c",name:"",email:"records@client.test",gets:"signed"}],folder:"Old",lifecycle:{reminder_days:3}};
  assert.equal(unsaved(saved,saved),false);assert.equal(unsaved(openDraft({...saved,recipients:[]}),{...saved,recipients:[]}),false,"an empty row is not a change");
- // Unfinished names and addresses are kept. A name, tag or copy address that can't be saved yet keeps its saved value.
- const typing:EnvelopeView={...saved,title:" ",tags:["x".repeat(31)],copy_email:"records@",note:" Hello ",recipients:[{...person,name:"",email:"Avery@"}]},payload=envelopeDraftPayload(typing,saved);
- assert.deepEqual([payload.title,payload.tags,payload.copyEmail,payload.note],[saved.title,[],"records@client.test","Hello"]);
+ // Unfinished names and addresses are kept. A name or tag that can't be saved yet keeps its saved value.
+ const typing:EnvelopeView={...saved,title:" ",tags:["x".repeat(31)],copies:[{id:"c",name:" Rui ",email:"Records@",gets:"both"},{id:"d",name:" ",email:"",gets:"signed"}],note:" Hello ",recipients:[{...person,name:"",email:"Avery@"}]},payload=envelopeDraftPayload(typing,saved);
+ assert.deepEqual([payload.title,payload.tags,payload.copies,payload.note],[saved.title,[],[{id:"c",name:"Rui",email:"records@",gets:"both"}],"Hello"]);
  assert.deepEqual(payload.recipients,[{id:person.id,name:"",email:"avery@",order:1}]);assert.equal(unsaved(typing,saved),true);
- assert.equal(envelopeDraftPayload({...saved,copy_email:""},saved).copyEmail,null);
+ assert.deepEqual(envelopeDraftPayload({...saved,copies:[]},saved).copies,[]);
  const code=(accessCode:string|null|undefined,before:Partial<typeof person>={})=>envelopeDraftPayload({...saved,recipients:[{...person,accessCode}]},{...saved,recipients:[{...person,...before}]}).recipients[0];
  assert.equal(code("12345").accessCode,undefined,"too short to keep");assert.equal(code("Avery-1").accessCode,"Avery-1");
  assert.equal("accessCode" in code("Avery-1",{accessCode:"Avery-1",has_access_code:true}),false,"already saved");
@@ -1364,7 +1375,7 @@ test("a draft saves what can be kept, leaves the rest on the screen and sends an
  assert.deepEqual(envelopeDraftPayload(two).recipients.map(other=>[other.id,other.order]),[["second",1],[person.id,2]]);
  assert.equal("documentOrder" in envelopeDraftPayload(two),false);assert.deepEqual(envelopeDraftPayload({...two,documents:[...files].reverse()},two).documentOrder,["other","fixture-document"]);
  // After a lost answer the server's version shows whether the save arrived.
- assert.equal(sameSaved(payload,{...saved,note:"Hello",recipients:[{...person,name:"",email:"avery@"}]}),true);assert.equal(sameSaved(payload,saved),false);
+ assert.equal(sameSaved(payload,{...saved,note:"Hello",copies:payload.copies,recipients:[{...person,name:"",email:"avery@"}]}),true);assert.equal(sameSaved(payload,saved),false);
  assert.equal(namedByFile({...saved,title:"Fixture"}),true);assert.equal(namedByFile(saved),false);assert.equal(namedByFile(emptyDraft()),true);
  const signing:EnvelopeView={...two,routing:"sequential",state:"sent",recipients:[{...person,routing_order:1},{...second,routing_order:2}]};
  assert.equal(signingTurn(signing,signing.recipients[0]),null);assert.equal(signingTurn(signing,signing.recipients[1])?.name,"Avery Morgan");assert.equal(signingTurn({...signing,routing:"parallel"},signing.recipients[1]),null);

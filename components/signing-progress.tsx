@@ -1,9 +1,9 @@
 "use client";
 import { useEffect,useRef,useState,type ReactNode } from "react";
-import { Bell,Check,Copy,Ellipsis,ExternalLink,RefreshCw } from "lucide-react";
+import { Bell,Check,Copy,Ellipsis,ExternalLink,RefreshCw,UserPen } from "lucide-react";
 import { copyText } from "@/lib/copy-text";
 import { formatMinute } from "@/lib/dates";
-import { canSignNow,eventTime,underWay } from "@/lib/envelope-story";
+import { canCorrect,canSignNow,eventTime,underWay } from "@/lib/envelope-story";
 import { signingTurn } from "@/lib/envelope-wizard";
 import type { EnvelopeView,RecipientView,WorkspaceView } from "@/lib/ui-types";
 import { api,ErrorNotice } from "./app-kit";
@@ -28,8 +28,8 @@ function stateOf(envelope:EnvelopeView,person:RecipientView,emailOff:boolean){
 export const signingLinkOf=(envelope:EnvelopeView,person:RecipientView)=>api<{url:string}>("/api/manage/copy-signing-link",{method:"POST",body:JSON.stringify({envelopeId:envelope.id,recipientId:person.id})}).then(value=>value.url);
 export const remind=(envelope:EnvelopeView,person:RecipientView)=>api("/api/manage/reminder",{method:"POST",body:JSON.stringify({envelopeId:envelope.id,recipientId:person.id})});
 /** Who has signed, whose turn it is and what the sender can do for each person. `view` is set where the whole envelope is shown. */
-export function SigningPeople({envelope,workspace,canManage,disabled=false,view}:{envelope:EnvelopeView;workspace:WorkspaceView;canManage:boolean;disabled?:boolean;view?:{onBusy:(busy:boolean)=>void;onSaved:(saved:boolean)=>void;reread:()=>Promise<void>}}) {
-  const task=useTask(view),[copied,setCopied]=useState<(CopiedLink&{person:string})|null>(null),off=task.busy||disabled;
+export function SigningPeople({envelope,workspace,canManage,disabled=false,view}:{envelope:EnvelopeView;workspace:WorkspaceView;canManage:boolean;disabled?:boolean;view?:{onCorrect:(person:RecipientView,from:HTMLElement|null)=>void;onBusy:(busy:boolean)=>void;onSaved:(saved:boolean)=>void;reread:()=>Promise<void>}}) {
+  const task=useTask(view),chosen=useRef(false),[copied,setCopied]=useState<(CopiedLink&{person:string})|null>(null),off=task.busy||disabled;
   const ordered=envelope.recipients.length>1&&envelope.routing==="sequential",emailOff=workspace.verificationOnly,now=canManage?canSignNow(envelope):[];
   const run=(person:RecipientView,work:()=>Promise<ReactNode|void>)=>{setCopied(null);task.run(person.id,work);};
   function open(person:RecipientView){
@@ -43,13 +43,13 @@ export function SigningPeople({envelope,workspace,canManage,disabled=false,view}
     return emailOff?"There is a new link to copy. The one before no longer works.":`${person.name} gets an email with a new link. The one before no longer works.`;
   });
   return <div className="signing-people"><ul>{envelope.recipients.map((person,index)=>{
-    const turn=now.includes(person),shareable=turn&&emailOff;
+    const turn=now.includes(person),shareable=turn&&emailOff,correctable=!!view&&canManage&&canCorrect(envelope,person);
     return <li key={person.id} tabIndex={-1} data-task-area=""><PersonDot person={person} index={index} ordered={ordered}/><div><b>{person.name||"No name yet"}</b>{view&&<p>{person.email||"No email yet"}</p>}<p>{stateOf(envelope,person,emailOff)}</p></div>
-      {person.status==="signed"?<Check aria-hidden="true"/>:turn&&(shareable||view)&&<span>
+      {person.status==="signed"?<Check aria-hidden="true"/>:(turn&&(shareable||view)||correctable)&&<span>
         {shareable&&<Button type="button" variant="outline" disabled={off} aria-label={`Copy link for ${person.name}`} onClick={()=>run(person,async()=>{setCopied({...await copyText(signingLinkOf(envelope,person)),to:person.name,person:person.id});})}><Copy/>Copy link</Button>}
         {shareable&&!view&&<Button type="button" disabled={off} aria-label={`Open signing page for ${person.name}`} onClick={()=>open(person)}><ExternalLink/>Open signing page</Button>}
-        {view&&!emailOff&&!person.mail_problem&&<Button type="button" variant="outline" disabled={off} aria-label={`Send a reminder to ${person.name}`} onClick={()=>run(person,async()=>{await remind(envelope,person);return `${person.name} gets a reminder.`;})}><Bell/>Send a reminder</Button>}
-        {view&&<DropdownMenu modal={false}><DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon" className="person-more" disabled={off} aria-label={`More for ${person.name}`}><Ellipsis/></Button></DropdownMenuTrigger><DropdownMenuContent align="end" data-motion="popup">{shareable&&<DropdownMenuItem onSelect={()=>open(person)}><ExternalLink/>Open signing page</DropdownMenuItem>}<DropdownMenuItem onSelect={()=>reissue(person)}><RefreshCw/>Reissue this link</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}
+        {view&&turn&&!emailOff&&!person.mail_problem&&<Button type="button" variant="outline" disabled={off} aria-label={`Send a reminder to ${person.name}`} onClick={()=>run(person,async()=>{await remind(envelope,person);return `${person.name} gets a reminder.`;})}><Bell/>Send a reminder</Button>}
+        {view&&<DropdownMenu modal={false} onOpenChange={open=>{if(open)chosen.current=false;}}><DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon" id={`person-more-${person.id}`} className="person-more" disabled={off} aria-label={`More for ${person.name}`}><Ellipsis/></Button></DropdownMenuTrigger><DropdownMenuContent align="end" data-motion="popup" onCloseAutoFocus={event=>{if(chosen.current)event.preventDefault();}}>{correctable&&<DropdownMenuItem onSelect={()=>{chosen.current=true;view.onCorrect(person,document.getElementById(`person-more-${person.id}`));}}><UserPen/>Change name or email</DropdownMenuItem>}{shareable&&<DropdownMenuItem onSelect={()=>open(person)}><ExternalLink/>Open signing page</DropdownMenuItem>}{turn&&<DropdownMenuItem onSelect={()=>reissue(person)}><RefreshCw/>Reissue this link</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu>}
       </span>}
       {turn&&copied?.person===person.id&&<CopiedLinkNotice id={`link-${person.id}`} link={copied}/>}
       {task.at===person.id&&(task.error||turn&&task.done)&&<div className="person-answer"><TaskAnswer task={task} at={person.id}/></div>}

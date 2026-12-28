@@ -1,6 +1,6 @@
 import { DRAW_PREFIX,isDrawing } from "./drawing";
 import { displayedBox,SIDE,tooLong,type Box } from "./field-text";
-import { TYPABLE,type Field,type Geometry } from "./model";
+import { bySender,TYPABLE,type Field,type Geometry } from "./model";
 import { placeOnPage } from "./page-place";
 export type Point=[number,number];
 /** A signature or initials the signer made once: typed text with the full name it comes from, or strokes in points of the drawing pad, from its lower left. */
@@ -27,6 +27,8 @@ export function answerProblem(field:Field,value:string|boolean|undefined,rotatio
  if(!typable(value))return "Use Western European characters. Letters with accents are fine.";
  return field.type==="text"?tooLong(value,displayedBox(field,rotation)):null;
 }
+/** Why the text that the sender filled in can’t be sent, or null. */
+export const senderTextProblem=(field:Field,rotation=0)=>!bySender(field)?null:field.value!.trim()?answerProblem(field,field.value,rotation):"Type the text that goes here.";
 /** Fields that keep the signer from finishing: required and empty, or filled in wrongly. */
 export function openFields(fields:Field[],answers:Answers,rotation:(field:Field)=>number):Field[]{
  return fields.filter(field=>{

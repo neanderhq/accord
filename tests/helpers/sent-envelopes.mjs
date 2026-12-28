@@ -6,7 +6,7 @@ const event=(id,name,actor,day,time)=>({id,event:name,actor,created_at:at(day,ti
 export const signed=(name,order,day=22)=>person(name,order,{status:"signed",signed_at:at(day,"14:12:00"),consent_at:at(day,"14:10:00")});
 const pair=()=>[signed("Avery Morgan",1),person("Jordan Lee",2)];
 const output=(id,name,kind,document)=>({id,document_id:document?.id??null,name,kind,size:48213,sha256:"a".repeat(64)});
-export const outputsOf=documents=>[...documents.map((document,index)=>output(`signed-${index}`,document.name.replace(/\.pdf$/,"-signed.pdf"),"signed_pdf",document)),output("receipt","completion-receipt.json","receipt")];
+export const outputsOf=documents=>[...documents.map((document,index)=>output(`signed-${index}`,document.name.replace(/\.pdf$/,"-signed.pdf"),"signed_pdf",document)),{...output("certificate","certificate-of-completion.pdf","certificate"),pages:1},output("receipt","completion-receipt.json","receipt")];
 const history=[event("e1","draft_created","Alex Rivera",20,"09:00:00"),event("e2","document_uploaded","Alex Rivera",20,"09:01:00"),event("e3","sent","Alex Rivera",20,"09:05:00"),event("e4","viewed","recipient:Avery Morgan",22,"14:09:00"),event("e5","consented","recipient:Avery Morgan",22,"14:10:00"),event("e6","signed","recipient:Avery Morgan",22,"14:12:00")];
 /** An envelope with two files and two people, one of whom has signed where the state allows it. */
 export function sentEnvelope(state,values={}) {

@@ -39,7 +39,7 @@ export async function navigationFixture(browser,origin,{role="admin",width=1440,
    if(path==="/api/manage/templates")return json(route,[{id:"fixture-template",name:"Fixture reusable agreement",owner_id:"fixture-owner",created_at:envelope.created_at,roles:[]}]);
    if(["/api/manage/contacts","/api/manage/colleagues","/api/manage/bulk-send","/api/manage/signing-links","/api/manage/invites"].includes(path))return json(route,[]);
    const match=path.match(/^\/api\/envelopes\/([^/]+)(?:\/(.+))?$/),item=match&&state.envelopes.find(e=>e.id===match[1]);
-   if(item){if(!match[2])return json(route,item);if(match[2]==="shares")return json(route,[]);if(match[2]==="completion-copy")return json(route,{version:item.version,copy:null});}
+   if(item){if(!match[2])return json(route,item);if(match[2]==="shares")return json(route,[]);if(match[2]==="completion-copy")return json(route,{version:item.version,copies:[]});}
   }
   if(path==="/api/manage/template-use"&&method==="POST"){
    assert.equal(request.postDataJSON().templateId,"fixture-template");state.envelopes.push({...structuredClone(envelope),id:"fixture-created",title:request.postDataJSON().title});return json(route,{id:"fixture-created"});

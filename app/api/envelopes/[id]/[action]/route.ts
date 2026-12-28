@@ -1,4 +1,4 @@
-import { changeCompletionCopy, getCompletionCopy } from "@/server/completion-copy";
+import { changeCompletionCopy, copyPersonLink, getCompletionCopies } from "@/server/completion-copy";
 import { revokeShare, shareList } from "@/server/features";
 import { z } from "zod";
 import { handled,json,principal,body,sameOrigin,uploadedFile,file } from "@/server/http";
@@ -11,7 +11,7 @@ export async function POST(req:Request,ctx:Context){return handled(async()=>{
   const v=await body(req);
   if(action==="remove-document")return json(await removeDocument(p,id,v));
   if(action==="send")return json(await sendEnvelope(p,id,v));
-  if(action==="completion-copy")return json(await changeCompletionCopy(p,id,v));
+  if(action==="completion-copy")return json(await (v.action==="link"?copyPersonLink(p,id,v.copyId):changeCompletionCopy(p,id,v)));
   if(action==="void")return json(await voidEnvelope(p,id,v));
   if(action==="verification-links")return json(await verificationLinks(p,id,z.enum(["sign","complete"]).parse(v.kind??"sign")));
   if(action==="unshare")return json(await revokeShare(p,id,z.string().min(1).max(100).parse(v.userId)));
@@ -20,5 +20,5 @@ export async function POST(req:Request,ctx:Context){return handled(async()=>{
 });}
 export async function GET(req:Request,ctx:Context){return handled(async()=>{const p=await principal(req),{id,action}=await ctx.params,url=new URL(req.url);if(action==="shares")return json(await shareList(p,id));
   if(action==="activity")return json(await getEnvelopeActivity(p,id,url.searchParams.get("before")));
-  if(action==="completion-copy")return json(await getCompletionCopy(p,id));
+  if(action==="completion-copy")return json(await getCompletionCopies(p,id));
   if(!["documents","outputs"].includes(action))return json({error:"Not found"},404);return file(await senderDocument(p,id,z.uuid().parse(url.searchParams.get("file")),action==="outputs"));});}

@@ -28,7 +28,7 @@ async function fixture({width=1440,reduced=false}={}){
   if(method==="GET"){
    if(url.pathname==="/api/workspace"){state.reads++;return json({company:{id:"motion-company",name:"Northstar Studio"},role:"admin",userId:"motion-owner",user:{name:"Alex Rivera",email:"alex@accord.test"},verificationOnly:true,developmentLinks:false,envelopes:[envelope]});}
    if(url.pathname==="/api/envelopes/motion-envelope")return json(envelope);
-   if(url.pathname==="/api/envelopes/motion-envelope/completion-copy")return json({version:envelope.version,copy:null});
+   if(url.pathname==="/api/envelopes/motion-envelope/completion-copy")return json({version:envelope.version,copies:[]});
    if(["/api/manage/colleagues","/api/envelopes/motion-envelope/shares"].includes(url.pathname))return json([]);
   }
   if(method==="PATCH"&&url.pathname==="/api/envelopes/motion-envelope"){

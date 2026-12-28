@@ -106,7 +106,7 @@ export async function installGalleryFixtures(context: BrowserContext, origin: st
     ["/api/manage/signing-links", []],
     [`/api${agreementPath}`, agreement],
     [`/api${agreementPath}/shares`, []],
-    [`/api${agreementPath}/completion-copy`, { version: 1, copy: null }],
+    [`/api${agreementPath}/completion-copy`, { version: 1, copies: [] }],
     [startEndpoint, { title: equipmentTitle }],
     [`/api${signingPath}`, signing],
     [`/api${completionPath}`, { title: completionTitle, pdfsOnly: true, outputs: [output] }],

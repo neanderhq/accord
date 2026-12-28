@@ -48,20 +48,33 @@ export async function mailProblems(c:PoolClient,companyId:string,envelopeId:stri
    ORDER BY j.recipient_id,j.created_at DESC,j.id
  ) newest WHERE status IN ('failed','uncertain')`,[companyId,envelopeId])).rows;
 }
-export async function queueCompletionCopy(c:PoolClient,e:{id:string;company_id:string;title:string},initial:boolean) {
- const token=newToken(),digest=hash(token);
- const copy=(await c.query(
-   `UPDATE completion_copies SET generation=generation+1,token_hash=$2,
-      expires_at=clock_timestamp()+interval '30 days',revoked_at=NULL
-      WHERE envelope_id=$1 AND ($3=false OR generation=0) RETURNING email,generation`,
-   [e.id,digest,initial],
- )).rows[0];
- if(!copy)return;
- const actionUrl=`${publicOrigin()}/complete/${token}`;
- await queueMail(c,{companyId:e.company_id,envelopeId:e.id,kind:'external_completion_copy',
-   key:`external-copy:${e.id}:${copy.generation}`,email:copy.email,tokenHash:digest,
-   subject:`Completed documents: ${e.title}`,
-   text:`The signed PDFs are ready. Download within 30 days: ${actionUrl}`,actionUrl});
+type CopiedEnvelope={id:string;company_id:string;owner_id:string;title:string};
+export const copyMailKey=(id:string,generation:number)=>`external-copy:${id}:${generation}`;
+/** The signed PDFs, for people who only get a copy. The first time everyone who should have them, later one person with a new link. */
+export async function queueCompletionCopies(c:PoolClient,e:Pick<CopiedEnvelope,"id"|"company_id"|"title">,only?:string) {
+ const copies=(await c.query(`SELECT id FROM completion_copies WHERE envelope_id=$1 AND gets<>'sent'
+   AND CASE WHEN $2::uuid IS NULL THEN generation=0 AND revoked_at IS NULL ELSE id=$2 END ORDER BY position,id FOR UPDATE`,[e.id,only??null])).rows;
+ for(const {id} of copies) {
+  const token=newToken(),digest=hash(token),actionUrl=`${publicOrigin()}/complete/${token}`;
+  const copy=(await c.query(`UPDATE completion_copies SET generation=generation+1,token_hash=$2,
+    expires_at=clock_timestamp()+interval '30 days',revoked_at=NULL,sent_token_hash=CASE WHEN $3 THEN NULL ELSE sent_token_hash END WHERE id=$1 RETURNING email,generation`,[id,digest,!!only])).rows[0];
+  await queueMail(c,{companyId:e.company_id,envelopeId:e.id,kind:'external_completion_copy',key:copyMailKey(id,copy.generation),email:copy.email,tokenHash:digest,
+    subject:`Completed documents: ${e.title}`,text:`The signed PDFs are ready. Download within 30 days: ${actionUrl}`,actionUrl});
+ }
+}
+export const sentCopyMailKey=(id:string,digest:string)=>`sent-copy:${id}:${digest}`;
+/** The documents as they were sent, for people who don’t sign them. */
+export async function queueSentCopies(c:PoolClient,e:CopiedEnvelope,only?:string) {
+ const copies=(await c.query(`SELECT id,email FROM completion_copies WHERE envelope_id=$1 AND gets<>'signed' AND ($2::uuid IS NULL OR id=$2) ORDER BY position,id FOR UPDATE`,[e.id,only??null])).rows;
+ if(!copies.length)return;
+ const {name:sender}=(await c.query('SELECT name FROM "user" WHERE id=$1',[e.owner_id])).rows[0];
+ const names=(await c.query("SELECT name FROM recipients WHERE envelope_id=$1 ORDER BY routing_order,id",[e.id])).rows.map(r=>r.name as string);
+ for(const {id,email} of copies) {
+  const token=newToken(),digest=hash(token),actionUrl=`${publicOrigin()}/complete/${token}`;
+  await c.query("UPDATE completion_copies SET sent_token_hash=$2,revoked_at=NULL WHERE id=$1",[id,digest]);
+  await queueMail(c,{companyId:e.company_id,envelopeId:e.id,kind:'sent_copy',key:sentCopyMailKey(id,digest),email,tokenHash:digest,
+    subject:`Copy for you: ${e.title}`,text:`${sender} sent “${e.title}” to ${new Intl.ListFormat("en").format(names)} to sign. This is your copy. You don’t have to do anything.\n\n${actionUrl}`,actionUrl});
+ }
 }
 export type StatusNotificationOptions={completionPending?:boolean};
 const statusEvents=['sent','sent_verification_only','viewed','signed','completed','declined','voided','expired'];
@@ -89,7 +102,7 @@ export async function queueStatus(c:PoolClient,e:any,event:string,eventId:string
     subject:`Completed documents: ${e.title}`,text:`Download your completed PDFs and receipt: ${actionUrl}`,actionUrl});
   if(queued)await c.query("INSERT INTO completion_links(recipient_id,token_hash,expires_at) VALUES($1,$2,clock_timestamp()+interval '30 days')",[r.id,hash(token)]);
  }
- if(event==='completed')await queueCompletionCopy(c,e,true);
+ if(event==='completed')await queueCompletionCopies(c,e);
 }
 // Check immediately before every transport call while holding the envelope lock.
 // The same check runs for automatic and manual retries.
@@ -117,6 +130,7 @@ export async function deliveryEligibility(c:PoolClient,job:any,payload:any):Prom
   if(String(job.event_key).startsWith('scheduled:')&&(await c.query(`SELECT 1 FROM delivery_attempts a JOIN delivery_jobs j ON j.id=a.job_id
     WHERE j.recipient_id=$1 AND j.kind='reminder' AND j.id<>$2 AND a.status IN ('provider_accepted','uncertain') AND a.created_at>=${startOfDay}`,[job.recipient_id,job.id])).rowCount)return 'cancelled';
   if(job.kind==='completion_copy'&&e.state!=='completed')return 'cancelled';
+  if(job.kind==='sent_copy'&&(!['sent','viewed','part-signed'].includes(e.state)||!(await c.query('SELECT 1 FROM completion_copies WHERE envelope_id=$1 AND sent_token_hash=$2 AND revoked_at IS NULL',[e.id,payload.tokenHash])).rowCount))return 'cancelled';
   if(job.kind==='external_completion_copy'){
    if(e.state!=='completed')return 'cancelled';
    const active=await c.query(`SELECT 1 FROM completion_copies WHERE envelope_id=$1 AND token_hash=$2
