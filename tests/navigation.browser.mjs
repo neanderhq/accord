@@ -134,8 +134,10 @@ try{
   const f=await fixture();await f.start();await f.page.goto(`${origin}/envelopes/fixture-envelope`);await f.page.getByLabel("Title",{exact:true}).waitFor();
   const held=gate();f.state.gates.set("/api/workspace",held);await f.page.evaluate(()=>window.dispatchEvent(new Event("focus")));await f.page.waitForFunction(()=>document.querySelector('main[aria-busy="true"]'));
   f.state.mutationStatus=status;await f.page.getByRole("button",{name:"Save draft",exact:true}).click();
-  if(status===401)await f.page.getByRole("heading",{name:"Welcome back",exact:true}).waitFor();else await f.page.getByText("Fictional editor access denied.",{exact:true}).waitFor();
-  assert.equal(await f.page.locator(".envelope-editor").count(),0);assert.equal(await f.page.getByLabel("Title",{exact:true}).count(),0);held.release();f.state.gates.clear();await f.page.waitForTimeout(80);assert.equal(await f.page.locator(".envelope-editor").count(),0);assert.equal(await f.page.locator(".workspace-loading").count(),0);await f.finish();
+  // An ended session keeps the page under a sign-in dialog; lost access removes it. Neither lets the older answer back in.
+  const kept=status===401?1:0,dialog=f.page.getByRole("dialog",{name:"You were signed out"});
+  if(status===401)await dialog.waitFor();else await f.page.getByText("Fictional editor access denied.",{exact:true}).waitFor();
+  assert.equal(await f.page.locator(".envelope-editor").count(),kept);assert.equal(await f.page.locator("#envelope-title,.envelope-editor input").first().isVisible().catch(()=>false),status===401);held.release();f.state.gates.clear();await f.page.waitForTimeout(80);assert.equal(await f.page.locator(".envelope-editor").count(),kept);assert.equal(await dialog.count(),kept);assert.equal(await f.page.locator(".workspace-loading").count(),0);await f.finish();
   pass(`${status} invalidates the editor and rejects an older successful workspace response`);
  }
 

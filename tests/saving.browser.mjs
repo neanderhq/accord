@@ -399,6 +399,34 @@ await check("lost access and sign-out drop everything kept",async f=>{
  set("DELETE /api/auth/managed",{});state.status=401;const before=(await f.identity()).sentinel;await page.getByRole("button",{name:"Sign out"}).click();await page.waitForURL("**/login*");await page.goBack();await page.getByRole("heading",{name:"Welcome back"}).waitFor();
  assert.notEqual((await f.identity()).sentinel,before,"Back brought the signed-in page back");assert.equal(await page.getByText(contact.email).count(),0);
 });
+// ---- A session that ends while someone works
+async function signInAnswers({page,set,context},{person="alex@accord.test"}={}){
+ set("GET /api/auth/managed",{apiKey:"fictional-key",authDomain:"fictional.test",projectId:"fictional",tenantId:"fictional",emulatorUrl:origin});set("POST /api/auth/managed",{signedIn:true});
+ const token=["{}",JSON.stringify({sub:"u1",exp:Math.floor(Date.now()/1000)+3600,iat:Math.floor(Date.now()/1000),firebase:{tenant:"fictional"}}),"x"].map(part=>Buffer.from(part).toString("base64url")).join(".");
+ await context.route("**/identitytoolkit.googleapis.com/**",route=>{const password=route.request().postDataJSON()?.password;return route.fulfill(password==="wrong password"?{status:400,contentType:"application/json",body:JSON.stringify({error:{code:400,message:"INVALID_LOGIN_CREDENTIALS"}})}:{contentType:"application/json",body:JSON.stringify(route.request().url().includes("lookup")?{users:[{localId:"u1",email:person,emailVerified:true,tenantId:"fictional",providerUserInfo:[]}]}:{localId:"u1",email:person,idToken:token,refreshToken:"fictional-refresh",expiresIn:"3600",tenantId:"fictional"})});});
+}
+for(const width of [1440,390])await check(`ended session: the page and typed text stay until the same person signs in (${width}px)`,async f=>{
+ const {page,set,state}=f;await signInAnswers(f);const open=await drawer(f),title=page.locator(".envelope-drawer").getByLabel("Title",{exact:true});await title.fill("Typed before the session ended");
+ state.status=401;set("PATCH /api/envelopes/fixture-envelope",{error:"Sign in to your workspace.",code:"SIGN_IN_REQUIRED"},{status:401});await open.getByRole("button",{name:"Save draft"}).click();
+ const dialog=page.getByRole("dialog",{name:"You were signed out"}),password=dialog.getByLabel("Password");await dialog.getByText("Sign in to continue. Your work is still here.").waitFor();
+ assert.equal(await dialog.getByLabel("Email address").inputValue(),"alex@accord.test");await page.waitForFunction(()=>document.activeElement?.id==="session-password");
+ await page.keyboard.press("Escape");await page.mouse.click(4,4);await page.evaluate(()=>window.dispatchEvent(new Event("focus")));await page.waitForTimeout(400);assert.equal(await dialog.count(),1);assert.equal(await title.inputValue(),"Typed before the session ended");
+ const box=await dialog.boundingBox();assert.ok(box.x>=0&&box.x+box.width<=width);
+ await password.fill("wrong password");await page.keyboard.press("Enter");await dialog.getByText(/Email or password could not be verified/).waitFor();assert.equal(await password.inputValue(),"");
+ state.status=200;const writes=state.saves;await password.fill("a fictional password");await page.keyboard.press("Enter");await dialog.waitFor({state:"hidden"});assert.equal(await title.inputValue(),"Typed before the session ended");
+ await page.waitForTimeout(300);assert.equal(f.sent.filter(key=>key.startsWith("PATCH")).length,1,"the draft was saved by itself");assert.equal(state.saves,writes);await open.getByText("You were signed out, so this wasn’t saved. Save it again.").waitFor();
+ f.answers.delete("PATCH /api/envelopes/fixture-envelope");await open.getByRole("button",{name:"Save draft"}).click();await open.getByText("Draft saved to the database").waitFor();assert.equal(state.saves,writes+1);
+},{width});
+await check("ended session: another person gets a fresh app without the typed text",async f=>{
+ const {page,state}=f,asked=[];page.on("dialog",box=>{asked.push(box.type());void box.accept();});await signInAnswers(f,{person:"sam@accord.test"});await drawer(f);await page.locator(".envelope-drawer").getByLabel("Title",{exact:true}).fill("Private words");
+ state.status=401;await page.evaluate(()=>window.dispatchEvent(new Event("focus")));const dialog=page.getByRole("dialog",{name:"You were signed out"});await dialog.getByLabel("Email address").fill("sam@accord.test");await dialog.getByLabel("Password").fill("a fictional password");
+ state.status=200;state.user="fixture-second-person";const before=(await f.identity()).timeOrigin;await dialog.getByRole("button",{name:"Sign in"}).click();await page.waitForURL(`${origin}/`);await page.locator(".app-sidebar").waitFor();
+ assert.notEqual((await f.identity()).timeOrigin,before,"the page was not loaded again");assert.equal(await page.getByText("Private words").count(),0);assert.deepEqual(asked,[]);
+});
+await check("signing out in one tab clears the others",async f=>{
+ const {page,set,context,state}=f;await drawer(f);const second=await context.newPage();await second.goto(`${origin}/envelopes`);await second.locator(".document-link").first().waitFor();
+ set("DELETE /api/auth/managed",{});state.status=401;await second.getByRole("button",{name:"Sign out"}).click();await page.waitForURL("**/login*");assert.equal(await page.locator(".envelope-drawer").count(),0);await second.close();
+});
 }finally{await browser.close();}
 console.log(`${passed} passed, ${failed.length} failed`);
 if(failed.length)process.exitCode=1;

@@ -1,8 +1,16 @@
 export class ApiError extends Error {constructor(message:string,public code:string,public status:number){super(message);}}
 
 export const workspaceAccessEvent="accord:workspace-access";
+const signedOutChannel="accord:signed-out",tab=Math.random();
+// Signing out on purpose reaches every other tab of this browser.
+export function announceSignOut(){if(typeof BroadcastChannel==="undefined")return;const channel=new BroadcastChannel(signedOutChannel);channel.postMessage(tab);channel.close();}
+export function onSignOutElsewhere(clear:()=>void):()=>void{
+ if(typeof BroadcastChannel==="undefined")return()=>{};
+ const channel=new BroadcastChannel(signedOutChannel);channel.onmessage=event=>{if(event.data!==tab)clear();};return()=>channel.close();
+}
+const workspacePath=/^\/api\/(workspace|envelopes|team|manage)(\/|\?|$)/;
 export function reportWorkspaceAccess(path:string,error:ApiError){
- if(typeof window!=="undefined"&&[401,403].includes(error.status)&&/^\/api\/(workspace|envelopes|team|manage)(\/|\?|$)/.test(path))window.dispatchEvent(new CustomEvent(workspaceAccessEvent,{detail:error}));
+ if(typeof window!=="undefined"&&[401,403].includes(error.status)&&workspacePath.test(path))window.dispatchEvent(new CustomEvent(workspaceAccessEvent,{detail:error}));
 }
 const answerLimit=60_000,uploadLimit=300_000;
 export const lostConnection="The connection was lost. Your change may have been saved, so check before trying again.";
@@ -35,6 +43,8 @@ export async function api<T>(path:string,init:RequestInit={}):Promise<T> {
   const unreadable=Symbol(),value=await r.json().catch(error=>{if(error instanceof SyntaxError)return unreadable;throw error;});
   // The server always explains its own errors. Without that, nobody knows whether the change was saved.
   if(r.status>=500&&value===unreadable&&init.method&&init.method!=="GET")throw new ApiError(lostConnection,"NO_ANSWER",0);
+  // Still on screen after the person signs in again, so it says what to do then.
+  if(r.status===401&&workspacePath.test(path)){const error=new ApiError(!init.method||init.method==="GET"?"You were signed out before this could load. Reload the page.":"You were signed out, so this wasn’t saved. Save it again.",value?.code??"SIGN_IN_REQUIRED",401);reportWorkspaceAccess(path,error);throw error;}
   if(!r.ok){const error=new ApiError(value?.error??value?.message??`Request failed (HTTP ${r.status}). Reload and try again.`,value?.code??"REQUEST_FAILED",r.status);reportWorkspaceAccess(path,error);throw error;}
   if(value===unreadable)throw new ApiError("The server returned an unreadable response. Reload and try again.","BAD_RESPONSE",r.status);
   return value;
