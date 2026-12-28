@@ -36,7 +36,7 @@ async function fixtureContext({role="admin",width=1440,height=960,previewDocumen
     }
     if(url.pathname==="/api/workspace"&&method==="GET"){
       state.workspaceReads++;
-      return json(route,{company:{id:"fixture-company",name:"Northstar Studio"},role:state.role,userId:"fixture-owner",verificationOnly:true,developmentLinks:true,envelopes:[...envelopes.values()].map(e=>({...e,document_count:e.documents.length}))});
+      return json(route,{company:{id:"fixture-company",name:"Northstar Studio"},role:state.role,userId:"fixture-owner",user:{name:"Alex Rivera",email:"alex@accord.test"},verificationOnly:true,developmentLinks:true,envelopes:[...envelopes.values()].map(e=>({...e,document_count:e.documents.length}))});
     }
     if(url.pathname==="/api/manage/colleagues"&&method==="GET")return json(route,[{id:"fixture-colleague",name:"Jordan Lee",email:"jordan@client.test",role:"sender"}]);
     if(url.pathname==="/api/envelopes"&&method==="POST"){

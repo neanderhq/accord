@@ -28,7 +28,7 @@ export async function navigationFixture(browser,origin,{role="admin",width=1440,
   if(path==="/api/workspace"&&method==="GET"){
    state.workspaceReads++;state.active++;state.maxActive=Math.max(state.maxActive,state.active);
    // Capture a response before waiting, so revocation tests exercise old data.
-   const status=state.status,value=status===200?{company:{id:state.company,name:"Northstar Studio"},role:state.role,userId:state.user,verificationOnly:true,developmentLinks:false,envelopes:structuredClone(state.envelopes)}:{error:"Fictional workspace access denied.",code:status===401?"SIGN_IN_REQUIRED":"MEMBERSHIP_REQUIRED"};
+   const status=state.status,value=status===200?{company:{id:state.company,name:"Northstar Studio"},role:state.role,userId:state.user,user:{name:"Alex Rivera",email:"alex@accord.test"},verificationOnly:true,developmentLinks:false,envelopes:structuredClone(state.envelopes)}:{error:"Fictional workspace access denied.",code:status===401?"SIGN_IN_REQUIRED":"MEMBERSHIP_REQUIRED"};
    const held=state.gates.get(path);if(held)await held.promise;state.active--;return json(route,value,status);
   }
   const held=state.gates.get(path);if(held)await held.promise;

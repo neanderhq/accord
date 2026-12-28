@@ -3,14 +3,16 @@ import { useEffect,useRef,useState,type ReactElement,type ReactNode } from "reac
 import Link from "./workspace-link";
 import { usePathname } from "next/navigation";
 import { settingsSections,settingsHref } from "@/app/settings/sections";
-import { LayoutDashboard,Files,Users,Settings,ArrowUpRight,Mail,Building2,Database,LogOut,Menu,TriangleAlert,PanelLeftClose,PanelLeftOpen } from "lucide-react";
+import { LayoutDashboard,Files,Users,Settings,ArrowUpRight,Mail,Building2,Database,LogOut,Menu,ChevronsUpDown,TriangleAlert,PanelLeftClose,PanelLeftOpen } from "lucide-react";
 import { AccordBrand } from "@/components/accord-brand";
-import { InitialsAvatar } from "@/components/initials-avatar";
+import { personInitials,personName } from "@/lib/person";
 import { SignIn } from "./sign-in";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Alert,AlertTitle,AlertDescription } from "@/components/ui/alert";
 import { Select,SelectContent,SelectItem,SelectTrigger,SelectValue } from "@/components/ui/select";
+import { DropdownMenu,DropdownMenuContent,DropdownMenuLabel,DropdownMenuSeparator,DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { ThemeItem } from "./theme-item";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Tooltip,TooltipContent,TooltipProvider,TooltipTrigger } from "@/components/ui/tooltip";
 import { isActiveEnvelope,type WorkspaceView } from "@/lib/ui-types";
@@ -76,6 +78,8 @@ export function Shell({children,workspace=emptyWorkspace,demo=false,loading=fals
  if(error?.status===401)return <SignIn onSignedIn={()=>location.reload()}/>;
  const sidebar = (mobileMenu=false) => {
  const compact=collapsed&&!mobileMenu;
+ // Until the workspace has loaded the row keeps its size, without a name, and the menu still works.
+ const person=demo?"Synthetic preview":workspace.user&&personName(workspace.user);
  const workspaceLabel=`${companyName} · ${demo?"Synthetic preview · Display only":roleLabel}`;
  return <aside id={mobileMenu?undefined:"desktop-workspace-navigation"} aria-label={mobileMenu?"Workspace menu":"Workspace sidebar"} data-collapsed={compact} className={`app-sidebar${mobileMenu?" mobile-open":""}`} data-slide-track="">
  <SlideMark className="nav-mark"/>
@@ -83,12 +87,15 @@ export function Shell({children,workspace=emptyWorkspace,demo=false,loading=fals
  {!mobileMenu&&<SidebarHint label={compact?"Expand sidebar":"Collapse sidebar"}><Button variant="ghost" size="icon" className="sidebar-toggle" data-slot="button" aria-label={compact?"Expand sidebar":"Collapse sidebar"} aria-expanded={!compact} aria-controls="desktop-workspace-navigation" onClick={toggleSidebar}><AccordBrand markOnly className="sidebar-toggle-mark"/><PanelLeftOpen className="sidebar-expand-icon" aria-hidden="true"/><PanelLeftClose className="sidebar-collapse-icon" aria-hidden="true"/></Button></SidebarHint>}</div>
  {known&&<SidebarHint enabled={compact} label={workspaceLabel}><div className="workspace-card" role={compact?"group":undefined} tabIndex={compact?0:undefined} aria-label={compact?workspaceLabel:undefined}><span className="workspace-icon" aria-hidden="true"><Building2 size={16}/></span><span className="workspace-identity"><strong>{companyName}</strong></span></div></SidebarHint>}
  <p className="nav-caption" aria-hidden={compact||undefined}>Workspace</p><nav aria-label="Main navigation">{nav.map(n=>{const active=target===n.href||(n.href==="/envelopes"&&target.startsWith("/envelopes/"));return <SidebarHint key={n.href} enabled={compact} label={n.label==="Envelopes"&&known?`Envelopes · ${activeEnvelopes}`:n.label}><Link onClick={closeMenu} href={n.href} aria-label={n.label==="Envelopes"&&known&&!compact?`Envelopes ${activeEnvelopes}`:n.label} aria-current={active?"page":undefined} className={active?"active":""}><n.icon size={18} aria-hidden="true"/><span className="sidebar-label">{n.label}</span>{" "}{n.label==="Envelopes"&&known&&<CountBadge value={activeEnvelopes}/>}</Link></SidebarHint>;})}</nav>
- <div className="sidebar-bottom"><p className="nav-caption" aria-hidden={compact||undefined}>Manage</p><SidebarHint enabled={compact} label="Settings & integrations"><Link href="/settings" aria-label="Settings & integrations" aria-current={settingsTarget?"page":undefined} className={`settings-link${settingsTarget?" active":""}`} onClick={closeMenu}><Settings size={18} aria-hidden="true"/><span className="sidebar-label">Settings & integrations</span></Link></SidebarHint><div className={`user-block${demo?" user-block-demo":""}`}>{known&&<><InitialsAvatar id={workspace.userId} fallback={demo?"SY":"ME"}/><div className="sidebar-user-copy" aria-hidden={compact||undefined}><strong>{demo?"Synthetic preview":"Your workspace"}</strong><small>{demo?"Display only":roleLabel}</small></div></>}{!demo&&<SidebarHint label="Sign out"><Button variant="ghost" size="icon" data-slot="button" aria-label="Sign out" onClick={event=>{signOutButton.current=event.currentTarget;void signOut();}}><LogOut aria-hidden="true"/></Button></SidebarHint>}</div></div></aside>;
+ <div className="sidebar-bottom"><p className="nav-caption" aria-hidden={compact||undefined}>Manage</p><SidebarHint enabled={compact} label="Settings & integrations"><Link href="/settings" aria-label="Settings & integrations" aria-current={settingsTarget?"page":undefined} className={`settings-link${settingsTarget?" active":""}`} onClick={closeMenu}><Settings size={18} aria-hidden="true"/><span className="sidebar-label">Settings & integrations</span></Link></SidebarHint><div className={`user-block${demo?" user-block-demo":""}`}><DropdownMenu modal={false}><DropdownMenuTrigger asChild><button type="button" data-side-person="" data-ui="user-menu" inert={compact&&!demo}>
+ <span className="avatar" data-ui="avatar" aria-hidden="true">{person&&personInitials(person)}</span>
+ <span className="sidebar-user-copy"><span className="sr-only">{person?"User menu for ":"User menu"}</span>{person?<><strong data-account-name="" title={person}>{person}</strong><small data-account-role="">{demo?"Display only":roleLabel}</small></>:<><strong className="user-placeholder" aria-hidden="true">&nbsp;</strong><small className="user-placeholder" aria-hidden="true">&nbsp;</small></>}</span>
+ <ChevronsUpDown aria-hidden="true"/></button></DropdownMenuTrigger><DropdownMenuContent data-side-menu="" data-motion="popup" side="top" align="start" sideOffset={8} collisionPadding={8}>{workspace.user&&<><DropdownMenuLabel data-account-email="" title={workspace.user.email}>{workspace.user.email}</DropdownMenuLabel><DropdownMenuSeparator/></>}<ThemeItem/></DropdownMenuContent></DropdownMenu>{!demo&&<SidebarHint label="Sign out"><Button variant="ghost" size="icon" data-slot="button" aria-label="Sign out" onClick={event=>{signOutButton.current=event.currentTarget;void signOut();}}><LogOut aria-hidden="true"/></Button></SidebarHint>}</div></div></aside>;
  };
  return <TooltipProvider delayDuration={150}><div className="app-layout" data-sidebar-collapsed={collapsed} data-sidebar-ready={preferenceReady}>{sidebar()}
  <div className="app-main"><header className="topbar"><Dialog open={mobile} onOpenChange={setMobile}>
    <DialogTrigger asChild><Button variant="ghost" size="icon" className="mobile-menu" aria-label="Toggle menu"><Menu/></Button></DialogTrigger>
-   <DialogContent variant="menu" onOpenAutoFocus={event=>{event.preventDefault();(event.currentTarget as HTMLElement).focus();}} onKeyDown={event=>{if(event.key==="Escape")closeMenu();}} className="mobile-workspace-menu top-0 left-0 flex h-dvh w-[min(280px,100vw)] max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-y-auto rounded-none border-0 p-0 sm:max-w-none">
+   <DialogContent variant="menu" onOpenAutoFocus={event=>{event.preventDefault();(event.currentTarget as HTMLElement).focus();}} onKeyDown={event=>{if(event.key==="Escape"&&!(event.target as Element).closest("[role=menu]"))closeMenu();}} className="mobile-workspace-menu top-0 left-0 flex h-dvh w-[min(280px,100vw)] max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-y-auto rounded-none border-0 p-0 sm:max-w-none">
      <DialogTitle className="sr-only">Workspace menu</DialogTitle>
      <DialogDescription className="sr-only">Navigate your Neander E-Signatures workspace.</DialogDescription>
      {sidebar(true)}

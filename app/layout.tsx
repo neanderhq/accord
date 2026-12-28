@@ -7,7 +7,8 @@ import "./globals.css";
 import "./style.css";
 import "./auth.css";
 import type { ReactNode } from "react";
+import { themeScript } from "@/lib/theme";
 export const metadata = { title: "Neander E-Signatures", referrer: "no-referrer", icons: { icon: "/product-mark.svg" } };
 export default function Layout({ children }: { children: ReactNode }) {
-  return <html lang="en"><body>{children}</body></html>;
+  return <html lang="en" suppressHydrationWarning><head><script dangerouslySetInnerHTML={{ __html: themeScript }}/></head><body>{children}</body></html>;
 }
