@@ -106,13 +106,13 @@ function EnvelopeCreation({workspace,...session}:{workspace:WorkspaceView}&Edito
   const [title,setTitle]=useState(""),[draft,setDraft]=useState<EnvelopeView|null>(null),[error,setError]=useState<Error|null>(null),[busy,setBusy]=useState(false),working=useRef(false);
   useEnvelopeGuard({dirty:!draft&&!!title,busy},session.onGuardChange);
   if(draft)return <EnvelopeEditor id={draft.id} initialEnvelope={draft} workspace={workspace} creation embedded {...session}/>;
-  return <div className="envelope-creation"><EnvelopeHeading title="Create an envelope" description="Give your envelope a title, then add documents and recipients." onDismiss={session.onDismiss} busy={busy}/><div className="envelope-create-body"><WizardProgress step={0}/><Card className="max-w-xl"><CardContent><form className="form-stack" aria-busy={busy} onSubmit={async event=>{
+  return <div className="envelope-creation"><EnvelopeHeading title="Create an envelope" description="Give your envelope a title, then add documents and recipients." onDismiss={session.onDismiss} busy={busy}/><div className="envelope-create-body"><WizardProgress step={0}/><Card className="max-w-xl"><CardContent><form id="new-envelope" className="form-stack" aria-busy={busy} onSubmit={async event=>{
     event.preventDefault();if(working.current||!["admin","sender"].includes(workspace.role))return;
     if(!title.trim()){setError(new Error("Enter an envelope title."));return;}
     working.current=true;setBusy(true);setError(null);session.onGuardChange?.({dirty:true,busy:true});
     try{const created=await api<EnvelopeView>("/api/envelopes",{method:"POST",body:JSON.stringify({title})});setDraft(created);session.onCreated?.(created.id);session.onSaved?.(true);}
     catch(err){setError(err as Error);}finally{working.current=false;setBusy(false);}
-  }}><Label htmlFor="title">Envelope title</Label><Input id="title" required maxLength={160} value={title} disabled={busy} onChange={event=>setTitle(event.target.value)} placeholder="e.g. Studio services agreement"/><ErrorNotice error={error}/><Button disabled={busy||!["admin","sender"].includes(workspace.role)}>{busy?"Creating…":"Continue"}</Button></form></CardContent></Card></div></div>;
+  }}><Label htmlFor="title">Envelope title</Label><Input id="title" required maxLength={160} value={title} disabled={busy} onChange={event=>setTitle(event.target.value)} placeholder="e.g. Studio services agreement"/><ErrorNotice error={error}/></form></CardContent></Card><div className="envelope-wizard-footer"><Button type="button" variant="outline" disabled>Back</Button><span><span className="step-word">Step </span>1 of {envelopeSteps.length}</span><Button type="submit" form="new-envelope" disabled={busy||!["admin","sender"].includes(workspace.role)}>{busy?"Creating…":"Continue"}</Button></div></div></div>;
 }
 
 export function Composer({id}:{id:string}) {

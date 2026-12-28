@@ -264,6 +264,21 @@ try {
   await page.goto(`${origin}/envelopes/new`);await page.getByLabel("Envelope title",{exact:true}).waitFor();assert.equal(await page.locator(".app-sidebar").count(),1);
   check("direct envelope and creation URLs remain usable standalone");await context.close();
 
+  // Short content must not lift the Back and Next bar: it ends the drawer on every step.
+  for(const [width,height] of [[1440,1300],[390,1100],[1280,600]]) {
+    const tall=await fixtureContext({width,height}),drawer=tall.page.locator(".envelope-drawer");
+    const atBottom=async name=>{await drawer.evaluate(async el=>{await Promise.all(el.getAnimations({subtree:true}).map(a=>a.finished.catch(()=>{})));});
+      const gaps=await drawer.locator(".envelope-wizard-footer").evaluate(bar=>{const area=bar.parentElement,end=bar.closest(".envelope-drawer").getBoundingClientRect().bottom;return [0,area.scrollHeight].map(top=>{area.scrollTop=top;return end-bar.getBoundingClientRect().bottom;});});
+      assert.ok(gaps.every(gap=>Math.abs(gap)<=2),`${width}x${height} ${name}: the bar ends ${gaps.map(Math.round)}px above the bottom`);};
+    await tall.page.getByRole("link",{name:"Create envelope",exact:true}).click();await drawer.getByLabel("Envelope title",{exact:true}).fill("Fixture short draft");await atBottom("title");
+    await drawer.getByLabel("Envelope title",{exact:true}).press("Enter");await drawer.getByRole("heading",{name:"Documents & details",exact:true}).waitFor();await atBottom("creation");
+    await drawer.getByRole("button",{name:"Close",exact:true}).click();await drawer.waitFor({state:"hidden"});
+    await tall.page.locator(".document-link").filter({hasText:"Fixture existing agreement"}).click();await drawer.getByLabel("Title",{exact:true}).waitFor();
+    for(const name of ["Recipients & routing","Signing fields","Sharing & template","Review"]){await step(drawer,name);await atBottom(name);}
+    await tall.context.close();
+  }
+  check("the step bar stays at the bottom of the drawer on every step, with short and long content");
+
   const mobile=await fixtureContext({width:390,height:844});
   await mobile.page.getByRole("link",{name:"Create envelope",exact:true}).click();const mobileDrawer=mobile.page.locator(".envelope-drawer");await mobileDrawer.waitFor();
   await mobileDrawer.evaluate(async el=>{await Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{})));});
