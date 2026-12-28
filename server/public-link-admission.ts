@@ -46,15 +46,16 @@ async function loadRecipientDigests(): Promise<RecipientDigests> {
 // An older snapshot is safe during a failed refresh because access is still
 // checked against the current credential tables.
 function recipientDigests() {
-  const now = performance.now();
-  if (!refresh || now >= nextRefresh) {
-    nextRefresh = now + windowMs;
+  if (!refresh || performance.now() >= nextRefresh) {
+    nextRefresh = Infinity;
     refresh = loadRecipientDigests().then(digests => {
       lastSnapshot = digests;
       return digests;
     }).catch(() => {
       if (lastSnapshot) return lastSnapshot;
       fail(503, "LINK_LOOKUP_UNAVAILABLE", "Private links are temporarily unavailable. Try again shortly.");
+    }).finally(() => {
+      nextRefresh = performance.now() + windowMs;
     });
   }
   return refresh;

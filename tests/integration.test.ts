@@ -8,7 +8,7 @@ import { getAuth, tenantAuth } from "../server/auth";
 import { nativeToken } from "../scripts/test-native-auth.mjs";
 import { POST as redeemInvitationRoute } from "../app/api/account/[action]/route";
 import { DELETE as signOutRoute, POST as staffSignInRoute } from "../app/api/auth/managed/route";
-import { hash,newToken } from "../server/crypto";
+import { hash,newRecipientLink,newToken } from "../server/crypto";
 import { allowUnknownRecipientLink } from "../server/public-link-admission";
 import { syntheticPdf } from "../server/pdf";
 import * as workflow from "../server/workflow";
@@ -76,6 +76,14 @@ async function denied(action:Promise<unknown>,code:string){await assert.rejects(
 
 test("exhausted fallback buckets bound database work and preserve recipient authorization",async t=>{
  const signing=await sent("parallel",true),completed=await sent("parallel",true);
+ const pool=getPool();
+ t.after(async()=>{
+  await pool.query(
+   `UPDATE delivery_jobs SET status='cancelled'
+    WHERE envelope_id=ANY($1::uuid[]) AND status IN ('pending','retry','not_configured','disabled','waiting')`,
+   [[signing.e.id,completed.e.id]],
+  );
+ });
  for(const [index,access] of completed.access.entries()) {
   await workflow.consent(access);
   await workflow.submit(access,payload(completed,completed.rs[index].id));
@@ -83,7 +91,6 @@ test("exhausted fallback buckets bound database work and preserve recipient auth
  const completionLinks=await workflow.verificationLinks(completed.owner,completed.e.id,"complete");
  const newCompletion=completionLinks.links.find(link=>link.email===completed.rs[1].email)!.path.split("/").at(-1)!;
  const legacySigning=newToken(),legacyCompletion=newToken();
- const pool=getPool();
  await pool.query("UPDATE recipients SET token_hash=$1 WHERE id=$2",[hash(legacySigning),signing.rs[0].id]);
  await pool.query(
   "INSERT INTO completion_links(recipient_id,token_hash,expires_at) VALUES($1,$2,clock_timestamp()+interval '1 day')",
@@ -102,13 +109,15 @@ test("exhausted fallback buckets bound database work and preserve recipient auth
  const now=t.mock.method(Date,"now",()=>fixtureTime);
  try {
   const unknownToken=newToken();
-  for(let index=0;index<118;index++) assert.equal(allowUnknownRecipientLink(unknownToken,process.env.BETTER_AUTH_SECRET!),true);
+  const secret=process.env.BETTER_AUTH_SECRET!;
+  for(let index=0;index<118;index++) assert.equal(allowUnknownRecipientLink(unknownToken,secret),true);
 
-  for(const [route,status,code] of [["sign",404,"LINK_INVALID"],["complete",410,"COMPLETION_LINK_INVALID"]] as const) {
+  const missingLinks=[["sign",404,"LINK_INVALID"],["complete",410,"COMPLETION_LINK_INVALID"]] as const;
+  await Promise.all(missingLinks.map(async ([route,status,code])=>{
    const missing=await requestLink(route,unknownToken);
    assert.equal(missing.status,status);
    assert.equal((await missing.json()).code,code);
-  }
+  }));
   // Both routes share the single legacy snapshot, without a token-specific lookup.
   assert.equal(query.mock.callCount(),1);
   assert.match(String(query.mock.calls[0].arguments[0]),/UNION ALL/);
@@ -128,6 +137,9 @@ test("exhausted fallback buckets bound database work and preserve recipient auth
    ["complete",legacyCompletion,completed.access[0].code],
    ["complete",newCompletion,completed.access[1].code],
   ] as const) {
+   // Seed this valid link's own fallback bucket without making requests.
+   for(let index=0;index<120;index++) allowUnknownRecipientLink(token,secret);
+   assert.equal(allowUnknownRecipientLink(token,secret),false);
    const denied=await requestLink(route,token);
    assert.equal(denied.status,401);
    assert.equal((await denied.json()).code,"CODE_REQUIRED");
@@ -1063,7 +1075,7 @@ test("decline and void revoke document/consent/submit; expiry persists with UTC 
   if(kind==="voided"){const e=await workflow.getEnvelope(f.owner,f.e.id);await workflow.voidEnvelope(f.owner,e.id,{version:e.version,reason:"Synthetic void reason"});}
   if(kind==="expired"){
    const d=await makeDraft("parallel");await getPool().query("UPDATE envelopes SET state='sent',sent_at=now()-interval '2 days',expires_at=now()-interval '1 day' WHERE id=$1",[d.e.id]);
-   const token=newToken();await getPool().query("UPDATE recipients SET token_hash=$2 WHERE id=$1",[d.rs[0].id,hash(token)]);
+   const token=newRecipientLink("sign");await getPool().query("UPDATE recipients SET token_hash=$2 WHERE id=$1",[d.rs[0].id,hash(token)]);
    f.e=d.e;f.rs=d.rs;f.fields=d.fields;f.access[0]={token,code:undefined,ua:"Synthetic expiry"};
   }
   const closedCode=kind==="voided"?"LINK_INVALID":"SIGNING_CLOSED";

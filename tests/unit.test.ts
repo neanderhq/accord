@@ -32,8 +32,6 @@ import { AVATAR_PALETTE,avatarColor,avatarInitials } from "../lib/avatar";
 import { InitialsAvatar } from "../components/initials-avatar";
 import { DocumentCover,EnvelopeRecipients,statusFilterOptions } from "../components/dashboard";
 import { RecipientPill,RecipientOverflowList } from "../components/envelope-recipients";
-
-
 import { recipientDisplay,packRecipientRows } from "../lib/recipient-layout";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { Shell,ApiError } from "../components/app-kit";
