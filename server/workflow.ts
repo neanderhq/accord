@@ -1,4 +1,4 @@
-import { mailProblems,queueStatus,queueSigning,mailConfigured,type StatusNotificationOptions } from "./automation";
+import { mailProblems,queueStatus,queueSigning,queueSentCopies,mailConfigured,type StatusNotificationOptions } from "./automation";
 import { convertDocx } from "./docx";
 import { createHmac, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
@@ -7,13 +7,15 @@ import { transaction } from "./db";
 import { fail, AppError } from "./errors";
 import { hash, newToken, verifier, verifyCode } from "./crypto";
 import { preparePdf, flatten } from "./pdf";
+import { CERTIFICATE_NAME,certificatePdf,pageCount } from "./certificate";
 import { checkFileName, titleFromFile } from "../lib/file-name";
-import { draftInput, recipientInput, fieldInside, terminal, CONSENT_STATEMENT, CONSENT_TEXT, isTodaySomewhere, validateValues, valuesInput, type Field, type Geometry } from "../lib/model";
+import { senderTextProblem } from "../lib/signing";
+import { bySender, copyInput, draftInput, recipientInput, fieldInside, terminal, CONSENT_STATEMENT, CONSENT_TEXT, isTodaySomewhere, validateValues, valuesInput, type CopyTime, type Field, type Geometry } from "../lib/model";
 import type { ReissueCodeRequirement } from "../lib/ui-types";
 
 export type Principal = { userId: string; companyId: string; ip?: string; ua?: string };
 export type Access = { token: string; code?: string; ip?: string; ua?: string };
-type Envelope = { id:string;company_id:string;owner_id:string;title:string;state:string;version:number;routing:string;fields:Field[];expires_at:Date|null;folder:string;tags:string[];reason:string|null;note:string;document_order:string[] };
+type Envelope = { id:string;company_id:string;owner_id:string;title:string;state:string;version:number;routing:string;fields:Field[];expires_at:Date|null;sent_at:Date|null;completed_at:Date|null;folder:string;tags:string[];reason:string|null;note:string;document_order:string[] };
 type Recipient = { id:string;envelope_id:string;name:string;email:string;routing_order:number;status:string;access_verifier:string|null;attempts:number;consent_at:Date|null;values:Record<string,string|boolean>;submission_key:string|null;submission_hash:string|null };
 const id = (v: string) => z.uuid().parse(v);
 export async function member(c: PoolClient, p: Principal, write=false, lock=true) {
@@ -86,19 +88,20 @@ export async function getEnvelopeActivity(p:Principal,envelopeId:string,before:s
 }
 // The sender's order. Files added since, and envelopes from before the order was kept, go by age.
 export const documentOrder="array_position((SELECT o.document_order FROM envelopes o WHERE o.id=documents.envelope_id),documents.id),created_at,id";
-const outputOrder="created_at,array_position((SELECT o.document_order FROM envelopes o WHERE o.id=outputs.envelope_id),outputs.document_id),id";
-const isOpen=(state:string)=>["sent","viewed","part-signed"].includes(state);
+const outputOrder="array_position(ARRAY['signed_pdf','certificate','receipt'],kind),created_at,array_position((SELECT o.document_order FROM envelopes o WHERE o.id=outputs.envelope_id),outputs.document_id),id";
+export const isOpen=(state:string)=>["sent","viewed","part-signed"].includes(state);
 export async function details(c:PoolClient,e:Envelope) {
   const docs=(await c.query("SELECT id,name,sha256,size,geometry,EXISTS(SELECT 1 FROM source_files s WHERE s.document_id=documents.id) AS converted,coalesce((SELECT converter FROM source_files s WHERE s.document_id=documents.id),'') AS converter FROM documents WHERE envelope_id=$1 ORDER BY "+documentOrder,[e.id])).rows;
   const rs=(await c.query("SELECT id,name,email,routing_order,status,consent_at,signed_at,access_verifier IS NOT NULL AS has_access_code FROM recipients WHERE envelope_id=$1 ORDER BY routing_order,id",[e.id])).rows;
   if(isOpen(e.state))for(const problem of await mailProblems(c,e.company_id,e.id))Object.assign(rs.find(r=>r.id===problem.recipient_id)??{},{mail_problem:problem.status});
   const activity=await activityPage(c,e.id);
-  const outs=(await c.query("SELECT id,document_id,name,kind,sha256,size FROM outputs WHERE envelope_id=$1 ORDER BY "+outputOrder,[e.id])).rows;
+  const outs=(await c.query("SELECT id,document_id,name,kind,sha256,size,pages FROM outputs WHERE envelope_id=$1 ORDER BY "+outputOrder,[e.id])).rows;
   const deliveries=(await c.query("SELECT id,kind,status,attempts,last_error,created_at FROM outbox WHERE envelope_id=$1 ORDER BY created_at",[e.id])).rows;
   const lifecycle=(await c.query("SELECT * FROM envelope_lifecycle WHERE envelope_id=$1",[e.id])).rows[0]??null;
   const requirements=e.state==="draft"&&lifecycle?.predecessor_id?await reissueCodeRequirements(c,e):[];
-  const copy=(await c.query("SELECT email FROM completion_copies WHERE envelope_id=$1",[e.id])).rows[0];
-  return {...e,lifecycle,copy_email:copy?.email??null,documents:docs,recipients:rs,...activity,outputs:outs,deliveries,
+  const copies=(await c.query(`SELECT ${copyColumns} FROM completion_copies WHERE envelope_id=$1 ORDER BY position,id`,[e.id])).rows;
+  const claimed=isOpen(e.state)&&!!(await c.query("SELECT 1 FROM signing_link_claims WHERE envelope_id=$1",[e.id])).rowCount;
+  return {...e,lifecycle,copies,started_by_signer:claimed,documents:docs,recipients:rs,...activity,outputs:outs,deliveries,
     ...(requirements.length?{reissueCodeRequirements:requirements}:{})};
 }
 export const envelopeReadFilter = `e.company_id=$1
@@ -173,7 +176,11 @@ async function validateDraft(c:PoolClient,e:Envelope,fields:Field[],recipients:{
     const doc=docs.find(d=>d.id===f.documentId), page=doc?.geometry[f.page];
     if(!page || !recipients.some(r=>r.id===f.recipientId) || !fieldInside(f,page)) fail(400,"FIELD_INVALID","Every field must fit its page and belong to a person in this envelope.");
   }
-  if(sending && (recipients.some(r=>!fields.some(f=>f.recipientId===r.id&&f.required&&f.type==="signature")) || docs.some(d=>!fields.some(f=>f.documentId===d.id)))) fail(400,"FIELDS_REQUIRED","Place a signature for every person and at least one field on every file.");
+  if(sending && (recipients.some(r=>!fields.some(f=>f.recipientId===r.id&&f.required&&f.type==="signature")) || docs.some(d=>!fields.some(f=>f.documentId===d.id&&!bySender(f))))) fail(400,"FIELDS_REQUIRED","Place a signature for every person and at least one field on every file.");
+  for(const f of sending?fields:[]) {
+    const problem=senderTextProblem(f,docs.find(d=>d.id===f.documentId)!.geometry[f.page].rotation);
+    if(problem) fail(400,"FIELDS_REQUIRED",`Check the text you filled in on page ${f.page+1}. ${problem}`);
+  }
 }
 export async function saveDraft(p:Principal,envelopeId:string,input:unknown) {const v=draftInput.parse(input);return transaction(async c=>{
   const e=await envelope(c,p,envelopeId,true);draft(e,v.version);e.routing=v.routing;
@@ -188,7 +195,7 @@ export async function saveDraft(p:Principal,envelopeId:string,input:unknown) {co
     if(new Set(order).size!==order.length||order.length!==kept.length||order.some(d=>!kept.includes(d)))fail(400,"DOCUMENTS_INVALID","Reload the envelope: its files changed.");
   }
   if(v.reminderDays!==undefined)await c.query("INSERT INTO envelope_lifecycle(envelope_id,reminder_days) VALUES($1,$2) ON CONFLICT(envelope_id) DO UPDATE SET reminder_days=excluded.reminder_days",[e.id,v.reminderDays]);
-  if(v.copyEmail!==undefined)await saveCopyEmail(c,e,p,v.copyEmail||null);
+  if(v.copies)await saveCopies(c,e,p,v.copies);
   await c.query("UPDATE envelopes SET title=$2,routing=$3,folder=$4,tags=$5,fields=$6,note=$7,document_order=$8,version=version+1 WHERE id=$1",[e.id,v.title,v.routing,v.folder,JSON.stringify(v.tags),JSON.stringify(v.fields),note,order]);
   Object.assign(e,{title:v.title,routing:v.routing,folder:v.folder,tags:v.tags,fields:v.fields,note,document_order:order,version:e.version+1});await audit(c,e,p,"draft_saved",{version:e.version});return details(c,e);
 });}
@@ -205,13 +212,16 @@ export async function removeDocument(p:Principal,envelopeId:string,input:unknown
   await c.query("UPDATE envelopes SET fields=$2,document_order=$3,version=version+1 WHERE id=$1",[e.id,JSON.stringify(e.fields),e.document_order]);
   await audit(c,e,p,"document_removed",{id:d.id,sha256:d.sha256});e.version++;return details(c,e);
 });}
-/** Who else gets the signed files. The address can change only while the envelope is a draft. */
-export async function saveCopyEmail(c:PoolClient,e:Envelope,p:Principal,email:string|null) {
-  const old=(await c.query("SELECT email FROM completion_copies WHERE envelope_id=$1",[e.id])).rows[0]?.email??null;
-  if(old===email)return;
-  if(email)await c.query("INSERT INTO completion_copies(envelope_id,email) VALUES($1,$2) ON CONFLICT (envelope_id) DO UPDATE SET email=excluded.email",[e.id,email]);
-  else await c.query("DELETE FROM completion_copies WHERE envelope_id=$1",[e.id]);
-  await audit(c,e,p,email?"completion_copy_configured":"completion_copy_removed");
+const copyColumns="id,name,email,gets";
+type CopyPerson=z.infer<typeof copyInput>;
+/** Who gets a copy without signing. It can change only while the envelope is a draft. */
+async function saveCopies(c:PoolClient,e:Envelope,p:Principal,copies:CopyPerson[]) {
+  const old=(await c.query<CopyPerson>(`SELECT ${copyColumns} FROM completion_copies WHERE envelope_id=$1 ORDER BY position,id`,[e.id])).rows;
+  const plain=(list:CopyPerson[])=>JSON.stringify(list.map(({id,name,email,gets})=>[id,name,email,gets]));
+  if(plain(old)===plain(copies))return;
+  await c.query("DELETE FROM completion_copies WHERE envelope_id=$1",[e.id]);
+  for(const [position,copy] of copies.entries())await c.query("INSERT INTO completion_copies(id,envelope_id,name,email,gets,position) VALUES($1,$2,$3,$4,$5,$6)",[copy.id,e.id,copy.name,copy.email,copy.gets,position]);
+  if(old.length!==copies.length)await audit(c,e,p,copies.length?"completion_copy_configured":"completion_copy_removed",{people:copies.length});
 }
 const reissueCodeDecision=z.object({
   originalRecipientId:z.uuid(),
@@ -270,8 +280,11 @@ export async function freezeDraft(c:PoolClient,p:Principal,e:Envelope,expiresInD
     const unreachable=rs.find(r=>!recipientInput.shape.name.safeParse(r.name).success||!recipientInput.shape.email.safeParse(r.email).success);
     if(unreachable) fail(400,"RECIPIENT_INVALID",`Enter a name and a full email address for ${unreachable.name||unreachable.email||"every person"}.`);
     if(process.env.NODE_ENV!=="production" && rs.some(r=>!r.email.endsWith(".test"))) fail(400,"SYNTHETIC_ONLY","Only synthetic .test recipients are allowed in verification mode.");
-    const copy=(await c.query("SELECT email FROM completion_copies WHERE envelope_id=$1",[e.id])).rows[0]?.email;
-    if(copy&&!recipientInput.shape.email.safeParse(copy).success) fail(400,"COPY_EMAIL_INVALID","Enter a full email address for the signed copy.");
+    const copies=(await c.query<{name:string;email:string}>("SELECT name,email FROM completion_copies WHERE envelope_id=$1 ORDER BY position,id",[e.id])).rows;
+    const wrong=copies.find(copy=>!recipientInput.shape.email.safeParse(copy.email).success);
+    if(wrong) fail(400,"COPY_EMAIL_INVALID",`Enter a full email address for ${wrong.name||wrong.email||"everyone"} who gets a copy.`);
+    const twice=copies.find((copy,index)=>copies.findIndex(other=>other.email===copy.email)!==index);
+    if(twice) fail(400,"COPY_EMAIL_TWICE",`${twice.email} is listed twice under who gets a copy.`);
     await validateDraft(c,e,e.fields,rs.map(r=>({id:r.id,order:r.routing_order})),true);
     await enforceReissueCodes(c,p,e,rs,decisions,removalReason);
     await c.query("UPDATE envelopes SET state='sent',sent_at=clock_timestamp(),expires_at=clock_timestamp()+$2*interval '1 day',version=version+1 WHERE id=$1",[e.id,expiresInDays]);
@@ -281,6 +294,7 @@ export async function freezeDraft(c:PoolClient,p:Principal,e:Envelope,expiresInD
     }else{
       for(const r of rs)await queueSigning(c,e,r);
     }
+    await queueSentCopies(c,e);
     await c.query("INSERT INTO envelope_lifecycle(envelope_id,retention_at) VALUES($1,clock_timestamp()+coalesce((SELECT retention_days FROM company_settings WHERE company_id=$2),365)*interval '1 day') ON CONFLICT(envelope_id) DO UPDATE SET retention_at=excluded.retention_at",[e.id,e.company_id]);
     if(verifiedSignerToken){
       await audit(c,e,p,"sent",{routing:e.routing,version:e.version+1,dispatch:false,delivery:"mailbox_verified"});
@@ -374,8 +388,10 @@ async function signing<T>(a:Access,fn:(c:PoolClient,e:Envelope,r:Recipient)=>Pro
   const result=await transaction(async c=>{
     // Always lock envelope before recipient: all recipient mutations share this order.
     const e=(await c.query("SELECT * FROM envelopes WHERE id=$1 FOR UPDATE",[found.envelope_id])).rows[0] as Envelope|undefined;
-    const r=(await c.query("SELECT * FROM recipients WHERE token_hash=$1 AND envelope_id=$2 FOR UPDATE",[digest,found.envelope_id])).rows[0] as Recipient|undefined;
+    const r=(await c.query("SELECT *,coalesce(reassigned_at>now(),false) AS changed_meanwhile FROM recipients WHERE token_hash=$1 AND envelope_id=$2 FOR UPDATE",[digest,found.envelope_id])).rows[0] as Recipient&{changed_meanwhile:boolean}|undefined;
     if(!e||!r) return {error:new AppError(404,"LINK_INVALID","This signing link was revoked.")};
+    // This request waited while the sender changed the person, so it would be recorded as the earlier one's.
+    if(r.changed_meanwhile) return {error:new AppError(409,"DETAILS_CHANGED","The sender just changed your details. Reload this page.")};
     await expire(c,e,a);
     if(terminal.includes(e.state)||e.state==="draft"||r.status==="signed"||r.status==="declined") {
       const exactRetry=duplicate && r.status==="signed" && r.submission_key===duplicate.key &&
@@ -402,7 +418,8 @@ async function recordSigningAccess(c:PoolClient,e:Envelope,r:Recipient,a:Access,
   const event=documentId?"document_accessed":"signing_accessed";
   // signing() holds the envelope lock through commit, including the lookup and insert.
   const existing=await c.query(`SELECT 1 FROM audit_events WHERE envelope_id=$1 AND ${signerEvidence}
-    AND event=$2 AND actor=$3 AND ${documentKey}=$4 LIMIT 1`,[e.id,event,actor,documentId??""]);
+    AND event=$2 AND actor=$3 AND ${documentKey}=$4
+    AND created_at>=coalesce((SELECT reassigned_at FROM recipients WHERE id=$5),'-infinity') LIMIT 1`,[e.id,event,actor,documentId??"",r.id]);
   if(!existing.rowCount) await audit(c,e,{...a,userId:actor},event,documentId?{documentId}:{});
 }
 
@@ -414,7 +431,7 @@ export async function signingView(a:Access) {return signing(a,async(c,e,r)=>{
   // Dates on the page follow this clock, not the signer's device.
   const {now}=(await c.query("SELECT clock_timestamp() AS now")).rows[0];
   const sender=(await c.query('SELECT name FROM "user" WHERE id=$1',[e.owner_id])).rows[0]?.name??null;
-  return {branding:source,id:e.id,title:e.title,sender,note:e.note,state:e.state,now,expiresAt:e.expires_at,recipient:{id:r.id,name:r.name,email:r.email,consented:!!r.consent_at},fields:e.fields.filter(f=>f.recipientId===r.id),documents:(await c.query("SELECT id,name,geometry FROM documents WHERE envelope_id=$1 ORDER BY "+documentOrder,[e.id])).rows};
+  return {branding:source,id:e.id,title:e.title,sender,note:e.note,state:e.state,now,expiresAt:e.expires_at,recipient:{id:r.id,name:r.name,email:r.email,consented:!!r.consent_at},fields:e.fields.filter(f=>f.recipientId===r.id||bySender(f)),documents:(await c.query("SELECT id,name,geometry FROM documents WHERE envelope_id=$1 ORDER BY "+documentOrder,[e.id])).rows};
 });}
 export async function consent(a:Access,statement?:unknown) {return signing(a,async(c,e,r)=>{
   if(!r.consent_at) {await c.query("UPDATE recipients SET consent_at=clock_timestamp() WHERE id=$1",[r.id]);await audit(c,e,{...a,userId:`recipient:${r.id}`},"consent",{textVersion:"electronic-consent-v1",text:CONSENT_TEXT,textSha256:hash(CONSENT_TEXT),typedSignature:true,...(statement===CONSENT_STATEMENT?{statement:CONSENT_STATEMENT}:{})});}return {consented:true};
@@ -494,9 +511,10 @@ function completionOutput<T extends {kind:string;bytes:Buffer;sha256:string}>(ou
   if(!readable) fail(500,"INTEGRITY_FAILED","Stored file verification failed.");
   return readable;
 }
-async function receiptEvents(c:PoolClient,envelopeId:string,actors:string[],documentIds:string[],completedEventId:string) {
+async function receiptEvents(c:PoolClient,envelopeId:string,recipientIds:string[],documentIds:string[],completedEventId:string) {
   // Each of up to ten signers contributes four event keys and one per PDF (up to ten).
   // Look up the first row for each key so historical duplicates never enter the receipt.
+  // What somebody did before the sender replaced them is not evidence for the person who signed.
   const {rows}=await c.query<ReceiptEvent>(`WITH evidence_keys(event,document_key) AS (
     VALUES ('viewed',''),('signing_accessed',''),('consent',''),('signed','')
     UNION ALL SELECT 'document_accessed', id FROM unnest($3::text[]) AS documents(id)
@@ -505,27 +523,57 @@ async function receiptEvents(c:PoolClient,envelopeId:string,actors:string[],docu
     WHERE envelope_id=$1 AND NOT (${signerEvidence}) AND event<>'completed'
     ORDER BY ${sendingEvent} DESC,created_at DESC,id DESC LIMIT $5
   )
-  SELECT evidence.* FROM unnest($2::text[]) AS signers(actor)
+  SELECT evidence.* FROM (SELECT 'recipient:'||id AS actor,coalesce(reassigned_at,'-infinity') AS since FROM recipients WHERE envelope_id=$1 AND id=ANY($2::uuid[])) signers
   CROSS JOIN evidence_keys k
   CROSS JOIN LATERAL (
     SELECT id,actor,event,ip,ua,data,created_at FROM audit_events
     WHERE envelope_id=$1 AND ${signerEvidence}
-      AND event=k.event AND actor=signers.actor AND ${documentKey}=k.document_key
+      AND event=k.event AND actor=signers.actor AND ${documentKey}=k.document_key AND created_at>=signers.since
     ORDER BY created_at,id LIMIT 1
   ) evidence
   UNION ALL
   SELECT id,actor,event,ip,ua,data,created_at FROM audit_events WHERE id=$4
   UNION ALL
   SELECT * FROM activity WHERE octet_length(row_to_json(activity)::text)<=$6
-  ORDER BY created_at,id`,[envelopeId,actors,documentIds,completedEventId,additionalActivityLimit,additionalActivityBytes]);
+  ORDER BY created_at,id`,[envelopeId,recipientIds,documentIds,completedEventId,additionalActivityLimit,additionalActivityBytes]);
   return rows;
 }
+
+/** Stores the readable page about a completed envelope. Everything on it comes from the stored receipt or from what was frozen on sending. */
+async function storeCertificate(c:PoolClient,e:Envelope,receipt:Receipt) {
+  const codes=new Set((await c.query<{id:string}>("SELECT id FROM recipients WHERE envelope_id=$1 AND access_verifier IS NOT NULL",[e.id])).rows.map(r=>r.id));
+  const pages=new Map((await c.query<{id:string;pages:number}>("SELECT id,jsonb_array_length(geometry) AS pages FROM documents WHERE envelope_id=$1",[e.id])).rows.map(d=>[d.id,d.pages]));
+  const sender=(await c.query<{name:string}>('SELECT name FROM "user" WHERE id=$1',[e.owner_id])).rows[0]?.name??null;
+  const opened=(id:string)=>receipt.events.find(v=>v.actor===`recipient:${id}`&&v.event==="viewed")?.created_at??null;
+  const bytes=await certificatePdf({id:e.id,title:receipt.title,sender,sentAt:e.sent_at,completedAt:receipt.completedAt,inOrder:receipt.routing==="sequential",
+    documents:receipt.documents.map(d=>({name:d.name,pages:pages.get(d.documentId)??0,sentSha256:d.originalSha256,signedSha256:d.completedSha256})),
+    people:receipt.recipients.map(r=>({name:r.name,email:r.email,code:codes.has(r.id),opened:opened(r.id),agreed:r.consent_at,signed:r.signed_at}))});
+  await c.query("INSERT INTO outputs(envelope_id,kind,name,bytes,sha256,size,pages) VALUES($1,'certificate',$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING",[e.id,CERTIFICATE_NAME,bytes,hash(bytes),bytes.length,await pageCount(bytes)]);
+}
+/** Gives envelopes that were completed without a certificate one, a few at a time. */
+export async function addMissingCertificates(limit=10) {
+  const missing=(await transaction(c=>c.query<{envelope_id:string}>(`SELECT o.envelope_id FROM outputs o WHERE o.kind='receipt'
+    AND NOT EXISTS(SELECT 1 FROM outputs x WHERE x.envelope_id=o.envelope_id AND x.kind='certificate') ORDER BY random() LIMIT $1`,[limit]))).rows;
+  let added=0;
+  for(const {envelope_id} of missing) try {
+    await transaction(async c=>{
+      const e=(await c.query("SELECT * FROM envelopes WHERE id=$1 FOR UPDATE",[envelope_id])).rows[0] as Envelope;
+      const output=(await c.query<{bytes:Buffer;sha256:string}>("SELECT bytes,sha256 FROM outputs WHERE envelope_id=$1 AND kind='receipt'",[envelope_id])).rows[0];
+      if(hash(output.bytes)!==output.sha256)return;
+      // A receipt from before the current format stays the only record.
+      const receipt=storedReceipt.safeParse(readJson(output.bytes));
+      if(receipt.success&&receipt.data.envelopeId===envelope_id){await storeCertificate(c,e,receipt.data);added++;}
+    });
+  } catch(error) {console.error("CERTIFICATE_FAILED",envelope_id,(error as Error).name);}
+  return added;
+}
+function readJson(bytes:Buffer):unknown {try{return JSON.parse(bytes.toString());}catch{return null;}}
 
 async function complete(c:PoolClient,e:Envelope,p:{userId?:string;ip?:string;ua?:string}) {
   const docs=(await c.query("SELECT * FROM documents WHERE envelope_id=$1 ORDER BY "+documentOrder,[e.id])).rows;
   const rs=(await c.query("SELECT id,name,email,values,consent_at,signed_at FROM recipients WHERE envelope_id=$1 ORDER BY routing_order,id",[e.id])).rows;
   if(rs.some(r=>!r.consent_at||!r.signed_at)) fail(500,"INTEGRITY_FAILED","Completion requires consent and a signature from every recipient.");
-  const values=Object.assign({},...rs.map(r=>r.values));const digests=[];
+  const values=Object.assign({},...rs.map(r=>r.values),Object.fromEntries(e.fields.filter(bySender).map(f=>[f.id,f.value])));const digests=[];
   for(const d of docs) {
     if(hash(d.original)!==d.sha256 || hash(d.signing)!==d.sha256) fail(500,"INTEGRITY_FAILED","Document integrity check failed; completion was rolled back.");
     const bytes=await flatten(d.signing,e.fields.filter(f=>f.documentId===d.id),values),sha=hash(bytes);
@@ -535,11 +583,15 @@ async function complete(c:PoolClient,e:Envelope,p:{userId?:string;ip?:string;ua?
   await c.query("UPDATE envelopes SET state='completed',completed_at=clock_timestamp(),version=version+1 WHERE id=$1",[e.id]);
   const completedAt=(await c.query("SELECT completed_at FROM envelopes WHERE id=$1",[e.id])).rows[0].completed_at;
   const completedEventId=await audit(c,e,p,"completed",{documents:digests});
-  const events=await receiptEvents(c,e.id,rs.map(r=>`recipient:${r.id}`),digests.map(d=>d.documentId),completedEventId);
-  const receipt=receiptBytes({envelopeId:e.id,title:e.title,completedAt,routing:receiptEvidence.shape.routing.parse(e.routing),
-    documents:digests,recipients:rs.map(({values,...recipient})=>recipient),events},
+  const events=await receiptEvents(c,e.id,rs.map(r=>r.id),digests.map(d=>d.documentId),completedEventId);
+  const evidence:Receipt={envelopeId:e.id,title:e.title,completedAt,routing:receiptEvidence.shape.routing.parse(e.routing),
+    documents:digests,recipients:rs.map(({values,...recipient})=>recipient),events};
+  const receipt=receiptBytes(evidence,
     `Includes signer state transitions, first access per signer and document, and completion. Up to ${additionalActivityLimit} additional events are selected with sending events first. Additional entries over ${additionalActivityBytes} bytes are omitted. Recorded activity is available on the staff envelope.`);
   await c.query("INSERT INTO outputs(envelope_id,kind,name,bytes,sha256,size) VALUES($1,'receipt','completion-receipt.json',$2,$3,$4)",[e.id,receipt,hash(receipt),receipt.length]);
+  // The signature counts whatever happens here: a certificate that could not be made is added by the next run of the jobs.
+  await c.query("SAVEPOINT certificate");
+  try {await storeCertificate(c,e,evidence);} catch(error) {await c.query("ROLLBACK TO SAVEPOINT certificate");console.error("CERTIFICATE_FAILED",e.id,(error as Error).name);}
   await c.query("INSERT INTO outbox(envelope_id,kind,event_key,payload) VALUES($1,'completion',$2,$3)",[e.id,`complete:${e.id}`,JSON.stringify(mailConfigured()?{dispatch:true,mode:"email"}:{dispatch:false,mode:"verification_only"})]);
 }
 export async function submit(a:Access,input:unknown) {
@@ -547,7 +599,7 @@ export async function submit(a:Access,input:unknown) {
   const digest=hash(JSON.stringify(Object.fromEntries(Object.entries(v.values).sort(([a],[b])=>a.localeCompare(b)))));
   return signing(a,async(c,e,r)=>{
     if(!r.consent_at) fail(409,"CONSENT_REQUIRED","Give explicit electronic consent before signing.");
-    const assigned=e.fields.filter(f=>f.recipientId===r.id);
+    const assigned=e.fields.filter(f=>f.recipientId===r.id&&!bySender(f));
     const geometry=new Map((await c.query<{id:string;geometry:Geometry[]}>("SELECT id,geometry FROM documents WHERE envelope_id=$1",[e.id])).rows.map(d=>[d.id,d.geometry]));
     try {validateValues(assigned,v.values,f=>geometry.get(f.documentId)?.[f.page]?.rotation??0);}catch(err){fail(400,"FIELDS_REQUIRED",(err as Error).message);}
     const {now}=(await c.query<{now:Date}>("SELECT clock_timestamp() AS now")).rows[0];
@@ -567,27 +619,46 @@ export async function senderDocument(p:Principal,envelopeId:string,documentId:st
   const e=await envelope(c,p,envelopeId);const d=(await c.query(output?"SELECT name,bytes,sha256,kind FROM outputs WHERE id=$1 AND envelope_id=$2":"SELECT name,original AS bytes,sha256,'original' AS kind FROM documents WHERE id=$1 AND envelope_id=$2",[id(documentId),e.id])).rows[0];
   if(!d) fail(404,"NOT_FOUND","File not found.");if(hash(d.bytes)!==d.sha256) fail(500,"INTEGRITY_FAILED","Stored file hash verification failed.");await audit(c,e,p,"sender_downloaded",{documentId,sha256:d.sha256,kind:d.kind});return d;
 });}
+/** The documents the way signers get them: with the text the sender filled in, and without anybody’s answers. */
+async function sentDocuments(c:PoolClient,e:Envelope,reader:Principal|{userId:string;ip?:string;ua?:string},documentId?:string) {
+  const own=e.fields.filter(bySender),values=Object.fromEntries(own.map(f=>[f.id,f.value!]));
+  const rows=(await c.query<{id:string;name:string;signing:Buffer;sha256:string}>("SELECT id,name,signing,sha256 FROM documents WHERE envelope_id=$1 AND ($2::uuid IS NULL OR id=$2) ORDER BY "+documentOrder,[e.id,documentId?id(documentId):null])).rows;
+  if(!rows.length)fail(404,"NOT_FOUND","File not found.");
+  const files=[];
+  for(const d of rows){
+    if(hash(d.signing)!==d.sha256)fail(500,"INTEGRITY_FAILED","Stored file hash verification failed.");
+    const fields=own.filter(f=>f.documentId===d.id),bytes=fields.length?await flatten(d.signing,fields,values):d.signing;
+    files.push({id:d.id,name:d.name,kind:"sent_pdf",bytes,sha256:hash(bytes),size:bytes.length});
+  }
+  if(documentId){const [d]=files;await audit(c,e,reader,"copy_downloaded",{documentId,sha256:d.sha256});return d;}
+  const sender=(await c.query('SELECT name FROM "user" WHERE id=$1',[e.owner_id])).rows[0]?.name??null;
+  return {title:e.title,sender,asSent:true,outputs:files.map(({bytes:_,...file})=>file)};
+}
 export async function completionView(a:Access,outputId?:string) {
   const {digest,record}=await resolvePublicLink(a,async(c,digest)=>{
     const signer=(await c.query<{envelope_id:string}>(`SELECT r.envelope_id FROM completion_links l JOIN recipients r ON r.id=l.recipient_id
       WHERE l.token_hash=$1 AND l.expires_at>clock_timestamp()`,[digest])).rows[0];
-    if(signer) return {envelopeId:signer.envelope_id,copy:false};
-    const copy=(await c.query<{envelope_id:string}>("SELECT envelope_id FROM completion_copies WHERE token_hash=$1",[digest])).rows[0];
-    if(copy) return {envelopeId:copy.envelope_id,copy:true};
+    if(signer) return {envelopeId:signer.envelope_id,copy:null};
+    const copy=(await c.query<{id:string;envelope_id:string}>("SELECT id,envelope_id FROM completion_copies WHERE token_hash=$1 OR sent_token_hash=$1",[digest])).rows[0];
+    if(copy) return {envelopeId:copy.envelope_id,copy:copy.id};
   });
   if(!record)fail(410,"COMPLETION_LINK_INVALID","This completion link is invalid or expired.");
   const {envelopeId,copy}=record;
   const result=await transaction(async c=>{
     const e=(await c.query("SELECT * FROM envelopes WHERE id=$1 FOR SHARE",[envelopeId])).rows[0] as Envelope|undefined;
     if(!e)fail(410,"COMPLETION_LINK_INVALID","This completion link is invalid or expired.");
-    if(copy&&!(await c.query(`SELECT 1 FROM completion_copies WHERE envelope_id=$1 AND token_hash=$2
-      AND revoked_at IS NULL AND expires_at>clock_timestamp()`,[e.id,digest])).rowCount){
-      fail(410,"COMPLETION_LINK_INVALID","This completion link is invalid, expired or revoked.");
-    }
-    if(e.state!=="completed"||(await c.query("SELECT 1 FROM envelope_lifecycle WHERE envelope_id=$1 AND deleted_at IS NOT NULL",[e.id])).rowCount){
+    // The link from the first email shows the documents as sent, and the signed ones as soon as this person may have them.
+    const person=copy?(await c.query<{gets:CopyTime;first:boolean}>(`SELECT gets,coalesce(sent_token_hash=$2,false) AS first FROM completion_copies
+      WHERE id=$1 AND revoked_at IS NULL AND (token_hash=$2 AND expires_at>clock_timestamp()
+        OR sent_token_hash=$2 AND ($3::timestamptz IS NULL OR $3::timestamptz+interval '30 days'>clock_timestamp()))`,[copy,digest,e.completed_at])).rows[0]:null;
+    if(copy&&!person)fail(410,"COMPLETION_LINK_INVALID","This completion link is invalid, expired or revoked.");
+    const asSent=!!person?.first&&(isOpen(e.state)||e.state==="completed"&&person.gets==="sent");
+    if(e.state!=="completed"&&!asSent||(await c.query("SELECT 1 FROM envelope_lifecycle WHERE envelope_id=$1 AND deleted_at IS NOT NULL",[e.id])).rowCount){
       fail(410,"COMPLETION_UNAVAILABLE","Completed files are unavailable.");
     }
-    let actor="completion-copy";
+    const actor=copy?`copy:${copy}`:"";
+    if(asSent)return sentDocuments(c,e,{...a,userId:actor},outputId);
+    let reader=actor;
     if(!copy){
       const r=(await c.query(`SELECT r.id,r.access_verifier,r.attempts,r.status FROM completion_links l
         JOIN recipients r ON r.id=l.recipient_id WHERE l.token_hash=$1 AND r.envelope_id=$2
@@ -595,7 +666,7 @@ export async function completionView(a:Access,outputId?:string) {
       if(!r)fail(410,"COMPLETION_LINK_INVALID","This completion link is invalid or expired.");
       const denied=await checkRecipientCode(c,e,r,a,true);
       if(denied)return denied;
-      actor=`completion:${r.id}`;
+      reader=`completion:${r.id}`;
     }
     if(!outputId){
       const {rows}=await c.query(`SELECT id,name,kind,sha256,size,CASE WHEN kind='receipt' THEN bytes END AS bytes FROM outputs
@@ -611,7 +682,7 @@ export async function completionView(a:Access,outputId?:string) {
       WHERE id=$1 AND envelope_id=$2 AND ($3=false OR kind='signed_pdf')`,[id(outputId),e.id,!!copy])).rows[0];
     if(!stored)fail(404,"NOT_FOUND","File not found.");
     const d=completionOutput(stored,e.id);
-    await audit(c,e,{...a,userId:actor},"completion_downloaded",{outputId,sha256:d.sha256});
+    await audit(c,e,{...a,userId:reader},"completion_downloaded",{outputId,sha256:d.sha256});
     return d;
   });
   if(result instanceof AppError)throw result;

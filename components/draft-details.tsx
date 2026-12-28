@@ -3,10 +3,10 @@ import { useRef,useState,type CSSProperties,type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { ChevronDown,CircleAlert,Eye,GripVertical,LoaderCircle,Lock,LockOpen,Plus,Trash2,Upload,UserRound,X } from "lucide-react";
 import { personColor } from "@/lib/avatar";
-import { addPerson,personLabel,REMINDER_DAYS,reminderDays } from "@/lib/envelope-wizard";
-import { DOCX_NOTICE,fromDocx,MAX_NOTE,pdfNotice } from "@/lib/model";
+import { addPerson,copyTimeNames,newCopy,personLabel,REMINDER_DAYS,reminderDays } from "@/lib/envelope-wizard";
+import { copyTimes,DOCX_NOTICE,fromDocx,MAX_COPIES,MAX_NOTE,pdfNotice,type CopyTime } from "@/lib/model";
 import { personInitials } from "@/lib/person";
-import type { DocumentView,EnvelopeView,RecipientView } from "@/lib/ui-types";
+import type { CopyPerson,DocumentView,EnvelopeView,RecipientView } from "@/lib/ui-types";
 import type { UploadResult } from "@/lib/uploads";
 import { counted } from "@/lib/utils";
 import { Choice } from "./app-kit";
@@ -41,7 +41,10 @@ export function DraftDetails({draft,problems,busy,uploads,fileProblems,emailOff,
   const byId=<T extends {id:string}>(list:T[],ids:string[])=>ids.map(id=>list.find(item=>item.id===id)!);
   const files=useReorder(documents.map(file=>file.id),ids=>onChange({documents:byId(documents,ids)}),(id,place)=>say(`${documents.find(file=>file.id===id)!.name} is now file ${place} of ${documents.length}.`));
   const people=useReorder(recipients.map(person=>person.id),ids=>onChange({recipients:byId(recipients,ids)}),(id,place)=>say(`${personLabel(recipients.find(person=>person.id===id)!,place-1)} now signs as number ${place} of ${recipients.length}.`));
-  const [more]=useState(()=>!!(draft.copy_email||draft.folder||draft.tags.length||reminderDays(draft)!==REMINDER_DAYS));
+  const [more]=useState(()=>!!(draft.folder||draft.tags.length||reminderDays(draft)!==REMINDER_DAYS));
+  const copies=draft.copies??[],patchCopy=(id:string,change:Partial<CopyPerson>)=>onChange({copies:copies.map(copy=>copy.id===id?{...copy,...change}:copy)});
+  const addCopy=()=>{const copy=newCopy();focusAfter(()=>onChange({copies:[...copies,copy]}),`copy-name-${copy.id}`);};
+  const removeCopy=(copy:CopyPerson,index:number)=>{const rest=copies.filter(other=>other.id!==copy.id);focusAfter(()=>onChange({copies:rest}),rest.length?`copy-name-${rest[Math.min(index,rest.length-1)].id}`:"add-copy");say(`${copy.name.trim()||copy.email.trim()||"The empty row"} removed.`);};
   const patch=(id:string,change:Partial<RecipientView>)=>onChange({recipients:recipients.map(person=>person.id===id?{...person,...change}:person)});
   const problem=(id:string)=>problems[id]?{"aria-invalid":true,"aria-describedby":`${id}-problem`}:{};
   const said=(id:string)=>problems[id]&&<p className="draft-problem" id={`${id}-problem`}>{problems[id]}</p>;
@@ -98,13 +101,23 @@ export function DraftDetails({draft,problems,busy,uploads,fileProblems,emailOff,
         </li>;})}</ul>
       <Button type="button" variant="link" className="add-person" disabled={recipients.length>=10} onClick={()=>{const next=addPerson(draft);focusAfter(()=>onChange({recipients:next}),`name-${next.at(-1)!.id}`);}}><Plus/>Add another person</Button>
       {recipients.length>1&&<div className="draft-order"><Checkbox id="signing-order" checked={ordered} aria-describedby="signing-order-help" onCheckedChange={checked=>onChange({routing:checked===true?"sequential":"parallel"})}/><div><Label htmlFor="signing-order">They sign one after another, in this order</Label><p id="signing-order-help" className="draft-help">{ordered?"Each person is asked when the one before has signed. Drag people to change the order.":"Everyone is asked at the same time."}</p></div></div>}
+      {!copies.length&&<Button type="button" id="add-copy" variant="link" className="add-person" onClick={addCopy}><Plus/>Add someone who only gets a copy</Button>}
     </section>
+    {copies.length>0&&<section aria-labelledby="draft-copies"><h2 id="draft-copies">Who only gets a copy?</h2>
+      <ul className="people-rows">{copies.map((copy,index)=>{const name=copy.name.trim()||copy.email.trim()||`Copy ${index+1}`;return <li key={copy.id} role="group" aria-label={`Copy for ${name}`}><div className="person-row copy-row">
+        <div><Input id={`copy-name-${copy.id}`} aria-label="Name" placeholder="Name (optional)" autoComplete="off" maxLength={100} value={copy.name} onChange={event=>patchCopy(copy.id,{name:event.target.value})}/></div>
+        <div className="person-email"><Input id={`copy-email-${copy.id}`} aria-label="Email" type="email" placeholder="Email" autoComplete="off" maxLength={200} value={copy.email} onChange={event=>patchCopy(copy.id,{email:event.target.value})} {...problem(`copy-email-${copy.id}`)}/>{said(`copy-email-${copy.id}`)}</div>
+        <div className="copy-time"><Choice label={`When ${name} gets it`} value={copy.gets} onChange={value=>patchCopy(copy.id,{gets:value as CopyTime})} options={copyTimes.map(value=>({value,label:copyTimeNames[value]}))}/></div>
+        <div className="person-buttons"><Button type="button" variant="ghost" size="icon" aria-label={`Remove ${name}`} title="Remove" onClick={()=>removeCopy(copy,index)}><Trash2/></Button></div>
+      </div></li>;})}</ul>
+      <Button type="button" variant="link" className="add-person" disabled={copies.length>=MAX_COPIES} onClick={addCopy}><Plus/>Add another copy</Button>
+      <p className="draft-help">They get the documents by email and can’t sign or change anything.{emailOff&&" Email is switched off in this workspace, so you pass on their link yourself after sending."}</p>
+    </section>}
     <section aria-labelledby="draft-message"><h2 id="draft-message">Message</h2>
       <div className="draft-field"><Label htmlFor="envelope-title">Envelope name</Label><Input id="envelope-title" maxLength={160} placeholder="Filled in from your first file" value={draft.title} onChange={event=>onTitle(event.target.value)} {...problem("envelope-title")}/>{said("envelope-title")}<p className="draft-help">People see this name in their email and when they sign.</p></div>
       <div className="draft-field"><Label htmlFor="envelope-note">Note <span>(optional)</span></Label><Textarea id="envelope-note" maxLength={MAX_NOTE} placeholder="Hi, please sign by Friday. Call me with any questions." value={draft.note??""} onChange={event=>onChange({note:event.target.value})}/></div>
-      <details className="draft-more" open={more||!!problems["copy-email"]||!!problems.tags||undefined}><summary><ChevronDown aria-hidden="true"/>More options</summary><div className="draft-options">
+      <details className="draft-more" open={more||!!problems.tags||undefined}><summary><ChevronDown aria-hidden="true"/>More options</summary><div className="draft-options">
         <div className="draft-field"><Label>Remind people who haven’t signed</Label><Choice label="Remind people who haven’t signed" value={days} onChange={value=>onChange({lifecycle:{...draft.lifecycle,reminder_days:Number(value)}})} options={reminders.some(option=>option.value===days)?reminders:[...reminders,{value:days,label:`Every ${days} days`}]}/>{emailOff&&<p className="draft-help">Email is switched off in this workspace, so nobody is reminded for now.</p>}</div>
-        <div className="draft-field"><Label htmlFor="copy-email">Send the signed copy to</Label><Input id="copy-email" type="email" autoComplete="off" maxLength={200} placeholder="name@company.com" value={draft.copy_email??""} onChange={event=>onChange({copy_email:event.target.value})} {...problem("copy-email")}/>{said("copy-email")}</div>
         <div className="draft-field"><Label htmlFor="folder">Folder</Label><Input id="folder" autoComplete="off" maxLength={60} placeholder="Client contracts" value={draft.folder} onChange={event=>onChange({folder:event.target.value})}/></div>
         <div className="draft-field"><Label htmlFor="tags">Tags</Label><Input id="tags" autoComplete="off" placeholder="sales, renewal" value={draft.tags.join(",")} onChange={event=>onChange({tags:event.target.value.split(",")})} {...problem("tags")}/>{said("tags")}</div>
       </div></details>

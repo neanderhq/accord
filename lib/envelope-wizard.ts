@@ -1,6 +1,7 @@
 import { titleFromFile } from "./file-name";
-import { isEmail,MAX_NOTE,type Field } from "./model";
-import type { EnvelopeView,RecipientView,WorkspaceView } from "./ui-types";
+import { bySender,isEmail,MAX_NOTE,type CopyTime,type Field } from "./model";
+import { senderTextProblem } from "./signing";
+import type { CopyPerson,EnvelopeView,RecipientView,WorkspaceView } from "./ui-types";
 
 // A draft is made in three steps. Older addresses name steps that are now part of the first one.
 export const draftSteps = {details:"Documents and people",fields:"Place fields",review:"Review and send"} as const;
@@ -21,10 +22,16 @@ export function envelopePermissions(workspace:WorkspaceView,envelope:EnvelopeVie
 
 const newPerson = ():RecipientView => ({id:crypto.randomUUID(),name:"",email:"",routing_order:1,status:"pending"});
 export const REMINDER_DAYS = 3;
-export const emptyDraft = ():EnvelopeView => ({id:"",title:"",state:"draft",version:0,routing:"parallel",folder:"",tags:[],note:"",copy_email:null,fields:[],created_at:"",documents:[],recipients:[newPerson()],events:[],outputs:[],deliveries:[]});
+export const emptyDraft = ():EnvelopeView => ({id:"",title:"",state:"draft",version:0,routing:"parallel",folder:"",tags:[],note:"",copies:[],fields:[],created_at:"",documents:[],recipients:[newPerson()],events:[],outputs:[],deliveries:[]});
 /** A saved draft as the steps show it: there is always a row to type the first person in. */
 export const openDraft = (saved:EnvelopeView):EnvelopeView => saved.recipients.length?saved:{...saved,recipients:[newPerson()]};
 export const addPerson = (draft:EnvelopeView):RecipientView[] => [...draft.recipients,newPerson()];
+export const newCopy = ():CopyPerson => ({id:crypto.randomUUID(),name:"",email:"",gets:"signed"});
+export const copyTimeNames:Record<CopyTime,string> = {signed:"When everyone has signed",sent:"When I send it",both:"Both times"};
+/** The same, once it has been sent. */
+export const copyTimeAfter:Record<CopyTime,string> = {signed:"When everyone has signed",sent:"When it was sent",both:"Both times"};
+/** People who get a copy. A row nobody typed in doesn't count. */
+export const copyPeople = (envelope:EnvelopeView) => (envelope.copies??[]).filter(copy=>copy.name.trim()||copy.email.trim());
 /** The envelope's name comes from its first file until the sender types one. */
 export const namedByFile = (draft:EnvelopeView) => !draft.title||draft.documents.some(document=>titleFromFile(document.name)===draft.title);
 
@@ -36,17 +43,17 @@ const unused = (envelope:EnvelopeView,person:RecipientView) => !person.name.trim
 
 /** What a save sends. A value that can't be kept yet stays as `saved` has it, so the rest is still kept. */
 export function envelopeDraftPayload(draft:EnvelopeView,saved:EnvelopeView=draft) {
-  const copy=(draft.copy_email??"").trim().toLowerCase(),tags=tagsOf(draft),files=draft.documents.map(document=>document.id);
+  const tags=tagsOf(draft),files=draft.documents.map(document=>document.id);
   return {
     title:draft.title.trim()||saved.title,routing:draft.routing,folder:draft.folder.trim(),tags:tagsFit(tags)?tags:saved.tags,
-    fields:draft.fields.map(({id,documentId,recipientId,type,page,x,y,width,height,required}):Field=>({id,documentId,recipientId,type,page,x,y,width,height,required})),
+    fields:draft.fields.map(({id,documentId,recipientId,type,page,x,y,width,height,required,label,value}):Field=>({id,documentId,recipientId,type,page,x,y,width,height,required,...(label?.trim()?{label:label.trim()}:{}),...(value===undefined?{}:{value:value.trim()})})),
     recipients:draft.recipients.filter(person=>!unused(draft,person)).map((person,index):{id:string;name:string;email:string;order:number;accessCode?:string|null}=>({
       id:person.id,name:person.name.trim(),email:person.email.trim().toLowerCase(),order:index+1,
       // A code is sent once. Null takes the saved one away.
       ...(person.accessCode===null&&saved.recipients.some(old=>old.id===person.id&&old.has_access_code)?{accessCode:null}
         :person.accessCode&&person.accessCode.length>=6&&person.accessCode!==saved.recipients.find(old=>old.id===person.id)?.accessCode?{accessCode:person.accessCode}:{}),
     })),
-    note:(draft.note??"").trim().slice(0,MAX_NOTE),reminderDays:reminderDays(draft),copyEmail:!copy?null:isEmail(copy)?copy:saved.copy_email??null,
+    note:(draft.note??"").trim().slice(0,MAX_NOTE),reminderDays:reminderDays(draft),copies:copyPeople(draft).map(({id,name,email,gets}):CopyPerson=>({id,name:name.trim(),email:email.trim().toLowerCase(),gets})),
     ...(files.length===saved.documents.length&&files.some((file,index)=>file!==saved.documents[index].id)?{documentOrder:files}:{}),
   };
 }
@@ -68,16 +75,22 @@ export function detailsProblems(draft:EnvelopeView,testAddresses=false):[string,
     else if(testAddresses&&!person.email.trim().toLowerCase().endsWith(".test"))problems.push([`email-${person.id}`,"This test workspace accepts only addresses that end with .test."]);
     if(typeof person.accessCode==="string"&&person.accessCode.length<6&&(person.accessCode||!person.has_access_code))problems.push([`code-${person.id}`,"Use 6 characters or more."]);
   }
+  const copies=copyPeople(draft),address=(copy:CopyPerson)=>copy.email.trim().toLowerCase();
+  for(const [index,copy] of copies.entries()) {
+    if(!isEmail(copy.email))problems.push([`copy-email-${copy.id}`,"Enter a full email address."]);
+    else if(testAddresses&&!address(copy).endsWith(".test"))problems.push([`copy-email-${copy.id}`,"This test workspace accepts only addresses that end with .test."]);
+    else if(copies.findIndex(other=>address(other)===address(copy))<index)problems.push([`copy-email-${copy.id}`,"This address is listed twice."]);
+  }
   if(!draft.title.trim())problems.push(["envelope-title","Enter a name for the envelope."]);
-  if(draft.copy_email?.trim()&&!isEmail(draft.copy_email))problems.push(["copy-email","Enter a full email address."]);
   if(!tagsFit(tagsOf(draft)))problems.push(["tags","Use up to 10 tags of up to 30 characters."]);
   return problems;
 }
-/** Who has no signature field yet, and which files have no field at all. */
+/** Who has no signature field yet, which files have nothing for a signer, and which of the sender’s own texts can’t be sent as they are. */
 export function missingFields(draft:EnvelopeView) {
   return {
     people:draft.recipients.filter(person=>!draft.fields.some(field=>field.recipientId===person.id&&field.type==="signature"&&field.required)),
-    documents:draft.documents.filter(document=>!draft.fields.some(field=>field.documentId===document.id)),
+    documents:draft.documents.filter(document=>!draft.fields.some(field=>field.documentId===document.id&&!bySender(field))),
+    texts:draft.fields.filter(field=>senderTextProblem(field,draft.documents.find(document=>document.id===field.documentId)?.geometry[field.page]?.rotation)),
   };
 }
 /** Whether this person can sign now, or who has to sign before. */
