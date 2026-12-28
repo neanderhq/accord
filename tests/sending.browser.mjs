@@ -1,7 +1,7 @@
 // Sending in three steps: documents and people, placing the fields, reviewing. Run it against a running local copy.
 import assert from "node:assert/strict";
 import { choice } from "./helpers/browser-checks.mjs";
-import { bytes,envelope,envelopeChecks,file,gate,paperPage,person,signature,upload,wait } from "./helpers/envelopes.mjs";
+import { bytes,envelope,envelopeChecks,file,fits,gate,paperPage,person,signature,upload,wait } from "./helpers/envelopes.mjs";
 
 const {check,finish}=await envelopeChecks(process.env.ACCORD_SENDING_ORIGIN||"http://127.0.0.1:56327",choice(process.argv[2]));
 const button=(where,name)=>where.getByRole("button",{name,exact:true});
@@ -20,24 +20,6 @@ const at=(box,x,y)=>[box.x+box.width*x,box.y+box.height*y];
 const two=(values={})=>envelope("Fixture agreement",{recipients:[person("Avery Morgan"),person("Jordan Lee",2)],fields:[],...values});
 const toFields=async({show})=>{const drawer=await show();await cont(drawer);await drawn(drawer);return drawer;};
 
-/** Nothing sticks out of its card or the window. A shortened name keeps its full text at hand. */
-const fits=async(page,where)=>assert.deepEqual(await page.evaluate(()=>{
- const wrong=[],top=[...document.querySelectorAll("[role=dialog],[role=alertdialog]")].at(-1)??document.body;
- for(const el of top.querySelectorAll("*")){
-  const box=el.getBoundingClientRect(),css=getComputedStyle(el);if(box.width<2||box.height<2||css.visibility==="hidden"||el.closest(".sr-only,svg,.place-layer,canvas"))continue;
-  const scroller=el.parentElement.closest(".place-jump,.place-people");if(!scroller&&(box.right>innerWidth+1||box.left<-1))wrong.push(`${el.tagName}.${String(el.className).split(" ").slice(-2).join(" ")} leaves the window`);
-  const card=el.parentElement.closest("li,button,section,dd,h2,p,[data-slot=card]")?.getBoundingClientRect();if(card&&box.right>card.right+1&&!scroller)wrong.push(`${el.tagName}.${String(el.className).split(" ").slice(-2).join(" ")} leaves its card`);
-  const says=[...el.childNodes].some(node=>node.nodeType===3&&node.textContent.trim());
-  // Buttons drawn as links have a larger press area around them, which counts as their content.
-  if(says&&!el.matches("[data-variant=link]")&&el.scrollWidth>el.clientWidth+1&&css.display!=="inline"&&!["auto","scroll"].includes(css.overflowX)&&!el.matches("input,textarea")){
-   if(css.textOverflow!=="ellipsis")wrong.push(`${el.tagName}.${String(el.className).split(" ").slice(-2).join(" ")} is cut off or spills over: ${el.textContent.slice(0,40)}`);
-   else if(!el.closest("[title]"))wrong.push(`${el.tagName}.${String(el.className).split(" ").slice(-2).join(" ")} is shortened without its full name`);
-  }
-  if(says&&css.webkitLineClamp!=="none"&&el.scrollHeight>el.clientHeight+1&&!el.closest("[title]"))wrong.push(`${el.tagName} is shortened without its full name`);
- }
- return [...new Set(wrong)];
-}),[],where);
-
 // Documents and people
 const longName=`Fictional_${"studio_services_agreement_".repeat(3)}2027`,longFiles=()=>["_a.pdf","_b.pdf"].map(end=>file(longName+end));
 for(const [width,dark] of [[1440,false],[1440,true],[390,false],[390,true],[320,false]])await check(`long file names without spaces stay in their place in every step (${width}px, ${dark?"dark":"light"})`,async({page,state,show})=>{
@@ -49,7 +31,7 @@ for(const [width,dark] of [[1440,false],[1440,true],[390,false],[390,true],[320,
  await cont(drawer);await drawn(drawer);await drawer.getByText(`Still needs a field: ${longName}_b.pdf`).waitFor();await look("2-place");
  await cont(drawer);await look("2-missing");await layer(drawer,2).scrollIntoViewIfNeeded();await look("2-second");
  if(await drawer.locator("[data-tool=signature][aria-pressed=true]").count()===0)await drawer.locator("[data-tool=signature]").click();await layer(drawer,2).click({position:{x:90,y:90}});await cont(drawer);await drawer.locator(".draft-summary").waitFor();await look("3-review");
- await button(drawer,"Send").click();await drawer.getByRole("heading",{name:"Ready for signing"}).waitFor();await look("4-sent");await button(drawer,"Envelope details").click();await drawer.locator(".envelope-steps").waitFor();await look("5-details");
+ await button(drawer,"Send").click();await drawer.getByRole("heading",{name:"Ready for signing"}).waitFor();await look("4-sent");await button(drawer,"Envelope details").click();await drawer.locator("#envelope-now").waitFor();await look("5-details");await button(drawer,`View ${longName}_a.pdf`).click();await page.locator(".document-preview .document-page[data-drawn]").first().waitFor();await look("5-file");
 },()=>({width,dark,touch:width<500,list:[(()=>{const documents=longFiles(),one=envelope(longName,{documents,fields:[]});one.fields=[signature(one)];return one;})()]}));
 await check("one draft comes from the first file, takes its name and is sent once, through every step and problem",async({page,state,envelopes,create})=>{
  const drawer=await create();
@@ -247,7 +229,7 @@ await check("after sending, only the person whose turn it is has a link, and the
  await drawer.getByText("Gets a link when Avery Morgan has signed").waitFor();assert.equal(await button(drawer,"Copy link for Jordan Lee").count(),0);
  await button(drawer,"Copy link for Avery Morgan").click();await drawer.locator(".copied-link").waitFor();assert.match(await page.evaluate(()=>navigator.clipboard.readText()),/\/sign\/fixture-/);
  sent.state="part-signed";sent.version++;sent.recipients[0]={...sent.recipients[0],status:"signed",signed_at:"2026-11-28T10:00:00Z"};await page.clock.runFor(21000);await button(drawer,"Copy link for Jordan Lee").waitFor();assert.equal(await button(drawer,"Copy link for Avery Morgan").count(),0);
- await button(drawer,"Envelope details").click();await drawer.getByText("Who has signed",{exact:true}).waitFor();assert.equal(await drawer.getByRole("button",{name:"Signing & evidence"}).getAttribute("aria-current"),"step");
+ await button(drawer,"Envelope details").click();await drawer.getByRole("heading",{name:/^Waiting for /}).waitFor();await wait(()=>page.evaluate(()=>document.activeElement?.id==="envelope-now"),"the sentence at the top has no focus");
 },()=>{const draft=two({routing:"sequential"});draft.fields=[signature(draft),signature(draft,1)];return {list:[draft]};});
 
 await check("with email on, nobody is asked to pass on a link",async({show})=>{

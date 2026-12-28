@@ -2,7 +2,6 @@
 import { useEffect,useLayoutEffect,useRef,type ReactNode } from "react";
 import { X } from "lucide-react";
 import type { EnvelopeGuard } from "@/lib/envelope-wizard";
-import { Status } from "./app-kit";
 import { useStandaloneNavigationGuard,useUnloadGuard } from "./navigation-guard";
 import { Button } from "./ui/button";
 import { DialogDescription,DialogTitle } from "./ui/dialog";
@@ -12,15 +11,6 @@ export type ConfirmationPresence = (confirmation:Confirmation,present:boolean)=>
 /** What the drawer around an envelope wants to know. On its own page an envelope has none of these. */
 export type EditorSession = {onSaved?:(saved:boolean)=>void;onGuardChange?:(guard:EnvelopeGuard)=>void;onConfirmationPresence?:ConfirmationPresence;onDismiss?:()=>void;onCreated?:(id:string)=>void};
 
-export function EnvelopeHeading({title,description,state,onDismiss,busy=false,children}:{title:string;description:string;state?:string;onDismiss?:()=>void;busy?:boolean;children?:ReactNode}) {
-  return <header className="envelope-heading">
-    <div className="envelope-heading-row"><div className="envelope-heading-copy">
-      <div className="envelope-title-row">{onDismiss?<DialogTitle>{title}</DialogTitle>:<h1>{title}</h1>}{state&&<Status state={state}/>}</div>
-      {onDismiss?<DialogDescription>{description}</DialogDescription>:<p className="text-sm text-muted-foreground">{description}</p>}
-    </div>{onDismiss&&<CloseEnvelope busy={busy} onDismiss={onDismiss}/>}</div>
-    {children}
-  </header>;
-}
 export function CloseEnvelope({busy,onDismiss}:{busy:boolean;onDismiss:()=>void}) {
   return <Button type="button" variant="ghost" size="icon" className="envelope-close" disabled={busy} onClick={onDismiss} aria-label="Close"><X/></Button>;
 }

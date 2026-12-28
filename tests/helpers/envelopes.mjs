@@ -22,6 +22,24 @@ export function envelope(title,values={}){
 }
 export {page as paperPage};
 
+/** Nothing sticks out of its card or the window. A shortened name keeps its full text at hand. */
+export const fits=async(page,where)=>assert.deepEqual(await page.evaluate(()=>{
+ const wrong=[],top=[...document.querySelectorAll("[role=dialog],[role=alertdialog]")].at(-1)??document.body;
+ for(const el of top.querySelectorAll("*")){
+  const box=el.getBoundingClientRect(),css=getComputedStyle(el);if(box.width<2||box.height<2||css.visibility==="hidden"||el.closest(".sr-only,svg,.place-layer,canvas"))continue;
+  const scroller=el.parentElement.closest(".place-jump,.place-people");if(!scroller&&(box.right>innerWidth+1||box.left<-1))wrong.push(`${el.tagName}.${String(el.className).split(" ").slice(-2).join(" ")} leaves the window`);
+  const card=el.parentElement.closest("li,button,section,dd,h2,p,[data-slot=card]")?.getBoundingClientRect();if(card&&box.right>card.right+1&&!scroller)wrong.push(`${el.tagName}.${String(el.className).split(" ").slice(-2).join(" ")} leaves its card`);
+  const says=[...el.childNodes].some(node=>node.nodeType===3&&node.textContent.trim());
+  // Buttons drawn as links have a larger press area around them, which counts as their content.
+  if(says&&!el.matches("[data-variant=link]")&&el.scrollWidth>el.clientWidth+1&&css.display!=="inline"&&!["auto","scroll"].includes(css.overflowX)&&!el.matches("input,textarea")){
+   if(css.textOverflow!=="ellipsis")wrong.push(`${el.tagName}.${String(el.className).split(" ").slice(-2).join(" ")} is cut off or spills over: ${el.textContent.slice(0,40)}`);
+   else if(!el.closest("[title]"))wrong.push(`${el.tagName}.${String(el.className).split(" ").slice(-2).join(" ")} is shortened without its full name`);
+  }
+  if(says&&css.webkitLineClamp!=="none"&&el.scrollHeight>el.clientHeight+1&&!el.closest("[title]"))wrong.push(`${el.tagName} is shortened without its full name`);
+ }
+ return [...new Set(wrong)];
+}),[],where);
+
 /** `only` runs the checks with these words in their name. `part` "1/2" runs every second one, so that parts can run at the same time. */
 export async function envelopeChecks(origin,{only,part:share="1/1"}={}){
  assert.ok(["127.0.0.1","localhost","[::1]"].includes(new URL(origin).hostname),"Use a loopback preview");
@@ -78,7 +96,7 @@ export async function envelopeChecks(origin,{only,part:share="1/1"}={}){
   const drawer=page.locator(".envelope-drawer");
   const settled=()=>drawer.evaluate(async el=>{await Promise.all(el.getAnimations({subtree:true}).map(one=>one.finished.catch(()=>{})));});
   const start=async()=>{await page.goto(`${origin}/envelopes`);await page.getByRole("heading",{name:"Envelopes",exact:true}).waitFor();if(list.length)await page.locator(".document-link").first().waitFor();};
-  const show=async title=>{await start();await page.locator(".document-link").filter({hasText:title??list[0].title}).first().click();await drawer.locator(".draft-editor,.envelope-editor").waitFor();await settled();return drawer;};
+  const show=async title=>{await start();await page.locator(".document-link").filter({hasText:title??list[0].title}).first().click();await drawer.locator(".draft-editor[aria-busy]").waitFor();await settled();return drawer;};
   const create=async()=>{await start();await page.getByRole("link",{name:"Create envelope",exact:true}).click();await drawer.locator("[data-draft]").waitFor();await settled();return drawer;};
   const finish=async()=>{assert.deepEqual(state.blocked,[]);assert.deepEqual(state.errors,[]);await context.close();};
   return {context,page,state,envelopes,list,drawer,settled,start,show,create,finish};

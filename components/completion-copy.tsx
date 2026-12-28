@@ -5,7 +5,6 @@ import { formatMinute } from "@/lib/dates";
 import { api, ErrorNotice } from "./app-kit";
 import { deliveryText } from "./bulk-send";
 import { Button } from "./ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 
 import type { EnvelopeGuard } from "@/lib/envelope-wizard";
 
@@ -37,9 +36,7 @@ export function CompletionCopy({id,version,state,disabled,onSaved,onGuardChange}
       setResult(next);onSaved(next);setNotice(label);
     }catch(err){setError(err as Error);}finally{operation.current=false;setWorking(false);}
   }
-  return <Card><CardHeader><CardTitle>Completion copy recipient</CardTitle></CardHeader>
-    <CardContent className="form-stack">
-      <p className="text-sm text-muted-foreground">Send one person access to the signed PDFs after everyone signs. The link lasts 30 days.</p>
+  return <div className="form-stack">
       {copy&&<>
         <p className="break-all">{copy.email}</p>
         <p>{states[copy.state]}{copy.state==="active"&&copy.expiresAt&&` until ${formatMinute(copy.expiresAt)}`}</p>
@@ -50,9 +47,8 @@ export function CompletionCopy({id,version,state,disabled,onSaved,onGuardChange}
           <Button variant="ghost" disabled={disabled||working} onClick={async()=>{setError(null);setWorking(true);try{setResult(await api<Result>(url));}catch(err){setError(err as Error);}finally{operation.current=false;setWorking(false);}}}>Refresh copy status</Button>
         </div>}
       </>}
-      {!copy&&<p>No completion copy recipient was configured.</p>}
+      {result&&!copy&&<p>Nobody else gets a copy of this envelope.</p>}{!result&&!error&&<p>Loading…</p>}
       <ErrorNotice error={error}/>
       <p role="status" className="text-sm text-muted-foreground">{notice}</p>
-    </CardContent>
-  </Card>;
+  </div>;
 }
