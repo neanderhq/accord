@@ -562,7 +562,7 @@ export async function changeMember(p:Principal,input:unknown) {const v=z.object(
     const moved=(await c.query("UPDATE envelopes SET owner_id=$3,version=version+1 WHERE company_id=$1 AND owner_id=$2 RETURNING id",[p.companyId,target.user_id,to.user_id])).rows;for(const e of moved) await audit(c,{company_id:p.companyId,id:e.id},p,"owner_reassigned",{from:target.user_id,to:to.user_id});}
   await c.query("UPDATE memberships SET active=$2,role=$3 WHERE id=$1",[target.id,v.active,v.role]);
   if(target.active!==v.active||target.role!==v.role){
-    await c.query(`UPDATE action_tokens AS t SET used_at=clock_timestamp() FROM "user" AS u
+    await c.query(`UPDATE action_tokens AS t SET used_at=clock_timestamp(),ended='access_changed' FROM "user" AS u
       WHERE t.company_id=$1 AND u.id=$2 AND t.email=lower(u.email)
         AND t.kind='invite' AND t.used_at IS NULL`,[p.companyId,target.user_id]);
   }

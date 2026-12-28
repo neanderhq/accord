@@ -27,7 +27,9 @@ export async function inviteStaff(p:Principal,input:unknown){
  return transaction(async c=>{
   await c.query("SELECT id FROM companies WHERE id=$1 FOR NO KEY UPDATE",[p.companyId]);
   await admin(c,p);
-  await c.query("UPDATE action_tokens SET used_at=clock_timestamp() WHERE company_id=$1 AND email=$2 AND kind='invite' AND used_at IS NULL",[p.companyId,v.email]);
+  const known=(await c.query('SELECT m.active FROM memberships m JOIN "user" u ON u.id=m.user_id WHERE m.company_id=$1 AND lower(u.email)=$2',[p.companyId,v.email])).rows[0];
+  if(known)fail(409,'MEMBERSHIP_EXISTS',known.active?`${v.email} is already a member of this workspace.`:`${v.email} was a member before. Choose Reactivate next to their name instead.`);
+  await c.query("UPDATE action_tokens SET used_at=clock_timestamp(),ended='replaced' WHERE company_id=$1 AND email=$2 AND kind='invite' AND used_at IS NULL",[p.companyId,v.email]);
   const token=newToken();
   const t=(await c.query("INSERT INTO action_tokens(company_id,kind,email,user_id,role,token_hash,expires_at) VALUES($1,'invite',$2,$3,$4,$5,clock_timestamp()+interval '7 days') RETURNING id",[p.companyId,v.email,p.userId,v.role,hash(token)])).rows[0];
   const actionUrl=`${publicOrigin()}/invite/${token}`;
@@ -35,8 +37,54 @@ export async function inviteStaff(p:Principal,input:unknown){
     text:`You have been invited to send and manage documents for signature. Accept your invitation within 7 days: ${actionUrl}`,
     actionUrl,actionTokenId:t.id});
   await audit(c,{company_id:p.companyId},p,'staff_invited',{email:v.email,role:v.role});
-  return {queued:true,message:'Invitation queued; delivery status is available to administrators.',...developmentPath(token,'invite',v.email)};
+  return {queued:true,id:t.id as string,message:mailConfigured()?`Invitation queued for ${v.email}.`:`The invitation for ${v.email} is ready. Email delivery is off, so copy the link and send it only to that person.`,...developmentPath(token,'invite',v.email)};
  });
+}
+export async function invitationList(p:Principal){return transaction(async c=>{await admin(c,p);
+ return (await c.query(`SELECT t.id,t.email,t.role,t.created_at,t.expires_at,t.expires_at<=clock_timestamp() AS expired,u.name AS invited_by FROM action_tokens t LEFT JOIN "user" u ON u.id=t.user_id
+   WHERE t.company_id=$1 AND t.kind='invite' AND t.used_at IS NULL ORDER BY t.created_at DESC,t.id LIMIT 500`,[p.companyId])).rows;
+});}
+async function openInvitation(c:PoolClient,p:Principal,id:string){
+ await c.query("SELECT id FROM companies WHERE id=$1 FOR NO KEY UPDATE",[p.companyId]);
+ await admin(c,p);
+ const t=(await c.query("SELECT id,email,expires_at<=clock_timestamp() AS expired FROM action_tokens WHERE id=$1 AND company_id=$2 AND kind='invite' AND used_at IS NULL FOR UPDATE",[uid.parse(id),p.companyId])).rows[0];
+ if(!t)fail(409,'INVITE_CLOSED','This invitation is no longer waiting. Reload the page to see the current list.');
+ return t as {id:string;email:string;expired:boolean};
+}
+export async function cancelInvitation(p:Principal,id:string){return transaction(async c=>{
+ const t=await openInvitation(c,p,id);
+ await c.query("UPDATE action_tokens SET used_at=clock_timestamp(),ended='cancelled' WHERE id=$1",[t.id]);
+ await audit(c,{company_id:p.companyId},p,'staff_invite_cancelled',{email:t.email});
+ return {cancelled:true};
+});}
+// The link itself is only stored encrypted, in its delivery job. It goes to the caller and nowhere else.
+export async function invitationLink(p:Principal,id:string){return transaction(async c=>{
+ const t=await openInvitation(c,p,id);
+ if(t.expired)fail(409,'INVITE_EXPIRED','This invitation has expired. Choose Resend to make a new link.');
+ const job=(await c.query('SELECT payload FROM delivery_jobs WHERE company_id=$1 AND event_key=$2',[p.companyId,`invite:${t.id}`])).rows[0];
+ if(!job)fail(409,'LINK_UNAVAILABLE','This link can’t be read any more. Choose Resend to make a new one.');
+ await audit(c,{company_id:p.companyId},p,'staff_invite_link_copied',{email:t.email});
+ return {url:unseal<{actionUrl:string}>(job.payload).actionUrl};
+});}
+const closedInvitation:Record<string,[string,string]>={
+ accepted:['INVITE_USED','This invitation was already used. Sign in with the email address it was sent to.'],
+ replaced:['INVITE_REPLACED','A newer invitation replaced this one. Use the link you received last.'],
+ cancelled:['INVITE_CANCELLED','This invitation was cancelled. Ask the person who invited you for a new one.'],
+ access_changed:['INVITE_CANCELLED','This invitation was cancelled. Ask the person who invited you for a new one.'],
+ expired:['INVITE_EXPIRED','This invitation has expired. Ask the person who invited you for a new one.'],
+ ended:['TOKEN_INVALID','This invitation was already used or replaced. Sign in, or ask the person who invited you for a new one.'],
+};
+async function refuseClosedInvitation(c:PoolClient,digest:string){
+ const t=(await c.query("SELECT used_at,ended,expires_at<=clock_timestamp() AS expired FROM action_tokens WHERE token_hash=$1 AND kind='invite'",[digest])).rows[0];
+ if(!t)fail(404,'TOKEN_INVALID','This invitation link isn’t valid. Check that you copied all of it.');
+ if(!t.used_at&&!t.expired)return;
+ const [code,message]=closedInvitation[t.used_at?t.ended??'ended':'expired'];fail(410,code,message);
+}
+/** Lets the page say that a link is closed before the person fills anything in. */
+export async function checkInvitation(input:unknown){
+ const {token}=z.object({token:z.string().max(200)}).parse(input),digest=hash(token);
+ await consumeLimit(`invite-check:${digest}`,30);
+ await transaction(c=>refuseClosedInvitation(c,digest));return {open:true};
 }
 export async function redeemInvitation(input:unknown){
  const v=z.object({
@@ -53,17 +101,17 @@ export async function redeemInvitation(input:unknown){
     SELECT company_id FROM action_tokens WHERE token_hash=$1 AND kind='invite'
     AND used_at IS NULL AND expires_at>clock_timestamp()
   ) FOR NO KEY UPDATE`,[digest])).rows[0];
-  if(!company)fail(410,"TOKEN_INVALID","This invitation expired or was already used.");
+  if(!company){await refuseClosedInvitation(c,digest);fail(410,"TOKEN_INVALID","This invitation expired or was already used.");}
   const token=(await c.query("SELECT * FROM action_tokens WHERE token_hash=$1 AND company_id=$2 AND kind='invite' AND used_at IS NULL AND expires_at>clock_timestamp() FOR UPDATE",[digest,company.id])).rows[0];
-  if(!token)fail(410,"TOKEN_INVALID","This invitation expired or was already used.");
-  if(token.email!==identity.email)fail(403,"INVITED_EMAIL_REQUIRED","Sign in with the email address the invitation was sent to.");
+  if(!token){await refuseClosedInvitation(c,digest);fail(410,"TOKEN_INVALID","This invitation expired or was already used.");}
+  if(token.email!==identity.email)fail(403,"INVITED_EMAIL_REQUIRED","This invitation was sent to another email address. Use the address that received it.");
   if(!(await c.query("SELECT 1 FROM memberships WHERE company_id=$1 AND user_id=$2 AND role='admin' AND active FOR SHARE",[token.company_id,token.user_id])).rowCount){
     fail(410,"INVITE_REVOKED","The inviting administrator no longer has access.");
   }
   const user=await bindStaff(c,identity,v.name);
   const membership=await c.query('INSERT INTO memberships(company_id,user_id,role) VALUES($1,$2,$3) ON CONFLICT(company_id,user_id) DO NOTHING',[token.company_id,user.id,token.role]);
   if(!membership.rowCount)fail(409,"MEMBERSHIP_EXISTS","A membership already exists. Ask a company administrator to change your access.");
-  await c.query('UPDATE action_tokens SET used_at=clock_timestamp() WHERE id=$1',[token.id]);
+  await c.query("UPDATE action_tokens SET used_at=clock_timestamp(),ended='accepted' WHERE id=$1",[token.id]);
   await audit(c,{company_id:token.company_id},{userId:user.id},'invite_accepted');
   return {identity,user};
  });
@@ -119,6 +167,19 @@ export async function useTemplate(p:Principal,input:unknown){const v=z.object({t
 export async function shareTemplate(p:Principal,input:unknown){const v=z.object({templateId:uid,userId:z.string().min(1).max(100),remove:z.boolean().default(false)}).parse(input);return transaction(async c=>{const t=await templateAccess(c,p,v.templateId,true);if(!(await c.query('SELECT 1 FROM memberships WHERE company_id=$1 AND user_id=$2 AND active=true FOR SHARE',[p.companyId,v.userId])).rowCount)fail(403,'MEMBERSHIP_REQUIRED','Share only with active colleagues.');if(v.remove)await c.query('DELETE FROM template_shares WHERE template_id=$1 AND user_id=$2',[t.id,v.userId]);else await c.query('INSERT INTO template_shares(template_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[t.id,v.userId]);await audit(c,{company_id:p.companyId},p,'template_shared',{templateId:t.id,userId:v.userId,removed:v.remove});return {shared:!v.remove};});}
 export async function reissueEnvelope(p:Principal,input:unknown){const v=z.object({envelopeId:uid,reason:z.string().trim().min(3).max(500)}).parse(input);return transaction(async c=>{const e=await envelope(c,p,v.envelopeId,true);if(!['voided','declined','expired'].includes(e.state))fail(409,'VOID_FIRST','Void the active envelope with a reason before creating a replacement. Completed envelopes remain immutable.');const docs=(await c.query('SELECT id FROM documents WHERE envelope_id=$1 ORDER BY created_at,id',[e.id])).rows,rs=(await c.query('SELECT * FROM recipients WHERE envelope_id=$1 ORDER BY routing_order',[e.id])).rows;await c.query('UPDATE recipients SET token_hash=NULL WHERE envelope_id=$1 AND status<>\'signed\'',[e.id]);const next=await copyDraft(c,p,e.id,e.title,{documents:docs.map(d=>d.id),fields:e.fields,routing:e.routing},rs.map(r=>({roleId:r.id,name:r.name,email:r.email,order:r.routing_order})),e.id);await audit(c,e,p,'envelope_reissued',{replacementId:next.id,reason:v.reason});await audit(c,{company_id:p.companyId,id:next.id},p,'predecessor_linked',{predecessorId:e.id,reason:v.reason});return next;});}
 export async function rotateRecipient(p:Principal,input:unknown){const v=z.object({envelopeId:uid,recipientId:uid,reason:z.string().trim().min(3).max(500)}).parse(input);return transaction(async c=>{const e=await envelope(c,p,v.envelopeId,true);if(!['sent','viewed','part-signed'].includes(e.state))fail(409,'SIGNING_CLOSED','Signing is closed.');const r=(await c.query('SELECT * FROM recipients WHERE id=$1 AND envelope_id=$2 FOR UPDATE',[v.recipientId,e.id])).rows[0];if(!r||['signed','declined'].includes(r.status))fail(409,'RECIPIENT_UNAVAILABLE','Recipient is unavailable for link reissue.');if(r.attempts>=5)fail(409,'CODE_LOCKED','Void and reissue the envelope to change a locked access code.');await queueSigning(c,e,r,'link_reissue',randomUUID());await audit(c,e,p,'recipient_link_reissued',{recipientId:r.id,reason:v.reason});return {queued:true};});}
+// With email off nobody receives their link, so the people who manage the envelope pass it on themselves.
+export async function signingLink(p:Principal,input:unknown){const v=z.object({envelopeId:uid,recipientId:uid}).parse(input);return transaction(async c=>{
+ const e=await envelope(c,p,v.envelopeId,true);
+ if(mailConfigured())fail(409,'EMAIL_ON','Signing links are sent by email. Use Reissue this link if a recipient lost theirs.');
+ if(!['sent','viewed','part-signed'].includes(e.state))fail(409,'SIGNING_CLOSED','Signing is closed.');
+ const r=(await c.query('SELECT id,status,token_hash FROM recipients WHERE id=$1 AND envelope_id=$2 FOR UPDATE',[v.recipientId,e.id])).rows[0];
+ if(!r||['signed','declined'].includes(r.status))fail(409,'RECIPIENT_UNAVAILABLE','This recipient has already answered.');
+ const jobs=(await c.query("SELECT payload FROM delivery_jobs WHERE envelope_id=$1 AND recipient_id=$2 AND kind IN ('signing_request','link_reissue') ORDER BY created_at DESC,id",[e.id,r.id])).rows;
+ const current=jobs.map(j=>unseal<{actionUrl?:string;tokenHash?:string}>(j.payload)).find(j=>j.tokenHash===r.token_hash);
+ if(!current?.actionUrl)fail(409,'LINK_UNAVAILABLE','This link can’t be read any more. Choose Reissue this link, then copy it.');
+ await audit(c,e,p,'signing_link_copied',{recipientId:r.id});
+ return {url:current.actionUrl};
+});}
 export async function manualReminder(p:Principal,input:unknown){const v=z.object({envelopeId:uid,recipientId:uid}).parse(input);return transaction(async c=>{const e=await envelope(c,p,v.envelopeId,true);if(!['sent','viewed','part-signed'].includes(e.state))fail(409,'SIGNING_CLOSED','This envelope is no longer eligible for reminders.');const r=(await c.query('SELECT * FROM recipients WHERE envelope_id=$1 AND id=$2',[e.id,v.recipientId])).rows[0];if(!r||['signed','declined'].includes(r.status))fail(409,'RECIPIENT_UNAVAILABLE','Recipient cannot receive a reminder.');const j=(await c.query("SELECT * FROM delivery_jobs WHERE envelope_id=$1 AND recipient_id=$2 AND kind IN ('signing_request','link_reissue') ORDER BY created_at DESC LIMIT 1",[e.id,r.id])).rows[0];if(!j)fail(409,'LINK_UNAVAILABLE','Reissue this recipient link first.');const payload=unseal(j.payload),key=`manual:${r.id}:${Math.floor(Date.now()/3600000)}`;if((await c.query('SELECT 1 FROM delivery_jobs WHERE event_key=$1',[key])).rowCount)fail(429,'REMINDER_RATE_LIMITED','A reminder was already queued for this recipient within the current hour. Try again later.');await queueMail(c,{...payload,subject:`Reminder: ${String(payload.subject).replace(/^Reminder: /,'')}`,kind:'reminder',key});await audit(c,e,p,'reminder_queued',{recipientId:r.id});return {queued:true};});}
 export async function lifecycle(p:Principal,input:unknown){const v=z.object({envelopeId:uid,action:z.enum(['archive','restore','delete','schedule']),reason:z.string().trim().max(500).default(''),reminderDays:z.number().int().min(0).max(30).optional(),retentionDays:z.number().int().min(1).max(3650).optional()}).parse(input);return transaction(async c=>{const e=await envelope(c,p,v.envelopeId,true);if(v.action==='delete'){await admin(c,p);if(v.reason.length<3)fail(400,'REASON_REQUIRED','A deletion reason is required.');if(!['completed','declined','expired','voided','draft'].includes(e.state))fail(409,'VOID_FIRST','Void an active envelope before deletion.');}if(v.action==='archive'&&!['completed','declined','expired','voided'].includes(e.state))fail(409,'ACTIVE_ENVELOPE','Archive only terminal envelopes.');await c.query('INSERT INTO envelope_lifecycle(envelope_id) VALUES($1) ON CONFLICT DO NOTHING',[e.id]);if(v.action==='schedule')await c.query("UPDATE envelope_lifecycle SET reminder_days=coalesce($2,reminder_days),retention_at=CASE WHEN $3::int IS NULL THEN retention_at ELSE clock_timestamp()+$3*interval '1 day' END WHERE envelope_id=$1",[e.id,v.reminderDays??null,v.retentionDays??null]);else if(v.action==='restore'){
   // Keep the retention date. One that has passed starts again, or the next scheduler run would archive the envelope at once.
@@ -150,16 +211,3 @@ export async function retryDelivery(p:Principal,input:unknown){
 }
 export async function revokeShare(p:Principal,envelopeId:string,userId:string){return transaction(async c=>{const e=await envelope(c,p,envelopeId,true);await c.query('DELETE FROM envelope_shares WHERE envelope_id=$1 AND user_id=$2',[e.id,userId]);await audit(c,e,p,'share_revoked',{userId});return {revoked:true};});}
 export async function shareList(p:Principal,envelopeId:string){return transaction(async c=>{const e=await envelope(c,p,envelopeId);return (await c.query('SELECT s.user_id FROM envelope_shares s WHERE s.envelope_id=$1',[e.id])).rows;});}
-// With email off nobody receives their link, so the people who manage the envelope pass it on themselves.
-export async function signingLink(p:Principal,input:unknown){const v=z.object({envelopeId:uid,recipientId:uid}).parse(input);return transaction(async c=>{
- const e=await envelope(c,p,v.envelopeId,true);
- if(mailConfigured())fail(409,'EMAIL_ON','Signing links are sent by email. Use Reissue this link if a recipient lost theirs.');
- if(!['sent','viewed','part-signed'].includes(e.state))fail(409,'SIGNING_CLOSED','Signing is closed.');
- const r=(await c.query('SELECT id,status,token_hash FROM recipients WHERE id=$1 AND envelope_id=$2 FOR UPDATE',[v.recipientId,e.id])).rows[0];
- if(!r||['signed','declined'].includes(r.status))fail(409,'RECIPIENT_UNAVAILABLE','This recipient has already answered.');
- const jobs=(await c.query("SELECT payload FROM delivery_jobs WHERE envelope_id=$1 AND recipient_id=$2 AND kind IN ('signing_request','link_reissue') ORDER BY created_at DESC,id",[e.id,r.id])).rows;
- const current=jobs.map(j=>unseal<{actionUrl?:string;tokenHash?:string}>(j.payload)).find(j=>j.tokenHash===r.token_hash);
- if(!current?.actionUrl)fail(409,'LINK_UNAVAILABLE','This link can’t be read any more. Choose Reissue this link, then copy it.');
- await audit(c,e,p,'signing_link_copied',{recipientId:r.id});
- return {url:current.actionUrl};
-});}

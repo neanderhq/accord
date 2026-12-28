@@ -9,7 +9,7 @@ export const dynamic='force-dynamic';
 type Context={params:Promise<{resource:string}>};
 export async function GET(req:Request,ctx:Context){return handled(async()=>{const p=await principal(req),r=(await ctx.params).resource;
  if(r==='contacts')return json(await f.contactList(p));if(r==='templates')return json(await f.templateList(p));if(r==='colleagues')return json(await f.colleagues(p));if(r==='settings')return json(await f.settings(p));if(r==='deliveries')return json(await f.deliveryLog(p));
- if(r==='signing-links')return json(await listPublications(p));
+ if(r==='signing-links')return json(await listPublications(p));if(r==='invites')return json(await f.invitationList(p));
  if(r==='bulk-send')return json(await bulkHistory(p));
  if(r==='contact-template')return new Response('name,email\r\nAvery Morgan,avery@client.test\r\n',{headers:{...noStore,'Content-Type':'text/csv','Content-Disposition':'attachment; filename=contacts-template.csv'}});
  if(r==='status-export')return new Response(await statusExport(p,Object.fromEntries(new URL(req.url).searchParams)),{headers:{...noStore,'Content-Type':'text/csv','Content-Disposition':'attachment; filename=envelopes.csv'}});

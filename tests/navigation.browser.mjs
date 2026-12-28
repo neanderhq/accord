@@ -37,7 +37,7 @@ export async function navigationFixture(browser,origin,{role="admin",width=1440,
    if(path==="/api/team")return json(route,[]);
    if(path==="/api/manage/settings")return json(route,{brand_name:"Northstar Studio",brand_color:"#2563eb",logo:null,retention_days:365,webhook_url:null,webhook_configured:false,emailConfigured:false,emailDispatchEnabled:false,schedulerConfigured:false,webhookDispatchEnabled:false});
    if(path==="/api/manage/templates")return json(route,[{id:"fixture-template",name:"Fixture reusable agreement",owner_id:"fixture-owner",created_at:envelope.created_at,roles:[]}]);
-   if(["/api/manage/contacts","/api/manage/colleagues","/api/manage/bulk-send","/api/manage/signing-links"].includes(path))return json(route,[]);
+   if(["/api/manage/contacts","/api/manage/colleagues","/api/manage/bulk-send","/api/manage/signing-links","/api/manage/invites"].includes(path))return json(route,[]);
    const match=path.match(/^\/api\/envelopes\/([^/]+)(?:\/(.+))?$/),item=match&&state.envelopes.find(e=>e.id===match[1]);
    if(item){if(!match[2])return json(route,item);if(match[2]==="shares")return json(route,[]);if(match[2]==="completion-copy")return json(route,{version:item.version,copy:null});}
   }

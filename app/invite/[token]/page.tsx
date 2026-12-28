@@ -1,15 +1,20 @@
 "use client";
 
-import { use,useState } from "react";
+import Link from "next/link";
+import { use,useEffect,useState } from "react";
 import { AuthFrame } from "@/components/auth-frame";
 import { PasswordField } from "@/components/password-field";
-import { api } from "@/lib/client-api";
+import { api,ApiError } from "@/lib/client-api";
 import { managedSignInError,staffProof } from "@/lib/managed-auth-client";
 
 export default function Page({params}:{params:Promise<{token:string}>}){
   const {token}=use(params);
   const [email,setEmail]=useState(""),[name,setName]=useState(""),[password,setPassword]=useState("");
   const [error,setError]=useState<string|null>(null),[status,setStatus]=useState(""),[busy,setBusy]=useState(false);
+  const [closed,setClosed]=useState<string|null>(null);
+  // Say at once that a link is closed. If the check itself fails, the form still works and answers for itself.
+  useEffect(()=>{let active=true;api("/api/account/invite-check",{method:"POST",body:JSON.stringify({token})}).catch(error=>{if(active&&error instanceof ApiError&&[404,410].includes(error.status))setClosed(error.message);});return()=>{active=false;};},[token]);
+  if(closed)return <AuthFrame title="This invitation can’t be used" description={closed}><Link data-action="primary" href="/login">Go to sign in</Link></AuthFrame>;
   return <AuthFrame title="Accept your invitation" description="Use the email address that received the invitation. If you already have a managed sign-in, use your existing password.">
     <form method="post" data-auth-form="" onSubmit={async event=>{
       event.preventDefault();setBusy(true);setError(null);setStatus("");
