@@ -166,6 +166,45 @@ try{
  await reduced.page.screenshot({path:`${evidence}/reduced-motion.png`});await reduced.finish();
  pass('reduced motion removes resize/crossfade animation while preserving focus, status discovery and viewer restrictions');
 
+ const tint=await fixture(),blue=[239,246,255,255],grey=[245,245,245,255];await tint.start();
+ // Browsers may write the same colour as rgb() or oklch(), so compare the painted pixel.
+ const painted=node=>node.evaluate(el=>{const paint=new OffscreenCanvas(1,1).getContext('2d');paint.fillStyle=getComputedStyle(el).backgroundColor;paint.fillRect(0,0,1,1);return [...paint.getImageData(0,0,1,1).data];});
+ // The highlight sits exactly on the current item, which stays clear above it. Hovering another item is grey.
+ async function highlighted(track,mark,name,other){
+  const link=track.getByRole('link',{name,exact:true}).first(),next=track.getByRole('link',{name:other,exact:true});
+  await tint.page.waitForFunction(([mark,link])=>{const a=mark.getBoundingClientRect(),b=link.getBoundingClientRect();return b.width>0&&['x','y','width','height'].every(key=>Math.abs(a[key]-b[key])<1);},[await track.locator(mark).elementHandle(),await link.elementHandle()]);
+  assert.deepEqual(await painted(track.locator(mark)),blue);assert.deepEqual(await painted(link),[0,0,0,0]);
+  await next.hover();await tint.page.waitForTimeout(300);assert.deepEqual(await painted(next),grey);
+ }
+ // A real click hovers first. No frame may paint the clicked item once it is current.
+ async function glides(link){
+  await link.hover();await tint.page.waitForTimeout(300);
+  await link.evaluate(el=>{window.glide=new Promise(done=>{const frames=[],start=performance.now();const read=()=>{if(el.getAttribute('aria-current')==='page')frames.push(getComputedStyle(el).backgroundColor);if(performance.now()-start<1500)requestAnimationFrame(read);else done(frames);};requestAnimationFrame(read);});});
+  await link.click();const frames=await tint.page.evaluate(()=>window.glide);assert.ok(frames.length>10);assert.deepEqual([...new Set(frames)],['rgba(0, 0, 0, 0)']);
+ }
+ const side=sidebar(tint.page);
+ for(const collapsed of [false,true]){
+  if(collapsed){await toggle(tint.page).click();await layout(tint.page,true);}
+  await highlighted(side,'.nav-mark',/^Envelopes/,'Team');await glides(side.getByRole('link',{name:'Team',exact:true}));await highlighted(side,'.nav-mark','Team','Overview');
+  await side.getByRole('link',{name:/^Envelopes/}).click();await tint.waitReady();
+ }
+ await side.getByRole('link',{name:'Settings & integrations',exact:true}).click();await tint.page.locator('.contacts-panel').waitFor();await highlighted(side,'.nav-mark','Settings & integrations','Team');
+ const list=tint.page.locator('.settings-nav');await highlighted(list,'.settings-nav-mark','Contacts','Branding');await glides(list.getByRole('link',{name:'Branding',exact:true}));await highlighted(list,'.settings-nav-mark','Branding','Contacts');
+ for(const width of [900,390]){
+  await tint.page.setViewportSize({width,height:844});await highlighted(list,'.settings-nav-mark','Branding','Contacts');
+  await tint.page.getByRole('button',{name:'Toggle menu',exact:true}).click();const menu=tint.page.getByRole('dialog',{name:'Workspace menu'});await menu.waitFor();await highlighted(menu.locator('aside'),'.nav-mark','Settings & integrations','Team');
+  await tint.page.keyboard.press('Escape');await menu.waitFor({state:'hidden'});
+ }
+ await tint.page.goto(`${origin}/team`);await tint.page.locator('.team-table').waitFor();
+ for(const width of [1440,390]){
+  await tint.page.setViewportSize({width,height:900});
+  const edges=await tint.page.evaluate(()=>{const box=selector=>document.querySelector(selector).getBoundingClientRect(),bar=box('.team-toolbar');return {above:bar.top-box('.team-section').top,below:box('.team-table').top-bar.bottom};});
+  assert.ok(edges.above<=1&&Math.abs(edges.below)<1,`blank strip on Team at ${width}px: ${JSON.stringify(edges)}`);
+ }
+ await tint.finish();
+ pass('the Team title bar fills the top of its card and the table starts right at its line');
+ pass('the current page is muted blue in the open and collapsed side panel, phone menu and settings list; hover stays grey and never covers the gliding highlight');
+
  const disabled=await fixture();await disabled.context.addInitScript(()=>{
   for(const method of ['getItem','setItem']){const original=Storage.prototype[method];Storage.prototype[method]=function(key,...args){if(key==='accord:sidebar-collapsed')throw new DOMException('Fictional storage disabled','SecurityError');return original.call(this,key,...args);};}
  });
