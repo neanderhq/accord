@@ -1077,6 +1077,46 @@ test("durable scheduler expires envelopes and request limits and queues honest r
  assert.equal((await getPool().query("SELECT status,last_error FROM delivery_jobs WHERE id=$1",[reminder.id])).rows[0].status,"not_configured");
  assert.equal((await getPool().query("SELECT last_error FROM delivery_jobs WHERE id=$1",[reminder.id])).rows[0].last_error,"Neander managed email is not provisioned");
 });
+test("everybody who is waiting is reminded, longest first, and nobody twice on one day",async()=>{
+ const owner=sender(),people=260,ids=await transaction(async c=>{
+  const list:string[]=[];
+  for(let i=0;i<people/2;i++){
+   const e=(await c.query("INSERT INTO envelopes(company_id,owner_id,title) VALUES($1,$2,$3) RETURNING *",[owner.companyId,owner.userId,`Synthetic waiting ${i}`])).rows[0];
+   const people=[];for(const order of [1,2])people.push((await c.query("INSERT INTO recipients(id,envelope_id,name,email,routing_order) VALUES(gen_random_uuid(),$1,'Fictional Person',$2,$3) RETURNING *",[e.id,`waiting-${i}-${order}@client.test`,order])).rows[0]);
+   await c.query("UPDATE envelopes SET state='sent',sent_at=now(),expires_at=now()+interval '7 days' WHERE id=$1",[e.id]);
+   for(const r of people){
+    await automation.queueSigning(c,e,r);await c.query("UPDATE delivery_jobs SET created_at=now()-interval '900 days'+$2*interval '1 minute' WHERE recipient_id=$1",[r.id,list.length]);list.push(r.id);
+   }
+  }
+  return list;
+ });
+ const [answered,off,byHand,reissued]=[ids[0],ids[2],ids[5],ids[7]],newest=ids.slice(-120),envelopeOf=async(id:string)=>(await getPool().query("SELECT envelope_id FROM recipients WHERE id=$1",[id])).rows[0].envelope_id;
+ await getPool().query("UPDATE recipients SET status='declined' WHERE id=$1",[answered]);
+ await f.lifecycle(owner,{envelopeId:await envelopeOf(off),action:"schedule",reminderDays:0});
+ await f.manualReminder(owner,{envelopeId:await envelopeOf(byHand),recipientId:byHand});
+ // The person’s older email holds a link that no longer works, so the reminder has to carry the newer one.
+ await transaction(async c=>{const r=(await c.query("SELECT * FROM recipients WHERE id=$1",[reissued])).rows[0],e=(await c.query("SELECT * FROM envelopes WHERE id=$1",[r.envelope_id])).rows[0];await automation.queueSigning(c,e,r,"link_reissue",randomUUID());await c.query("UPDATE delivery_jobs SET created_at=now()-interval '5 days' WHERE recipient_id=$1 AND kind='link_reissue'",[r.id]);});
+ const reminders=async()=>(await getPool().query("SELECT recipient_id,event_key,payload FROM delivery_jobs WHERE recipient_id=ANY($1::uuid[]) AND kind='reminder' AND event_key LIKE 'scheduled:%' ORDER BY created_at",[ids])).rows;
+ // The newest ones already had today’s reminder.
+ await transaction(async c=>{for(const id of newest){const job=(await c.query("SELECT payload FROM delivery_jobs WHERE recipient_id=$1",[id])).rows[0];await automation.queueMail(c,{...automation.unseal(job.payload),kind:"reminder",key:`scheduled:${id}:${new Date().toISOString().slice(0,10)}`});}});
+ const expected=ids.filter(id=>id!==answered&&id!==byHand&&!ids.slice(2,4).includes(id));
+ await automation.runJobs();let rows=(await reminders()).slice(newest.length);
+ assert.ok(rows.length>0&&rows.length<=20,`${rows.length} in one run`);assert.deepEqual(rows.map(row=>row.recipient_id),expected.slice(0,rows.length));
+ for(let i=0;i<12;i++)await automation.runJobs();
+ rows=await reminders();assert.deepEqual(rows.map(row=>row.recipient_id).sort(),[...expected].sort());
+ const link=automation.unseal(rows.find(row=>row.recipient_id===reissued)!.payload).tokenHash;assert.equal(link,(await getPool().query("SELECT token_hash FROM recipients WHERE id=$1",[reissued])).rows[0].token_hash);
+ await automation.runJobs();assert.equal((await reminders()).length,expected.length);
+ // The next day: a reminder that never left is not followed by another one, and everybody else gets the next.
+ const yesterday="UPDATE delivery_jobs SET created_at=now()-interval '1 day',event_key=event_key||':before',status=$2 WHERE recipient_id=ANY($1::uuid[]) AND kind='reminder'";
+ await getPool().query(yesterday,[expected.slice(0,20),"provider_accepted"]);await getPool().query(yesterday,[expected.slice(20),"not_configured"]);
+ await automation.runJobs();await automation.runJobs();
+ rows=(await reminders()).filter(row=>!row.event_key.endsWith(":before"));assert.deepEqual(rows.map(row=>row.recipient_id).sort(),expected.slice(0,20).sort());
+ // One that waited overnight stays behind when another reminder already left today.
+ const [late]=expected,job=(await getPool().query("SELECT * FROM delivery_jobs WHERE recipient_id=$1 AND kind='reminder' AND event_key NOT LIKE '%:before'",[late])).rows[0],earlier=(await getPool().query("SELECT id FROM delivery_jobs WHERE recipient_id=$1 AND event_key LIKE '%:before'",[late])).rows[0];
+ const check=()=>transaction(c=>automation.deliveryEligibility(c,job,automation.unseal(job.payload)));
+ assert.equal(await check(),"eligible");await getPool().query("INSERT INTO delivery_attempts(job_id,status,detail) VALUES($1,'provider_accepted','Fictional')",[earlier.id]);assert.equal(await check(),"cancelled");
+ await getPool().query("UPDATE envelopes SET state='voided' WHERE title LIKE 'Synthetic waiting %'");
+});
 test("recipient document IDs and completion output IDs cannot cross envelopes; request limits enforced durably",async()=>{
  const f=await sent("parallel"),other=await sent("parallel");await denied(workflow.signingDocument(f.access[0],other.e.documents[0].id),"NOT_FOUND");
  const a:Access={...f.access[0],ip:"synthetic-rate-limit"},key="token:"+hash(a.token);await getPool().query("INSERT INTO request_limits(key,count) VALUES($1,120) ON CONFLICT(key) DO UPDATE SET count=120,window_start=now()",[key]);await denied(workflow.signingView(a),"RATE_LIMIT");assert.ok((await getPool().query("SELECT count FROM request_limits WHERE key=$1",[key])).rows[0].count>120);

@@ -99,6 +99,9 @@ export async function deliveryEligibility(c:PoolClient,job:any,payload:any):Prom
    if(!r||!['sent','viewed','part-signed'].includes(e.state)||expired||['signed','declined'].includes(r.status)||r.token_hash!==payload.tokenHash||r.attempts>=5)return 'cancelled';
    if(e.routing==='sequential'&&(await c.query("SELECT 1 FROM recipients WHERE envelope_id=$1 AND routing_order<$2 AND status<>'signed'",[e.id,r.routing_order])).rowCount)return 'waiting';
   }
+  // One that waited overnight may leave on the day of another reminder.
+  if(String(job.event_key).startsWith('scheduled:')&&(await c.query(`SELECT 1 FROM delivery_attempts a JOIN delivery_jobs j ON j.id=a.job_id
+    WHERE j.recipient_id=$1 AND j.kind='reminder' AND j.id<>$2 AND a.status IN ('provider_accepted','uncertain') AND a.created_at>=${startOfDay}`,[job.recipient_id,job.id])).rowCount)return 'cancelled';
   if(job.kind==='completion_copy'&&e.state!=='completed')return 'cancelled';
   if(job.kind==='external_completion_copy'){
    if(e.state!=='completed')return 'cancelled';
@@ -134,13 +137,27 @@ export async function webhookSend(raw:string,body:string,headers:Record<string,s
  return new Promise((resolve,reject)=>{const req=request(u,{method:'POST',headers:{...headers,'content-type':'application/json','content-length':String(Buffer.byteLength(body))},lookup:pinnedLookup(address) as any},res=>{res.destroy();resolve(res.statusCode??500);});req.setTimeout(10000,()=>req.destroy(new Error('timeout')));req.on('error',reject);req.end(body);});
 }
 async function attempt(c:PoolClient,id:string,status:string,detail:string){await c.query('INSERT INTO delivery_attempts(job_id,status,detail) VALUES($1,$2,$3)',[id,status,detail]);}
+// How many emails one run sends, and so how many reminders it queues: a new signing request never waits behind hundreds of them.
+const mailClaimsPerTick=20;
+const startOfDay="date_trunc('day',clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'";
 async function scheduleJobs(c:PoolClient){
  const result={expired:0,archived:0,reminders:0,mail:0,webhooks:0};
  for(const e of (await c.query("SELECT * FROM envelopes WHERE state IN ('sent','viewed','part-signed') AND expires_at<=clock_timestamp() ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED")).rows){await c.query("UPDATE envelopes SET state='expired',version=version+1 WHERE id=$1",[e.id]);const a=(await c.query("INSERT INTO audit_events(company_id,envelope_id,actor,event) VALUES($1,$2,'scheduler','expired') RETURNING id",[e.company_id,e.id])).rows[0];await queueStatus(c,e,'expired',a.id);result.expired++;}
  for(const e of (await c.query("SELECT e.* FROM envelopes e JOIN envelope_lifecycle l ON l.envelope_id=e.id WHERE e.state IN ('completed','declined','expired','voided') AND l.retention_at<=clock_timestamp() AND l.archived_at IS NULL AND l.deleted_at IS NULL LIMIT 100 FOR UPDATE OF e SKIP LOCKED")).rows){await c.query('UPDATE envelope_lifecycle SET archived_at=clock_timestamp() WHERE envelope_id=$1',[e.id]);await c.query("INSERT INTO audit_events(company_id,envelope_id,actor,event) VALUES($1,$2,'scheduler','retention_archived')",[e.company_id,e.id]);result.archived++;}
- // Store encrypted links when issuing them; reminder jobs reuse the current link, never rotate it.
- const candidates=(await c.query("SELECT j.*,l.reminder_days FROM delivery_jobs j JOIN envelopes e ON e.id=j.envelope_id LEFT JOIN envelope_lifecycle l ON l.envelope_id=e.id WHERE j.kind IN ('signing_request','link_reissue') AND e.state IN ('sent','viewed','part-signed') AND e.expires_at>clock_timestamp() AND j.created_at<clock_timestamp()-coalesce(l.reminder_days,3)*interval '1 day' ORDER BY j.created_at DESC LIMIT 100")).rows;
- for(const j of candidates){if(j.reminder_days===0)continue;const p=unseal(j.payload);if(await queueMail(c,{...p,subject:`Reminder: ${String(p.subject).replace(/^Reminder: /,'')}`,kind:'reminder',key:`scheduled:${j.recipient_id}:${new Date().toISOString().slice(0,10)}`}))result.reminders++;}
+ // Reminder jobs reuse the current encrypted link, never rotate it. Each run takes the people who have waited longest and
+ // have no reminder from today or still on its way, so nobody is passed over however many are waiting.
+ const candidates=(await c.query(`WITH latest AS (
+    SELECT DISTINCT ON (j.recipient_id) j.recipient_id,j.payload,j.created_at,min(j.created_at) OVER (PARTITION BY j.recipient_id) AS waiting_since
+    FROM delivery_jobs j JOIN envelopes e ON e.id=j.envelope_id
+    WHERE j.kind IN ('signing_request','link_reissue') AND e.state IN ('sent','viewed','part-signed') AND e.expires_at>clock_timestamp()
+    ORDER BY j.recipient_id,j.created_at DESC
+  ) SELECT r.id,latest.payload FROM latest JOIN recipients r ON r.id=latest.recipient_id LEFT JOIN envelope_lifecycle l ON l.envelope_id=r.envelope_id
+  WHERE r.status NOT IN ('signed','declined') AND r.attempts<5 AND coalesce(l.reminder_days,3)>0
+    AND latest.created_at<clock_timestamp()-coalesce(l.reminder_days,3)*interval '1 day'
+    AND NOT EXISTS (SELECT 1 FROM delivery_jobs sent WHERE sent.recipient_id=r.id AND sent.kind='reminder'
+      AND (sent.created_at>=${startOfDay} OR sent.status IN ('pending','processing','retry','not_configured','disabled','waiting')))
+  ORDER BY latest.waiting_since,r.id LIMIT $1`,[mailClaimsPerTick])).rows;
+ for(const j of candidates){const p=unseal(j.payload);if(await queueMail(c,{...p,subject:`Reminder: ${String(p.subject).replace(/^Reminder: /,'')}`,kind:'reminder',key:`scheduled:${j.id}:${new Date().toISOString().slice(0,10)}`}))result.reminders++;}
  await c.query(`DELETE FROM request_limits WHERE key IN (
    SELECT key FROM request_limits WHERE window_start<statement_timestamp()-interval '1 minute'
    ORDER BY window_start LIMIT 1000 FOR UPDATE SKIP LOCKED
@@ -156,7 +173,6 @@ export async function runJobs(transport?:Parameters<typeof providerSend>[1]){
   // into pending. Stale processing mail requires operator reconciliation.
   await transaction(async c=>{await c.query("UPDATE delivery_jobs SET status='uncertain',last_error='Worker interrupted; reconcile with provider before any resend' WHERE status='processing' AND next_at<clock_timestamp()");await c.query("UPDATE webhook_events SET status=CASE WHEN attempts>=5 THEN 'failed' ELSE 'retry' END WHERE status='processing' AND next_at<clock_timestamp()");});
   const result=await transaction(async c=>(await c.query("SELECT pg_try_advisory_xact_lock(hashtext('team-esign-durable-tick')) AS locked")).rows[0].locked?scheduleJobs(c):{expired:0,archived:0,reminders:0,mail:0,webhooks:0});
-  const mailClaimsPerTick=20;
   const privateMailSlots=mailClaimsPerTick-publicVerificationPerTick;
   let publicClaims=0;
   for(let i=0;i<mailClaimsPerTick;i++){
