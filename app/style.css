@@ -197,6 +197,7 @@
 .app-sidebar svg,.topbar svg{stroke-width:1.65}
 .breadcrumb{font-size:14px;color:var(--muted-foreground)}
 .breadcrumb span{margin:0 12px;color:var(--muted-foreground);opacity:.5}
+.breadcrumb :is(.breadcrumb-root,.breadcrumb-older){margin:0;opacity:1}
 .breadcrumb strong{color:var(--foreground);font-weight:500}
 .topbar-right{display:flex;align-items:center;gap:12px}
 .mobile-menu{display:none}
@@ -403,7 +404,9 @@
  .content-area .stat-card [data-slot=card-content]{padding-inline:16px}
  .topbar{padding:0 12px;gap:8px}
  .topbar-right{gap:4px}
- .breadcrumb{font-size:12px}
+ .breadcrumb{display:flex;align-items:center;min-width:0;font-size:12px;white-space:nowrap}
+ .breadcrumb .breadcrumb-older{display:none}
+ .breadcrumb strong{overflow:hidden;text-overflow:ellipsis}
  .breadcrumb span{margin:0 6px}
  .section-header{flex-wrap:wrap;gap:12px}
  .section-actions{flex-wrap:wrap}

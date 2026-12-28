@@ -139,7 +139,7 @@ try{
   await page.setViewportSize({width,height:800});
   assert.equal(await sidebar(page).isVisible(),false);assert.equal(await page.locator('.app-main').evaluate(node=>node.getBoundingClientRect().left),0);
   await page.getByRole('button',{name:'Toggle menu',exact:true}).click();const menu=page.getByRole('dialog',{name:'Workspace menu'});
-  await menu.waitFor();assert.equal(await menu.locator('aside').getAttribute('data-collapsed'),'false');assert.equal(await menu.locator('.sidebar-toggle').count(),0);
+  await menu.waitFor();assert.equal(await menu.evaluate(node=>node===document.activeElement),true,'the menu itself has focus, not Sign out');assert.equal(await menu.locator('aside').getAttribute('data-collapsed'),'false');assert.equal(await menu.locator('.sidebar-toggle').count(),0);
   for(const name of ['Neander E-Signatures overview','Overview','Envelopes','Team','Settings & integrations'])assert.equal(await menu.getByRole('link',name==='Envelopes'?{name:/^Envelopes \d+$/}:{name,exact:true}).isVisible(),true);
   assert.ok((await menu.locator('.workspace-card').innerText()).includes('Northstar Studio'));assert.equal(await menu.getByRole('button',{name:'Sign out',exact:true}).isVisible(),true);
   assert.equal(await menu.locator('.sidebar-label').first().evaluate(node=>+getComputedStyle(node).opacity),1);
@@ -150,7 +150,13 @@ try{
  const reopenedMenu=page.getByRole('dialog',{name:'Workspace menu'});await reopenedMenu.getByRole('link',{name:'Neander E-Signatures overview',exact:true}).focus();
  await reopenedMenu.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
  await page.keyboard.press('Escape');await reopenedMenu.waitFor({state:'hidden'});
- await page.setViewportSize({width:1440,height:960});await layout(page,true);
+ // A phone shows the page and its parent on one line; wider screens show every step.
+ for(const [path,width,steps] of [['/settings/templates',390,'Settings/Reusable templates'],['/settings/templates',320,'Settings/Reusable templates'],['/settings/templates',768,'Workspace/Settings/Reusable templates'],['/team',390,'Workspace/Team']]){
+  await page.setViewportSize({width,height:800});await f.start(path);const trail=page.locator('.breadcrumb');await trail.waitFor();
+  const seen=await trail.evaluate(node=>({text:node.innerText.replace(/\s*\/\s*/g,'/').trim(),height:node.getBoundingClientRect().height,wide:document.documentElement.scrollWidth>innerWidth}));
+  assert.equal(seen.text,steps);assert.ok(seen.height<=24,'the breadcrumb stays on one line');assert.equal(seen.wide,false);
+ }
+ await page.setViewportSize({width:1440,height:960});await f.start('/team');await page.locator('.app-layout[data-sidebar-ready="true"]').waitFor();await layout(page,true);
  assert.equal(await page.evaluate(()=>localStorage.getItem('accord:sidebar-collapsed')),'true');
  pass('mobile menu stays fully labeled at 390/768/900px, closes on navigation/Escape, and preserves the desktop preference');
  await f.finish();
