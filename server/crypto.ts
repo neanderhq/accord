@@ -1,4 +1,5 @@
 import { randomBytes, createHash, createHmac, scryptSync, timingSafeEqual } from "node:crypto";
+import type { PoolClient } from "pg";
 import { fail } from "./errors";
 
 export type RecipientLinkKind = "sign" | "complete";
@@ -18,6 +19,14 @@ function recipientLinkTag(kind: RecipientLinkKind, nonce: Buffer, secret: string
 export function newRecipientLink(kind: RecipientLinkKind) {
   const nonce = randomBytes(16);
   return Buffer.concat([nonce, recipientLinkTag(kind, nonce, recipientLinkSecret())]).toString("base64url");
+}
+
+// Tell the compatibility trigger this exact digest already has an admission tag.
+// The setting is transaction-local, so older workers still index untagged writes.
+export async function recipientLinkDigest(c: PoolClient, token: string) {
+  const digest = hash(token);
+  await c.query("SELECT set_config('accord.tagged_recipient_digest', $1, true)", [digest]);
+  return digest;
 }
 
 export function hasRecipientLinkTag(kind: RecipientLinkKind, token: string, secret: string) {

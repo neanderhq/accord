@@ -107,6 +107,8 @@ test("exhausted fallback buckets bound database work and preserve recipient auth
  const query=t.mock.method(Client.prototype,"query");
  const fixtureTime=Date.now()-120_000;
  const now=t.mock.method(Date,"now",()=>fixtureTime);
+ let monotonicTime=performance.now();
+ const monotonic=t.mock.method(performance,"now",()=>monotonicTime);
  try {
   const unknownToken=newToken();
   const secret=process.env.BETTER_AUTH_SECRET!;
@@ -118,9 +120,17 @@ test("exhausted fallback buckets bound database work and preserve recipient auth
    assert.equal(missing.status,status);
    assert.equal((await missing.json()).code,code);
   }));
-  // Both routes share the single legacy snapshot, without a token-specific lookup.
-  assert.equal(query.mock.callCount(),1);
-  assert.match(String(query.mock.calls[0].arguments[0]),/UNION ALL/);
+  const assertBoundedRefresh=async()=>{
+   assert.equal(query.mock.callCount(),1);
+   const {calls:[call]}=query.mock;
+   assert.match(String(call.arguments[0]),/FROM recipient_link_admission\s*$/);
+   assert.equal(call.arguments.length,1);
+   const result=await (call.result as unknown as Promise<QueryResult<{bits:Buffer}>>);
+   assert.ok(result.rows.length>0 && result.rows.length<=512);
+   for(const {bits} of result.rows) assert.equal(bits.length,2048+4);
+  };
+  // Both routes share one fixed-width read on a cold worker.
+  await assertBoundedRefresh();
 
   query.mock.resetCalls();
   for(const route of ["sign","complete"] as const) {
@@ -128,6 +138,28 @@ test("exhausted fallback buckets bound database work and preserve recipient auth
    assert.equal(blocked.status,429);
    assert.equal((await blocked.json()).code,"RATE_LIMIT");
   }
+  assert.equal(query.mock.callCount(),0);
+  assert.equal(await countTokenLimits(),tokenLimitsBefore);
+
+  for(const [route,token] of [["sign",legacySigning],["complete",legacyCompletion]] as const) {
+   for(let index=0;index<120;index++) allowUnknownRecipientLink(token,secret);
+   const denied=await requestLink(route,token);
+   assert.equal(denied.status,401);
+   assert.equal((await denied.json()).code,"CODE_REQUIRED");
+  }
+
+  // Refresh once when the summary expires, even while both routes are
+  // rejecting unknown credentials. The fallback counter clock stays fixed.
+  monotonicTime+=60_001;
+  query.mock.resetCalls();
+  await Promise.all((["sign","complete"] as const).map(async route=>{
+   const blocked=await requestLink(route,unknownToken);
+   assert.equal(blocked.status,429);
+   assert.equal((await blocked.json()).code,"RATE_LIMIT");
+  }));
+  await assertBoundedRefresh();
+  query.mock.resetCalls();
+  assert.equal((await requestLink("complete",unknownToken)).status,429);
   assert.equal(query.mock.callCount(),0);
   assert.equal(await countTokenLimits(),tokenLimitsBefore);
 
@@ -148,7 +180,8 @@ test("exhausted fallback buckets bound database work and preserve recipient auth
    const body=await allowed.json();
    if(route==="sign") assert.equal(body.id,signing.e.id);
    else assert.equal(body.outputs.length,3);
-   assert.equal((await pool.query("SELECT count FROM request_limits WHERE key=$1",["token:"+hash(token)])).rows[0].count,2);
+   const expectedCount=token===legacySigning || token===legacyCompletion?3:2;
+   assert.equal((await pool.query("SELECT count FROM request_limits WHERE key=$1",["token:"+hash(token)])).rows[0].count,expectedCount);
   }
 
   await pool.query("UPDATE completion_links SET expires_at=clock_timestamp()-interval '1 second' WHERE token_hash=$1",[hash(legacyCompletion)]);
@@ -156,6 +189,7 @@ test("exhausted fallback buckets bound database work and preserve recipient auth
   assert.equal(expired.status,410);
   assert.equal((await expired.json()).code,"COMPLETION_LINK_INVALID");
  } finally {
+  monotonic.mock.restore();
   now.mock.restore();
   query.mock.restore();
   if(priorProxyTrust!==undefined) process.env.TRUST_PROXY_IP=priorProxyTrust;

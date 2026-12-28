@@ -5,8 +5,8 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import { transaction } from "./db";
 import { fail, AppError } from "./errors";
-import { hash, newRecipientLink, verifier, verifyCode, type RecipientLinkKind } from "./crypto";
-import { admitUnattributedRecipientLink } from "./public-link-admission";
+import { hash, newRecipientLink, recipientLinkDigest, verifier, verifyCode, type RecipientLinkKind } from "./crypto";
+import { resolveUnattributedRecipientLink } from "./public-link-admission";
 import { inspectPdf, flatten } from "./pdf";
 import { draftInput, fieldInside, terminal, CONSENT_TEXT, validateValues, valuesInput, type Field, type Geometry } from "../lib/model";
 import type { ReissueCodeRequirement } from "../lib/ui-types";
@@ -212,7 +212,7 @@ export async function freezeDraft(c:PoolClient,p:Principal,e:Envelope,expiresInD
     await c.query("UPDATE envelopes SET state='sent',sent_at=clock_timestamp(),expires_at=clock_timestamp()+$2*interval '1 day',version=version+1 WHERE id=$1",[e.id,expiresInDays]);
     if(verifiedSignerToken){
       if(rs.length!==1)fail(409,"TEMPLATE_INVALID","A verified start requires one signer.");
-      await c.query("UPDATE recipients SET token_hash=$2 WHERE id=$1",[rs[0].id,hash(verifiedSignerToken)]);
+      await c.query("UPDATE recipients SET token_hash=$2 WHERE id=$1",[rs[0].id,await recipientLinkDigest(c,verifiedSignerToken)]);
     }else{
       for(const r of rs)await queueSigning(c,e,r);
     }
@@ -240,9 +240,9 @@ export async function verificationLinks(p:Principal,envelopeId:string,kind:"sign
     for(const r of rs) {
       if(!r.email.endsWith(".test")) fail(403,"SYNTHETIC_ONLY","Verification links require synthetic .test recipients.");
       if(kind==="sign" && r.status==="signed") continue;
-      const token=newRecipientLink(kind);
-      if(kind==="sign") await c.query("UPDATE recipients SET token_hash=$2 WHERE id=$1",[r.id,hash(token)]);
-      else await c.query("INSERT INTO completion_links(recipient_id,token_hash,expires_at) VALUES($1,$2,clock_timestamp()+interval '7 days')",[r.id,hash(token)]);
+      const token=newRecipientLink(kind),digest=await recipientLinkDigest(c,token);
+      if(kind==="sign") await c.query("UPDATE recipients SET token_hash=$2 WHERE id=$1",[r.id,digest]);
+      else await c.query("INSERT INTO completion_links(recipient_id,token_hash,expires_at) VALUES($1,$2,clock_timestamp()+interval '7 days')",[r.id,digest]);
       links.push({name:r.name,email:r.email,path:`/${kind==="sign"?"sign":"complete"}/${token}`});
     }
     await audit(c,e,p,"verification_links_rotated",{kind,recipientCount:links.length});return {links,warning:"Shown once. Previous signing links revoked. No email has been sent."};
@@ -262,16 +262,16 @@ async function incrementLinkLimit(c:PoolClient,key:string):Promise<number> {
 async function resolvePublicLink<T>(a:Access,kind:RecipientLinkKind,lookup:(c:PoolClient,digest:string)=>Promise<T|undefined>) {
   if(!/^[A-Za-z0-9_-]{43}$/.test(a.token)) fail(404,"LINK_INVALID","This link is invalid or unavailable.");
   const digest=hash(a.token);
-  if(!a.ip && !await admitUnattributedRecipientLink(kind,a.token,digest)) return {digest,record:undefined};
-  const result=await transaction(async c=>{
+  const admit=()=>transaction(async c=>{
     if(a.ip && await incrementLinkLimit(c,"public-link-source:"+hash(a.ip).slice(0,3))>publicLinkLimit) return {blocked:true};
     const record=await lookup(c,digest);
-    if(record===undefined) return {blocked:false};
+    if(record===undefined) return;
     const blocked=await incrementLinkLimit(c,"token:"+digest)>publicLinkLimit;
     return {blocked,record};
   });
-  if(result.blocked) fail(429,"RATE_LIMIT","Too many requests. Wait one minute before trying again.");
-  return {digest,record:result.record};
+  const result=a.ip?await admit():await resolveUnattributedRecipientLink(kind,a.token,digest,admit);
+  if(result?.blocked) fail(429,"RATE_LIMIT","Too many requests. Wait one minute before trying again.");
+  return {digest,record:result?.record};
 }
 // Call with the recipient row locked and commit any failed attempt before returning the denial.
 async function checkRecipientCode(c:PoolClient,e:Envelope,r:Pick<Recipient,"id"|"access_verifier"|"attempts">,a:Access,completion=false) {
