@@ -8,7 +8,7 @@ import { hash,newToken } from "./crypto";
 import { fail } from "./errors";
 import { renderEmail } from "./email-template";
 import { authConfiguration } from "./auth";
-import { providerSend } from "./managed-mail";
+import { mailConfigured, providerSend } from "./managed-mail";
 import { publicVerificationKind, publicVerificationPerTick } from "./public-verification-mail";
 export { mailConfigured, providerSend } from "./managed-mail";
 
@@ -33,6 +33,19 @@ export async function queueSigning(c:PoolClient,e:any,r:any,kind='signing_reques
  const actionUrl=`${publicOrigin()}/sign/${token}`;
  await queueMail(c,{companyId:e.company_id,envelopeId:e.id,recipientId:r.id,kind,key:`${kind}:${e.id}:${r.id}:${suffix}`,
    email:r.email,subject:`Signature requested: ${e.title}`,text:`Review and sign ${e.title}: ${actionUrl}`,actionUrl,tokenHash:digest});
+}
+export type MailProblem={id:string;recipient_id:string;envelope_id:string;status:'failed'|'uncertain'};
+// People still asked to sign whose newest signing email failed or may not have arrived. An email that is
+// still being tried is not a problem yet, and without a mail service nobody expects one.
+export async function mailProblems(c:PoolClient,companyId:string,envelopeId:string|null=null):Promise<MailProblem[]> {
+ if(!mailConfigured())return [];
+ return (await c.query(`SELECT id,recipient_id,envelope_id,status FROM (
+   SELECT DISTINCT ON (j.recipient_id) j.id,j.recipient_id,j.envelope_id,j.status
+   FROM delivery_jobs j JOIN recipients r ON r.id=j.recipient_id JOIN envelopes e ON e.id=j.envelope_id
+   WHERE j.company_id=$1 AND ($2::uuid IS NULL OR j.envelope_id=$2) AND j.kind IN ('signing_request','link_reissue','reminder')
+     AND j.status<>'cancelled' AND r.status NOT IN ('signed','declined') AND e.state IN ('sent','viewed','part-signed')
+   ORDER BY j.recipient_id,j.created_at DESC,j.id
+ ) newest WHERE status IN ('failed','uncertain')`,[companyId,envelopeId])).rows;
 }
 export async function queueCompletionCopy(c:PoolClient,e:{id:string;company_id:string;title:string},initial:boolean) {
  const token=newToken(),digest=hash(token);

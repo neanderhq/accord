@@ -10,7 +10,7 @@ import { hash,newToken,verifier } from './crypto';
 import { fail } from './errors';
 import { recipientInput,type Field } from '../lib/model';
 import { parseCsv,csvRow } from '../lib/csv';
-import { queueMail,queueSigning,seal,unseal,publicOrigin,safeWebhookUrl,mailConfigured } from './automation';
+import { mailProblems,queueMail,queueSigning,seal,unseal,publicOrigin,safeWebhookUrl,mailConfigured } from './automation';
 import { checkPublicVerificationCapacity, publicVerificationKind } from './public-verification-mail';
 const uid=z.uuid(),role=z.enum(['admin','sender','read-only']);
 const email=z.email().max(200).transform(v=>v.toLowerCase()).refine(v=>process.env.NODE_ENV==='production'||v.endsWith('.test'),'Use synthetic .test addresses in development');
@@ -167,18 +167,34 @@ export async function useTemplate(p:Principal,input:unknown){const v=z.object({t
 export async function shareTemplate(p:Principal,input:unknown){const v=z.object({templateId:uid,userId:z.string().min(1).max(100),remove:z.boolean().default(false)}).parse(input);return transaction(async c=>{const t=await templateAccess(c,p,v.templateId,true);if(!(await c.query('SELECT 1 FROM memberships WHERE company_id=$1 AND user_id=$2 AND active=true FOR SHARE',[p.companyId,v.userId])).rowCount)fail(403,'MEMBERSHIP_REQUIRED','Share only with active colleagues.');if(v.remove)await c.query('DELETE FROM template_shares WHERE template_id=$1 AND user_id=$2',[t.id,v.userId]);else await c.query('INSERT INTO template_shares(template_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[t.id,v.userId]);await audit(c,{company_id:p.companyId},p,'template_shared',{templateId:t.id,userId:v.userId,removed:v.remove});return {shared:!v.remove};});}
 export async function reissueEnvelope(p:Principal,input:unknown){const v=z.object({envelopeId:uid,reason:z.string().trim().min(3).max(500)}).parse(input);return transaction(async c=>{const e=await envelope(c,p,v.envelopeId,true);if(!['voided','declined','expired'].includes(e.state))fail(409,'VOID_FIRST','Void the active envelope with a reason before creating a replacement. Completed envelopes remain immutable.');const docs=(await c.query('SELECT id FROM documents WHERE envelope_id=$1 ORDER BY created_at,id',[e.id])).rows,rs=(await c.query('SELECT * FROM recipients WHERE envelope_id=$1 ORDER BY routing_order',[e.id])).rows;await c.query('UPDATE recipients SET token_hash=NULL WHERE envelope_id=$1 AND status<>\'signed\'',[e.id]);const next=await copyDraft(c,p,e.id,e.title,{documents:docs.map(d=>d.id),fields:e.fields,routing:e.routing},rs.map(r=>({roleId:r.id,name:r.name,email:r.email,order:r.routing_order})),e.id);await audit(c,e,p,'envelope_reissued',{replacementId:next.id,reason:v.reason});await audit(c,{company_id:p.companyId,id:next.id},p,'predecessor_linked',{predecessorId:e.id,reason:v.reason});return next;});}
 export async function rotateRecipient(p:Principal,input:unknown){const v=z.object({envelopeId:uid,recipientId:uid,reason:z.string().trim().min(3).max(500)}).parse(input);return transaction(async c=>{const e=await envelope(c,p,v.envelopeId,true);if(!['sent','viewed','part-signed'].includes(e.state))fail(409,'SIGNING_CLOSED','Signing is closed.');const r=(await c.query('SELECT * FROM recipients WHERE id=$1 AND envelope_id=$2 FOR UPDATE',[v.recipientId,e.id])).rows[0];if(!r||['signed','declined'].includes(r.status))fail(409,'RECIPIENT_UNAVAILABLE','Recipient is unavailable for link reissue.');if(r.attempts>=5)fail(409,'CODE_LOCKED','Void and reissue the envelope to change a locked access code.');await queueSigning(c,e,r,'link_reissue',randomUUID());await audit(c,e,p,'recipient_link_reissued',{recipientId:r.id,reason:v.reason});return {queued:true};});}
-// With email off nobody receives their link, so the people who manage the envelope pass it on themselves.
-export async function signingLink(p:Principal,input:unknown){const v=z.object({envelopeId:uid,recipientId:uid}).parse(input);return transaction(async c=>{
- const e=await envelope(c,p,v.envelopeId,true);
- if(mailConfigured())fail(409,'EMAIL_ON','Signing links are sent by email. Use Reissue this link if a recipient lost theirs.');
+async function signingRecipient(c:PoolClient,e:{id:string;company_id:string;state:string},recipientId:string){
  if(!['sent','viewed','part-signed'].includes(e.state))fail(409,'SIGNING_CLOSED','Signing is closed.');
- const r=(await c.query('SELECT id,status,token_hash FROM recipients WHERE id=$1 AND envelope_id=$2 FOR UPDATE',[v.recipientId,e.id])).rows[0];
+ const r=(await c.query('SELECT id,status,token_hash,attempts FROM recipients WHERE id=$1 AND envelope_id=$2 FOR UPDATE',[recipientId,e.id])).rows[0];
  if(!r||['signed','declined'].includes(r.status))fail(409,'RECIPIENT_UNAVAILABLE','This recipient has already answered.');
- const jobs=(await c.query("SELECT payload FROM delivery_jobs WHERE envelope_id=$1 AND recipient_id=$2 AND kind IN ('signing_request','link_reissue') ORDER BY created_at DESC,id",[e.id,r.id])).rows;
- const current=jobs.map(j=>unseal<{actionUrl?:string;tokenHash?:string}>(j.payload)).find(j=>j.tokenHash===r.token_hash);
+ return {r,problem:(await mailProblems(c,e.company_id,e.id)).find(v=>v.recipient_id===r.id)};
+}
+async function currentSigningMail(c:PoolClient,envelopeId:string,r:{id:string;token_hash:string}){
+ const jobs=(await c.query("SELECT payload FROM delivery_jobs WHERE envelope_id=$1 AND recipient_id=$2 AND kind IN ('signing_request','link_reissue') ORDER BY created_at DESC,id",[envelopeId,r.id])).rows;
+ const current=jobs.map(j=>unseal<Parameters<typeof queueMail>[1]>(j.payload)).find(j=>j.tokenHash===r.token_hash);
  if(!current?.actionUrl)fail(409,'LINK_UNAVAILABLE','This link can’t be read any more. Choose Reissue this link, then copy it.');
+ return {...current,actionUrl:current.actionUrl};
+}
+// Without a delivered email nobody receives their link, so the people who manage the envelope pass it on themselves.
+export async function signingLink(p:Principal,input:unknown){const v=z.object({envelopeId:uid,recipientId:uid}).parse(input);return transaction(async c=>{
+ const e=await envelope(c,p,v.envelopeId,true),{r,problem}=await signingRecipient(c,e,v.recipientId);
+ if(mailConfigured()&&!problem)fail(409,'EMAIL_ON','Signing links are sent by email. Use Reissue this link if a recipient lost theirs.');
+ const {actionUrl}=await currentSigningMail(c,e.id,r);
  await audit(c,e,p,'signing_link_copied',{recipientId:r.id});
- return {url:current.actionUrl};
+ return {url:actionUrl};
+});}
+// Only ever on a person's request. The same link goes out, so an earlier email that arrives after all still works.
+export async function sendAgain(p:Principal,input:unknown){const v=z.object({envelopeId:uid,recipientId:uid}).parse(input);return transaction(async c=>{
+ const e=await envelope(c,p,v.envelopeId,true),{r,problem}=await signingRecipient(c,e,v.recipientId);
+ if(!problem)fail(409,'EMAIL_ON_ITS_WAY','This email was sent or is still being sent. Reload the envelope to see the latest.');
+ if(r.attempts>=5)fail(409,'CODE_LOCKED','Void and reissue the envelope to change a locked access code.');
+ await queueMail(c,{...await currentSigningMail(c,e.id,r),kind:'signing_request',key:`again:${problem.id}`});
+ await audit(c,e,p,'signing_email_queued_again',{recipientId:r.id});
+ return {queued:true};
 });}
 export async function manualReminder(p:Principal,input:unknown){const v=z.object({envelopeId:uid,recipientId:uid}).parse(input);return transaction(async c=>{const e=await envelope(c,p,v.envelopeId,true);if(!['sent','viewed','part-signed'].includes(e.state))fail(409,'SIGNING_CLOSED','This envelope is no longer eligible for reminders.');const r=(await c.query('SELECT * FROM recipients WHERE envelope_id=$1 AND id=$2',[e.id,v.recipientId])).rows[0];if(!r||['signed','declined'].includes(r.status))fail(409,'RECIPIENT_UNAVAILABLE','Recipient cannot receive a reminder.');const j=(await c.query("SELECT * FROM delivery_jobs WHERE envelope_id=$1 AND recipient_id=$2 AND kind IN ('signing_request','link_reissue') ORDER BY created_at DESC LIMIT 1",[e.id,r.id])).rows[0];if(!j)fail(409,'LINK_UNAVAILABLE','Reissue this recipient link first.');const payload=unseal(j.payload),key=`manual:${r.id}:${Math.floor(Date.now()/3600000)}`;if((await c.query('SELECT 1 FROM delivery_jobs WHERE event_key=$1',[key])).rowCount)fail(429,'REMINDER_RATE_LIMITED','A reminder was already queued for this recipient within the current hour. Try again later.');await queueMail(c,{...payload,subject:`Reminder: ${String(payload.subject).replace(/^Reminder: /,'')}`,kind:'reminder',key});await audit(c,e,p,'reminder_queued',{recipientId:r.id});return {queued:true};});}
 export async function lifecycle(p:Principal,input:unknown){const v=z.object({envelopeId:uid,action:z.enum(['archive','restore','delete','schedule']),reason:z.string().trim().max(500).default(''),reminderDays:z.number().int().min(0).max(30).optional(),retentionDays:z.number().int().min(1).max(3650).optional()}).parse(input);return transaction(async c=>{const e=await envelope(c,p,v.envelopeId,true);if(v.action==='delete'){await admin(c,p);if(v.reason.length<3)fail(400,'REASON_REQUIRED','A deletion reason is required.');if(!['completed','declined','expired','voided','draft'].includes(e.state))fail(409,'VOID_FIRST','Void an active envelope before deletion.');}if(v.action==='archive'&&!['completed','declined','expired','voided'].includes(e.state))fail(409,'ACTIVE_ENVELOPE','Archive only terminal envelopes.');await c.query('INSERT INTO envelope_lifecycle(envelope_id) VALUES($1) ON CONFLICT DO NOTHING',[e.id]);if(v.action==='schedule')await c.query("UPDATE envelope_lifecycle SET reminder_days=coalesce($2,reminder_days),retention_at=CASE WHEN $3::int IS NULL THEN retention_at ELSE clock_timestamp()+$3*interval '1 day' END WHERE envelope_id=$1",[e.id,v.reminderDays??null,v.retentionDays??null]);else if(v.action==='restore'){

@@ -911,3 +911,15 @@ select#bulk-template:not([multiple]):not([size]):dir(rtl) { background-position:
 }
 /* Blue text needs a lighter blue on dark. */
 .text-primary{color:var(--link)}
+/* Signing emails that did not arrive, on the envelope and in the list */
+.mail-problems{display:grid;gap:8px;margin-bottom:20px}
+.mail-problems li{display:flex;gap:12px;padding:14px;border:1px solid var(--border);border-radius:8px;background:var(--card);font-size:14px}
+.mail-problems li[data-problem=failed]{border-color:color-mix(in srgb,var(--red-text) 40%,transparent)}
+.mail-problems li>svg{flex:none;width:18px;height:18px;margin-top:2px;color:var(--muted-foreground)}
+.mail-problems li[data-problem=failed]>svg{color:var(--red-text)}
+.mail-problems li>div{min-width:0;flex:1;overflow-wrap:anywhere}
+.envelope-drawer .mail-problems{margin:20px 28px 0}
+.mail-problem-address{font-size:12px;color:var(--muted-foreground)}
+.mail-problem-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.status:has(+.mail-problem-label){margin-right:4px}
+@media(max-width:900px){.envelope-drawer .mail-problems{margin:16px 16px 0}}
