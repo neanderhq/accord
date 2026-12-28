@@ -126,24 +126,20 @@ async function links(browserContext, envelope) {
 }
 
 async function consent(page) {
-  await expectText(page, "Electronic consent");
-  if (await page.getByRole("button", { name: "Confirm consent" }).isVisible().catch(() => false)) {
-    const agreement = page.getByRole("checkbox", { name: "I agree to the electronic consent above." });
-    const confirmation = page.getByRole("button", { name: "Confirm consent" });
-    await agreement.check();
-    if (!await confirmation.isEnabled()) throw new Error("Consent confirmation did not activate after checking the agreement");
-    await confirmation.press("Enter");
-    await expectText(page, "Consent recorded");
-  }
+  await page.locator(".document-page[data-drawn]").first().waitFor({ timeout: TIMEOUT });
+  if (!await page.locator("#electronic-consent").isVisible()) return;
+  await page.getByRole("checkbox", { name: "I agree to use electronic records and signatures" }).check();
+  await page.getByRole("button", { name: "Continue", exact: true }).press("Enter");
+  await page.locator(".signing-page[data-agreed]").waitFor({ timeout: TIMEOUT });
 }
 
 async function accessGate(page, code) {
-  await page.locator('#access-code').or(page.getByText('Your assigned fields')).first().waitFor({ state: 'visible', timeout: TIMEOUT });
+  await page.locator('#access-code').or(page.locator('.signing-page')).first().waitFor({ state: 'visible', timeout: TIMEOUT });
   if (!await page.locator("#access-code").isVisible().catch(() => false)) return;
   if (!code) throw new Error('A signing access code is required for this fixture');
   await page.fill("#access-code", code);
   await page.getByRole("button", { name: /check access/i }).click();
-  await expectText(page, "Your assigned fields");
+  await page.locator(".signing-page").waitFor({ timeout: TIMEOUT });
 }
 
 async function openRecipient(browserContext, path, code) {
@@ -155,21 +151,40 @@ async function openRecipient(browserContext, path, code) {
 }
 
 
-async function fillTyped(page, name = "Avery Morgan") {
+const fieldId = () => document.activeElement?.id ?? "";
+
+/** Goes where "Next field" leads until nothing is left; `makeSignature` fills in the dialog the first time. */
+async function fillWith(page, makeSignature) {
   await consent(page);
-  for (const input of await page.locator("fieldset input[id^='value-']").all()) {
-    const id = await input.getAttribute("id");
-    const label = await page.locator(`label[for='${id}']`).innerText();
-    const type = label.split("·")[0].trim().toLowerCase();
-    await input.fill(type.startsWith("date") ? new Date().toISOString().slice(0, 10) : type.startsWith("initials") ? name.slice(0, 2).toUpperCase() : name);
+  const next = page.getByRole("button", { name: "Next field" });
+  for (let turn = 0; turn < 40 && await next.or(page.getByRole("button", { name: "Show document" })).count(); turn++) {
+    if (!await next.count()) { await page.getByRole("button", { name: "Show document" }).click(); await page.waitForTimeout(500); continue; }
+    await next.click();
+    await page.waitForFunction(() => document.activeElement?.id.startsWith("field-") || document.activeElement?.classList.contains("document"));
+    const field = page.locator(`[id="${await page.evaluate(fieldId)}"]`);
+    await page.waitForTimeout(500);
+    const type = await field.evaluate(node => node.closest(".sign-box")?.dataset.type ?? "");
+    if (type === "text" || type === "name") await field.fill("Synthetic answer");
+    else if (type) {
+      await field.click();
+      if (await page.getByRole("dialog").count()) await makeSignature(page.getByRole("dialog"));
+    }
   }
-  for (const checkbox of await page.locator("fieldset [role='checkbox'][id^='value-']").all()) await checkbox.check();
+  await page.getByRole("button", { name: "Finish", exact: true }).waitFor({ timeout: TIMEOUT });
 }
 
-async function drawSignature(page, fieldId, checkClear = true) {
-  const canvas = page.locator(`#value-${fieldId}`).locator("..").locator("canvas");
+async function fillTyped(page, name = "Avery Morgan") {
+  await fillWith(page, async dialog => {
+    if (await dialog.getByLabel("Full name").count()) await dialog.getByLabel("Full name").fill(name);
+    await dialog.getByRole("button", { name: /^Use th/ }).click();
+    await dialog.waitFor({ state: "hidden" });
+  });
+}
+
+async function drawIn(page, canvas, checkClear = true) {
+  await canvas.scrollIntoViewIfNeeded();
   const box = await canvas.boundingBox();
-  if (!box) throw new Error(`Drawing canvas not found for ${fieldId}`);
+  if (!box) throw new Error("Drawing canvas not found");
   await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.25);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.65, { steps: 6 });
@@ -182,27 +197,24 @@ async function drawSignature(page, fieldId, checkClear = true) {
   });
   if (!visibleEnd) throw new Error("Drawing preview does not show the end of the signature stroke");
   if (checkClear) {
-    await canvas.locator("..").getByRole("button", { name: "Clear drawing" }).click();
+    await canvas.locator("..").getByRole("button", { name: "Clear" }).click();
     const hasInk = await canvas.evaluate(element => Array.from(element.getContext("2d").getImageData(0, 0, element.width, element.height).data).some((value, index) => index % 4 === 3 && value > 0));
-    if (hasInk) throw new Error("Clear drawing left ink in the signature preview");
-    await drawSignature(page, fieldId, false);
+    if (hasInk) throw new Error("Clear left ink in the signature preview");
+    await drawIn(page, canvas, false);
   }
 }
 
-async function fillDrawn(page, name = "Jordan Lee") {
-  await consent(page);
-  for (const input of await page.locator("fieldset input[id^='value-']").all()) {
-    const id = await input.getAttribute("id");
-    const label = await page.locator(`label[for='${id}']`).innerText();
-    const type = label.split("·")[0].trim().toLowerCase();
-    if (type.startsWith("signature") || type.startsWith("initials")) await drawSignature(page, id.replace("value-", ""));
-    else await input.fill(type.startsWith("date") ? new Date().toISOString().slice(0, 10) : name);
-  }
+async function fillDrawn(page) {
+  await fillWith(page, async dialog => {
+    await dialog.getByRole("tab", { name: "Draw" }).click();
+    for (const canvas of await dialog.locator("canvas").all()) await drawIn(page, canvas);
+    await dialog.getByRole("button", { name: /^Use th/ }).click();
+    await dialog.waitFor({ state: "hidden" });
+  });
 }
 
 async function submitSigning(page) {
-  await page.getByRole("button", { name: "Review & submit signature" }).click();
-  await page.getByRole("button", { name: "Confirm & sign" }).click();
+  await page.getByRole("button", { name: "Finish", exact: true }).click();
   await page.getByText(/Your signature is recorded/i).first().waitFor({ timeout: TIMEOUT });
 }
 
@@ -383,12 +395,9 @@ await scenario("D12", "Avery types all assigned fields", async () => {
   const page = await openRecipient(value, recipient.path, "Avery-code-123");
   await expectText(page, "Avery Morgan");
   await consent(page);
-  await page.getByRole("button", { name: "Review & submit signature" }).click();
-  await page.getByText("Complete all required fields").waitFor({ timeout: TIMEOUT });
+  if (await page.getByRole("button", { name: "Finish", exact: true }).count()) throw new Error("Finish is offered while required fields are empty");
   await fillTyped(page, "Avery Morgan");
-  await page.getByRole("button", { name: "Review & submit signature" }).click();
-  await page.getByRole("button", { name: "Confirm & sign" }).click();
-  await expectText(page, "Your signature is recorded");
+  await submitSigning(page);
   await shot(page, "D12");
   state.averyContext = value;
   state.averyPage = page;
@@ -452,7 +461,7 @@ await scenario("D17", "Sequential access code and routing order", async () => {
   await expectText(averyPage, "Access code");
   await averyPage.fill("#access-code", "Avery-code-123");
   await averyPage.getByRole("button", { name: /check access/i }).click();
-  await expectText(averyPage, "Your assigned fields");
+  await averyPage.locator(".signing-page").waitFor({ timeout: TIMEOUT });
   await fillTyped(averyPage, "Avery Morgan");
   await submitSigning(averyPage);
   const jordan = await newContext();
@@ -476,8 +485,8 @@ await scenario("D18", "Decline with reason", async () => {
   await consent(page);
   await page.getByRole("button", { name: "Decline to sign" }).click();
   await page.fill("#decline-reason", "QA decline reason");
-  await page.getByRole("button", { name: "Confirm decline" }).click();
-  await expectText(page, "Declined");
+  await page.getByRole("button", { name: "Decline", exact: true }).click();
+  await expectText(page, "You declined to sign");
   const updated = await envelopeByTitle(sender, "QA browser decline");
   if (updated.state !== "declined" || updated.reason !== "QA decline reason") throw new Error(`Decline state/reason invalid (${updated.state})`);
 });
@@ -701,7 +710,7 @@ await scenario("K2", "Composer review traps focus and restores the trigger on Es
   await dialog.waitFor({state:"hidden"});
   await page.waitForFunction(() => document.activeElement?.textContent?.includes("Review & freeze for signing"));
 });
-await scenario("K3", "Signer validation focuses and describes the first missing field", async () => {
+await scenario("K3", "The signing page leads to the first missing field and offers Finish only at the end", async () => {
   const page = sender.page;
   const fixture = await envelopeByTitle(sender, "QA walkthrough spare draft 1");
   if (fixture.state === "draft") await freeze(page, fixture);
@@ -711,17 +720,12 @@ await scenario("K3", "Signer validation focuses and describes the first missing 
     const recipient = await openRecipient(context, link.path);
     await consent(recipient);
     await fits(recipient);
-    const review = recipient.getByRole("button", {name:"Review & submit signature"});
-    await review.focus();
+    if (await recipient.getByRole("button", { name: "Finish", exact: true }).count()) throw new Error("Finish is offered while required fields are empty");
+    await recipient.getByRole("button", { name: "Next field" }).focus();
     await recipient.keyboard.press("Enter");
-    await expectText(recipient, "Complete all required fields");
-    await shot(recipient, "mobile-required-field-error");
-    const active = recipient.locator(":focus");
-    const activeId = await active.getAttribute("id");
-    if (!activeId?.startsWith("value-")) throw new Error("Required-field error did not focus a signing control");
-    const errorId = await active.getAttribute("aria-describedby");
-    if (await active.getAttribute("aria-invalid") !== "true" || !errorId) throw new Error("Required-field error was not associated with the control");
-    if (!(await recipient.locator("#" + errorId).innerText()).includes("Complete all required fields")) throw new Error("The associated error does not describe the missing value");
+    await recipient.waitForFunction(() => document.activeElement?.id.startsWith("field-"));
+    await shot(recipient, "mobile-next-field");
+    if (await recipient.locator(":focus").evaluate(node => node.closest("[data-next]") === null)) throw new Error("The focused field is not marked as the next one");
     await fillTyped(recipient);
     await submitSigning(recipient);
   } finally { await context.close(); }

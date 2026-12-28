@@ -13,8 +13,10 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import postcss from "postcss";
 import { XMLParser } from "fast-xml-parser";
 import { PDFDocument, PDFName, PDFString, degrees, PDFArray, PDFRawStream, decodePDFRawStream } from "pdf-lib";
-import { fieldInput, recipientInput, draftInput, fieldInside, validateValues, valuesInput, type Field } from "../lib/model";
+import { fieldInput, recipientInput, draftInput, fieldInside, isTodaySomewhere, validateValues, valuesInput, type Field } from "../lib/model";
 import { DRAW_PREFIX, parseDrawing } from "../lib/drawing";
+import { placeOnPage,pageSize } from "../lib/page-place";
+import { answerFrom,inReadingOrder,initialsOf,openFields,type Answers } from "../lib/signing";
 import { hash, verifier, verifyCode, newToken } from "../server/crypto";
 import { inspectPdf, flatten, syntheticPdf, textPlacement, MAX_BYTES } from "../server/pdf";
 import { boundedBody, body, sameOrigin, file, handled } from "../server/http";
@@ -23,7 +25,7 @@ import { returnPath,signedInDestination } from "../lib/login-return";
 import { api,readFile,request } from "../lib/client-api";
 import { managedSignInError } from "../lib/managed-auth-client";
 import { envelopeStep,envelopeTab,listFilters,noFilters,openEnvelope,withEnvelope,withEnvelopeStep,withEnvelopeTab,withFilters } from "../lib/envelope-address";
-import { formatCalendarDay,formatMinute,formatMinuteUtc,formatSecondUtc,parseCalendarDay } from "../lib/dates";
+import { dayNow,formatCalendarDay,formatMinute,formatMinuteUtc,formatSecondUtc,parseCalendarDay } from "../lib/dates";
 import { counted } from "../lib/utils";
 import { accountMessage, ORIGIN_MESSAGE, recoveryMessage, RequestTimeout, signInMessage, withLoginTimeout } from "../lib/login-feedback";
 import { originTrusted, trustedOrigins } from "../server/origins";
@@ -1341,4 +1343,37 @@ test("native scheduling creates, keeps and retargets the one project job",async(
   assert.deepEqual(JSON.parse(commands[1].input.Target.Input),{authorization:process.env.ACCORD_JOB_SECRET});
   assert.equal(commands[4].input.Target.Arn,process.env.ACCORD_JOB_FUNCTION_ARN);
  }finally{for(const name of Object.keys(process.env))if(!(name in old))delete process.env[name];Object.assign(process.env,old);}
+});
+test("a field sits on the shown page where the PDF reader puts it, for every rotation",async()=>{
+ const { getDocument }=await import("pdfjs-dist/legacy/build/pdf.mjs"),field={x:70,y:120,width:150,height:36};
+ for(const rotation of [0,90,180,270]){
+  const file=await PDFDocument.create(),page=file.addPage([600,800]);page.setCropBox(20,30,560,700);page.setRotation(degrees(rotation));
+  const opened=await getDocument({data:await file.save()}).promise,viewport=(await opened.getPage(1)).getViewport({scale:1}),size=pageSize({x:20,y:30,width:560,height:700,rotation});
+  assert.deepEqual([size.width,size.height],[viewport.width,viewport.height]);
+  const [a,b]=viewport.convertToViewportPoint(field.x,field.y),[c,d]=viewport.convertToViewportPoint(field.x+field.width,field.y+field.height),place=placeOnPage(field,{x:20,y:30,width:560,height:700,rotation});
+  for(const [seen,wanted] of [[place.left*size.width,Math.min(a,c)],[place.top*size.height,Math.min(b,d)],[place.width*size.width,Math.abs(a-c)],[place.height*size.height,Math.abs(b-d)]])assert.ok(Math.abs(seen-wanted)<.01,`${rotation}: ${seen} instead of ${wanted}`);
+  await opened.loadingTask.destroy();
+ }
+});
+test("fields are filled in from top to bottom, and only what blocks the signature is open",()=>{
+ const page={x:0,y:0,width:600,height:800,rotation:0},field=(id:string,type:Field["type"],documentId:string,at:number,x:number,y:number,required=true):Field=>({id,type,documentId,recipientId:"r",page:at,x,y,width:100,height:20,required});
+ const fields=[field("d","text","two",0,10,700),field("c","text","one",1,10,700,false),field("b","text","one",0,300,500),field("a","checkbox","one",0,10,500)],order=inReadingOrder(fields,[{id:"one",name:"1",geometry:[page,page]},{id:"two",name:"2",geometry:[page]}]);
+ assert.deepEqual(order.map(item=>item.id),["a","b","c","d"]);
+ const open=(answers:Answers)=>openFields(order,answers,()=>0).map(item=>item.id);
+ assert.deepEqual(open({}),["a","b","d"]);assert.deepEqual(open({a:true,b:"  ",d:"Words"}),["b"]);assert.deepEqual(open({a:true,b:"Words",c:"long ".repeat(90),d:"Łódź"}),["c","d"]);
+});
+test("initials come from the name and one drawing fits every field",()=>{
+ assert.equal(initialsOf("  avery  jo morgan "),"AJM");assert.equal(initialsOf(""),"");
+ const strokes=[Array.from({length:900},(_,index)=>[100+index/9,60+(index%50)] as [number,number])],field=(width:number,height:number):Field=>({id:"f",documentId:"d",recipientId:"r",type:"signature",page:0,x:0,y:0,width,height,required:true});
+ for(const [width,height] of [[180,40],[40,90],[20,12]]){
+  const points=parseDrawing(answerFrom({strokes},field(width,height))).flat(),xs=points.map(([x])=>x*width),ys=points.map(([,y])=>y*height),wide=Math.max(...xs)-Math.min(...xs),high=Math.max(...ys)-Math.min(...ys);
+  assert.ok(points.length<=300);assert.ok(Math.abs(wide/high-100/49)<.15,`${width}x${height}: ${wide/high}`);
+ }
+ const turned=parseDrawing(answerFrom({strokes},field(40,180),90)).flat(),xs=turned.map(([x])=>x);assert.ok(Math.max(...xs)-Math.min(...xs)>.3,"a turned page uses the box as it is read");
+});
+test("the signing day follows the server's clock in the signer's time zone",()=>{
+ const device=Date.parse("2026-01-01T10:00:00Z"),server=Date.parse("2026-12-28T22:30:00Z"),ahead=server-device;
+ assert.equal(dayNow(ahead,"UTC",device),"2026-12-28");assert.equal(dayNow(ahead,"Asia/Tokyo",device),"2026-12-29");assert.equal(dayNow(ahead,"Pacific/Honolulu",device),"2026-12-28");
+ const now=new Date(server);for(const [day,fine] of [["2026-12-27",false],["2026-12-28",true],["2026-12-29",true],["2026-12-30",false]] as const)assert.equal(isTodaySomewhere(day,now),fine,day);
+ assert.equal(isTodaySomewhere("2026-12-27",new Date("2026-12-28T11:00:00Z")),true);
 });

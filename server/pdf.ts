@@ -3,6 +3,7 @@ import { isDrawing,parseDrawing } from "../lib/drawing";
 import { hash } from "./crypto";
 import { AppError } from "./errors";
 import { fitText } from "../lib/field-text";
+import { formatCalendarDay } from "../lib/dates";
 import { PDF_COPY, type Field } from "../lib/model";
 import { tidyPages } from "./pdf-pages";
 import { readPdf } from "./pdf-read";
@@ -77,7 +78,7 @@ export async function flatten(bytes: Uint8Array, fields: Field[], values: Record
       for(const stroke of parseDrawing(v))for(let i=1;i<stroke.length;i++)page.drawLine({start:placement.point(stroke[i-1][0]*placement.width,stroke[i-1][1]*placement.height),end:placement.point(stroke[i][0]*placement.width,stroke[i][1]*placement.height),thickness:1.5,color:rgb(.08,.14,.23)});
       continue;
     }
-    const text=v === true ? "X" : String(v);
+    const text=v === true ? "X" : f.type === "date" ? formatCalendarDay(String(v)) : String(v);
     const rotation=((page.getRotation().angle%360)+360)%360;
     const placement=textPlacement(f,rotation);
     if(f.type==="text"||f.type==="name") {

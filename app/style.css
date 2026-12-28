@@ -401,7 +401,7 @@ html body { background: var(--background); color: var(--foreground); }
 .preview-empty{display:grid;place-content:center;gap:12px;text-align:center;background:var(--sidebar);min-height:500px;color:var(--muted-foreground);border:1px dashed var(--border);border-radius:14px;padding:24px;font-size:14px}
 .preview-empty svg{margin:auto}
 .pdf-frame{border:1px solid var(--border);background:var(--muted);padding:12px;overflow:hidden;border-radius:8px}.pdf-canvas{position:relative;background:white}.dark .pdf-canvas:not([data-paper]){background:none}.pdf-canvas canvas{width:100%;height:auto;display:block}.pdf-field{position:absolute;background:color-mix(in srgb,var(--brand-accent) 22%,transparent);border:1px solid currentColor;color:var(--foreground);text-align:left;font-size:12px;overflow:visible;min-width:0;line-height:1;padding:2px}.pdf-field.selected{outline:2px solid currentColor;outline-offset:2px;background:color-mix(in srgb,var(--brand-accent) 40%,transparent)}.resize-handle{position:absolute;right:-8px;top:-8px;height:24px;width:24px;display:grid;place-items:center;background:var(--primary);color:var(--primary-foreground);border-radius:4px;cursor:nesw-resize;touch-action:none}.pdf-loading{padding:20px;color:var(--muted-foreground)}.recipient-editor{padding:16px;border:1px solid var(--border);border-radius:8px;display:grid;gap:9px}.recipient-editor legend{padding:0 5px;font-size:12px;font-weight:600}.document-list{display:grid;gap:8px}.document-list li{border-bottom:1px solid var(--border);padding:8px 0;min-width:0}.document-list button{display:block;text-align:left;font-weight:500}.document-list small{display:block;color:var(--muted-foreground);font-weight:400}.document-list code,.download-row code{display:block;overflow-wrap:anywhere;font-size:12px;color:var(--muted-foreground);margin-top:8px}.upload-box{border:1px dashed var(--input);padding:20px;border-radius:8px;display:grid;gap:12px}.upload-box svg{color:var(--link)}.upload-box p{font-size:12px;color:var(--muted-foreground)}.back-link{display:flex;align-items:center;gap:8px;color:var(--muted-foreground);font-size:12px;margin-bottom:24px}.notice{padding:14px;margin-bottom:20px;border:1px solid var(--border);border-radius:8px;background:var(--muted)}.audit-list{display:grid;gap:10px;font-size:12px}.audit-list li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;border-bottom:1px solid var(--border);padding-bottom:10px;overflow-wrap:anywhere}.audit-list span{color:var(--muted-foreground)}.download-row{display:grid;gap:8px;border:1px solid var(--border);border-radius:8px;padding:18px}.download-row button{justify-self:start}
-.setup-page{max-width:1150px;margin:auto;padding:40px 24px}.setup-steps{list-style:decimal;padding-left:20px;display:grid;gap:20px;line-height:1.8}.setup-steps code{overflow-wrap:anywhere;font-size:12px}.signing-header{padding:22px 32px;border-top:4px solid var(--brand-accent);border-bottom:1px solid var(--border);display:flex;justify-content:space-between;gap:16px;align-items:center}.signing-layout{min-height:100vh;background:var(--sidebar)}.dark .signing-layout{background:var(--background)}.signing-content{max-width:1320px;margin:auto;padding:40px 28px 70px}.signing-content h1{font-size:24px;line-height:32px;letter-spacing:-.025em}.signing-grid{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(300px,1fr);gap:28px;align-items:start}.signing-grid>section{min-width:0}.sign-field{display:grid;gap:9px;border-left:2px solid var(--border);padding-left:12px}.sign-field.active{border-left-color:var(--primary)}.typed-signature{font-family:Georgia,serif;font-style:italic;font-size:20px}.team-row{display:grid;grid-template-columns:minmax(0,1fr) 170px 150px;gap:16px;align-items:center;padding:20px 0;border-top:1px solid var(--border)}.team-row p{font-size:12px;color:var(--muted-foreground)}.drawing-pad{display:grid;gap:8px}.drawing-pad canvas{width:100%;max-width:640px;height:180px;border:1px dashed var(--input);border-radius:8px;background:var(--background);touch-action:none}.drawing-actions{display:flex;justify-content:space-between;align-items:center;gap:12px;color:var(--muted-foreground);font-size:12px}.drawing-actions button{justify-self:end}
+.setup-page{max-width:1150px;margin:auto;padding:40px 24px}.setup-steps{list-style:decimal;padding-left:20px;display:grid;gap:20px;line-height:1.8}.setup-steps code{overflow-wrap:anywhere;font-size:12px}.signing-header{padding:22px 32px;border-top:4px solid var(--brand-accent);border-bottom:1px solid var(--border);display:flex;justify-content:space-between;gap:16px;align-items:center}.signing-layout{min-height:100vh;background:var(--sidebar)}.dark .signing-layout{background:var(--background)}.signing-content{max-width:1320px;margin:auto;padding:40px 28px 70px}.signing-content h1{font-size:24px;line-height:32px;letter-spacing:-.025em}.team-row{display:grid;grid-template-columns:minmax(0,1fr) 170px 150px;gap:16px;align-items:center;padding:20px 0;border-top:1px solid var(--border)}.team-row p{font-size:12px;color:var(--muted-foreground)}
 
 @media(max-width:1200px){
  .stats-grid{gap:12px}
@@ -432,8 +432,6 @@ html body { background: var(--background); color: var(--foreground); }
  .settings-layout{grid-template-columns:minmax(0,1fr);gap:24px}
  .settings-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:4px 4px 8px;border-bottom:1px solid var(--border)}
  .settings-nav a{min-height:44px}
- .signing-grid{grid-template-columns:1fr}
- .signing-grid>section{max-width:700px;margin:auto;width:100%}
  .content-area [data-slot=button],.app-sidebar [data-slot=button]{min-height:44px;height:auto;white-space:normal}
  .content-area [data-slot=input],.content-area [data-slot=select-trigger]{min-height:44px;font-size:16px}
  .mobile-menu,.topbar-right [data-slot=button]{min-width:44px;min-height:44px}
@@ -923,3 +921,88 @@ select#bulk-template:not([multiple]):not([size]):dir(rtl) { background-position:
 .mail-problem-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .status:has(+.mail-problem-label){margin-right:4px}
 @media(max-width:900px){.envelope-drawer .mail-problems{margin:16px 16px 0}}
+/* Documents with all their pages under each other */
+.document{display:grid;gap:14px;scroll-margin-top:170px;outline:none}
+.document>h2{font-size:14px;line-height:20px;font-weight:500;letter-spacing:0;color:var(--muted-foreground);overflow-wrap:anywhere}
+.document:focus-visible>h2{outline:2px solid var(--ring);outline-offset:4px;border-radius:4px}
+.document-page{position:relative;width:100%;container-type:inline-size;border:1px solid var(--border);border-radius:2px}
+.document-page>canvas{position:absolute;inset:0;width:100%;height:100%}
+.document-page-note{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;font-size:14px;color:var(--muted-foreground)}
+.document-problem{display:grid;gap:12px;justify-items:start}
+.document-problem>[data-slot=alert]{width:100%}
+.answer-ink{position:absolute;inset:0;width:100%;height:100%;overflow:visible;color:#14233b;pointer-events:none}
+.answer-ink text{fill:currentColor;font-family:Helvetica,Arial,'Liberation Sans',sans-serif;white-space:pre}
+.answer-ink [data-script]{font-family:'Times New Roman',Tinos,'Liberation Serif',Times,serif;font-style:italic}
+/* Signing: the bar on top, the documents in the middle, consent at the bottom */
+.signing-page{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;background:var(--muted)}
+.dark .signing-page{background:var(--background)}
+.signing-top{position:sticky;top:0;z-index:20}
+.signing-bar{display:flex;align-items:center;gap:12px;padding:10px 20px;background:var(--card);border-top:4px solid var(--brand-accent);border-bottom:1px solid var(--border)}
+.signing-brand{flex:none}.signing-brand img{width:32px;height:32px;object-fit:contain}
+.signing-title{flex:1;min-width:0}
+.signing-title h1{font-size:16px;line-height:24px;letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.signing-title p{font-size:14px;color:var(--muted-foreground);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.signing-guide{background:var(--card);border-bottom:1px solid var(--border);box-shadow:0 4px 14px rgb(0 0 0/.05)}
+.signing-guide>div,.signing-consent>div{max-width:940px;margin:0 auto;padding:14px 20px;display:grid;gap:12px}
+.signing-steps{margin:0;font-size:14px}
+.signing-steps [data-done]>span{border-color:transparent;background:var(--sidebar-accent);color:var(--link)}
+.signing-steps [data-done] svg{width:14px;height:14px}
+.signing-act{display:flex;align-items:center;gap:12px 20px}
+.signing-say{flex:1;min-width:0;display:grid;gap:8px;overflow-wrap:anywhere}.signing-say b{font-weight:600}
+.signing-act [data-slot=button]{min-height:44px}
+.signing-progress{height:5px;border-radius:3px;background:var(--muted);overflow:hidden}
+.signing-progress i{display:block;height:100%;border-radius:3px;background:var(--primary)}
+.signing-documents{flex:1;width:100%;max-width:740px;margin:0 auto;padding:24px 20px 60px;display:grid;align-content:start;gap:28px}
+.signing-consent{position:sticky;bottom:0;z-index:20;background:var(--card);border-top:1px solid var(--border);box-shadow:0 -4px 14px rgb(0 0 0/.06);padding-bottom:env(safe-area-inset-bottom)}
+.signing-consent>div{display:flex;align-items:center;gap:12px 20px}
+.signing-agree{flex:1;min-width:0;display:grid;gap:4px}
+.signing-agree label{padding-block:2px;white-space:normal}
+.signing-agree summary{width:fit-content;min-height:32px;padding-block:6px;cursor:pointer;font-size:14px;color:var(--link)}
+.signing-agree details p{max-height:30vh;overflow:auto;font-size:14px;color:var(--muted-foreground)}
+/* The fields of this signer, where the signed file will have them */
+.sign-box{position:absolute;display:block;border:1.5px solid #d97706;border-radius:3px;background:rgb(254 243 199/.85);color:#1f2937;scroll-margin:200px}
+.sign-box[data-filled]{border:1.5px dashed #8a94a6;background:rgb(255 255 255/.4)}
+.sign-box[data-locked]{border-color:#c9b98d;background:rgb(254 249 231/.75)}
+.sign-box[data-problem]{border:1.5px solid #dc2626;background:#fef2f2}
+.sign-box[data-next]{outline:3px solid #2563eb;outline-offset:2px;z-index:3}
+button.sign-box:focus-visible,.sign-box:has(input:focus-visible){outline:3px solid #2563eb;outline-offset:2px;z-index:4}
+/* A small field is easier to hit than it looks. */
+button.sign-box::after{content:"";position:absolute;inset:-8px}
+.sign-hint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:4px;overflow:hidden;white-space:nowrap;font:500 min(calc(11*var(--pt)),14px)/1 var(--font-body)}
+.sign-hint svg{width:1.2em;height:1.2em;flex:none}
+.sign-box input{position:absolute;inset:0;width:100%;height:100%;min-width:0;border:0;border-radius:2px;padding:0 calc(3*var(--pt));background:transparent;color:#14233b;outline:none;font:calc(10*var(--pt))/1 Helvetica,Arial,sans-serif}
+.sign-box[data-filled]:not([data-problem]) input:not(:focus){color:transparent}
+.sign-box:has(input:focus) .answer-ink,.sign-box[data-problem] .answer-ink{visibility:hidden}
+.sign-box input::placeholder{color:#6b5b2e;opacity:1}
+.sign-box input:read-only{cursor:pointer}
+.sign-flag{position:absolute;right:calc(100% + 8px);top:50%;translate:0 -50%;padding:4px 10px;border-radius:4px;background:#2563eb;color:#fff;font:600 12px/16px var(--font-body);pointer-events:none}
+.sign-problem{position:absolute;z-index:6;left:0;top:calc(100% + 6px);width:max-content;max-width:min(280px,80cqw);padding:6px 10px;border-radius:6px;background:#b91c1c;color:#fff;font:500 13px/18px var(--font-body)}
+.sign-box[data-side=right] .sign-problem{left:auto;right:0}
+.signature-pad{width:100%;height:auto;aspect-ratio:640/200;border:1px dashed var(--input);border-radius:8px;touch-action:none;cursor:crosshair}
+.signature-preview{display:flex;flex-wrap:wrap;align-items:center;gap:8px 28px;min-height:72px;padding:12px 16px;border:1px solid var(--border);border-radius:8px;font:italic 28px/1.2 'Times New Roman',Tinos,'Liberation Serif',Times,serif;color:#14233b}
+.signature-preview span{overflow-wrap:anywhere}
+@media(prefers-reduced-motion:no-preference){.signing-progress i{transition:width .28s ease}}
+@media(max-width:640px),(max-height:520px){
+ .signing-bar{padding:8px 12px 8px 16px}
+ .signing-title p>span{display:none}
+ .signing-guide>div,.signing-consent>div{padding:12px 16px}
+ .signing-act,.signing-consent>div{flex-wrap:wrap}
+ .signing-say,.signing-agree{flex-basis:100%}
+ .signing-act [data-slot=button],.signing-consent>div>[data-slot=button]{flex:1 1 100%}
+ .signing-page[data-agreed] .signing-guide{position:fixed;inset:auto 0 0;z-index:20;border-bottom:0;border-top:1px solid var(--border);box-shadow:0 -4px 14px rgb(0 0 0/.06);padding-bottom:env(safe-area-inset-bottom)}
+ .signing-documents{padding:14px 12px 32px}
+ .signing-page[data-agreed] .signing-documents{padding-bottom:calc(var(--guide) + 32px)}
+ .document{scroll-margin-top:90px}
+ .sign-flag{right:auto;left:50%;top:auto;bottom:calc(100% + 6px);translate:-50% 0}
+ /* Typing needs room and a readable size; the answer then goes back to its place. */
+ .sign-box input:focus{inset:auto auto auto 0;top:50%;translate:0 -50%;width:max(100%,min(240px,70cqw));height:44px;border:2px solid #2563eb;background:#fff;font-size:16px;padding:0 10px}
+ .sign-box[data-side=right] input:focus{left:auto;right:0}
+ .sign-box:has(input:focus) .sign-problem{top:calc(50% + 28px)}
+ .sign-box:has(input:focus) .sign-flag{display:none}
+ .sign-box:has(input:focus){z-index:5;outline:0}
+}
+@media(max-height:520px){
+ .signing-top,.signing-consent{position:static}
+ .signing-page[data-agreed] .signing-steps{display:none}
+ .signing-act{flex-wrap:nowrap}.signing-act [data-slot=button]{flex:none}
+}
