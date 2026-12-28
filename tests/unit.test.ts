@@ -103,6 +103,12 @@ test("only initial workspace bootstrap uses the logo; route and resource waits u
  assert.match(section,/aria-label="Settings navigation"/);assert.match(section,/<h1>Contacts/);assert.match(section,/Loading Contacts/);assert.match(section,/data-slot="skeleton"/);assert.doesNotMatch(section,/workspace-loading/);
 });
 
+// The overlay library looks for one name inside the other. A match lets a window that closes while it opens vanish at once.
+test("no animation name contains another",()=>{
+ const names:string[]=[];for(const file of ["motion","style","auth","globals"])postcss.parse(readFileSync(new URL(`../app/${file}.css`,import.meta.url),"utf8")).walkAtRules("keyframes",rule=>{names.push(rule.params);});
+ assert.ok(names.length>8);assert.deepEqual(names.flatMap(name=>names.filter(other=>other!==name&&other.includes(name)).map(other=>`${name} is part of ${other}`)),[]);
+});
+
 test("the workspace marks one page arrival and one highlight per navigation",()=>{
  const render=(path:string)=>renderToStaticMarkup(createElement(PathnameContext.Provider,{value:path},createElement(Shell,{children:"Page content"})));
  for(const path of ["/","/envelopes","/team","/settings/contacts"]){
