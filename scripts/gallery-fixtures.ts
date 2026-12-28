@@ -94,7 +94,7 @@ export async function installGalleryFixtures(context: BrowserContext, origin: st
     sha256: createHash("sha256").update(signed).digest("hex"), size: signed.length,
   };
   const signing = {
-    id: "checkout-first", title: equipmentTitle, state: "viewed", expiresAt: "2026-12-10T16:48:25.000Z",
+    id: "checkout-first", title: equipmentTitle, state: "viewed", now: galleryDate, expiresAt: "2026-12-10T16:48:25.000Z",
     branding: { name: "Neander E-Signatures", color: "#2563eb", logo: null },
     recipient: { ...signer, consented: false }, fields: [field], documents: [equipment.record],
   };
