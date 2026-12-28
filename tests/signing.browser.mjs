@@ -44,22 +44,44 @@ for(const width of [1440,390])await check(`signing: agree, fill in and finish wi
  await guide.getByText("2 of 6 done. Next: initials on page 1").waitFor();assert.equal(await page.locator("#field-name").inputValue(),"Avery Morgan");
  if(width===390){const box=await guide.boundingBox();assert.ok(box.y>400&&Math.abs(box.y+box.height-960)<=1,"the bar is not at the bottom of the phone");}
  await next.click();await focused(page,"field-letters");await page.keyboard.press("Enter");await dialog.waitFor();
- assert.equal(await dialog.getByLabel("Full name").inputValue(),"Avery Morgan");assert.equal(await dialog.getByLabel("Initials").inputValue(),"AM");await dialog.getByLabel("Initials").fill("A.M.");
- const inside=await dialog.boundingBox();assert.ok(inside.x>=0&&inside.x+inside.width<=width&&inside.y>=0&&inside.y+inside.height<=960);await dialog.getByRole("button",{name:"Use this signature"}).click();await dialog.waitFor({state:"hidden"});
+ // Each kind is asked for on its own, so nothing is shown that this field won't have.
+ const initials=dialog.getByRole("textbox",{name:"Initials"}),full=dialog.getByRole("textbox",{name:"Full name"}),fits=async()=>{const inside=await dialog.boundingBox();assert.ok(inside.x>=0&&inside.x+inside.width<=width&&inside.y>=0&&inside.y+inside.height<=960);};
+ assert.equal(await initials.inputValue(),"AM");assert.equal(await full.count(),0);await initials.fill("A.M.");await fits();await dialog.getByRole("button",{name:"Use these initials"}).click();await dialog.waitFor({state:"hidden"});
+ await focused(page,"field-sign-2");await page.keyboard.press("Enter");await dialog.waitFor();assert.equal(await full.inputValue(),"Avery Morgan");assert.equal(await dialog.getByRole("radio",{name:"Full name"}).isChecked(),true);assert.deepEqual(await dialog.locator(".signature-sample").allTextContents(),["Avery Morgan","A.M."]);await fits();
+ await dialog.getByRole("button",{name:"Use this signature"}).click();await dialog.waitFor({state:"hidden"});
  // Made once: every further signature is one press, and each press leads to the next field.
- await focused(page,"field-sign-2");await page.keyboard.press("Enter");await focused(page,"field-pick");assert.equal(await dialog.count(),0,"the signature was asked for twice");await page.keyboard.press("Space");await next.click();await focused(page,"field-sign-3");await page.keyboard.press("Enter");
+ await focused(page,"field-pick");assert.equal(await dialog.count(),0,"the signature was asked for twice");await page.keyboard.press("Space");await next.click();await focused(page,"field-sign-3");await page.keyboard.press("Enter");
  await guide.getByText("Everything is filled in. By choosing Finish you sign this document.").waitFor();await page.waitForFunction(()=>document.activeElement?.textContent==="Finish");
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await end.click();await signed(page);assert.equal(await dialog.count(),0,"Finish asked a second question");
  assert.deepEqual(bodies[0].values,{"sign-2":"Avery Morgan",pick:true,letters:"A.M.",name:"Avery Morgan",day:today(),"sign-3":"Avery Morgan"});
 },{width});
 await check("signing: a filled signature opens the dialog again, and a correction is used everywhere",async f=>{
  const {page}=f,{dialog,guide}=await signingPage(f,{fields:[part("f1","signature"),part("f2","signature",{y:300})]}),second=page.locator("#field-f2"),written=field=>field.locator(".answer-ink").textContent();
- await page.locator("#field-f1").click();await dialog.getByLabel("Full name").fill("");await dialog.getByRole("button",{name:"Use this signature"}).click();await dialog.getByText("Type your name.").waitFor();await dialog.getByLabel("Full name").fill("Łukasz");await dialog.getByRole("button",{name:"Use this signature"}).click();await dialog.getByText(/Choose Draw instead/).waitFor();
- await dialog.getByLabel("Full name").fill("A. Morgan");await dialog.getByRole("button",{name:"Use this signature"}).click();await dialog.waitFor({state:"hidden"});await page.locator("#field-f1").click();await dialog.waitFor();
+ await page.locator("#field-f1").click();await dialog.getByRole("textbox",{name:"Full name"}).fill("");await dialog.getByRole("button",{name:"Use this signature"}).click();await dialog.getByText("Type your name.").waitFor();await dialog.getByRole("textbox",{name:"Full name"}).fill("Łukasz");await dialog.getByRole("button",{name:"Use this signature"}).click();await dialog.getByText(/Choose Draw instead/).waitFor();
+ await dialog.getByRole("textbox",{name:"Full name"}).fill("A. Morgan");await dialog.getByRole("button",{name:"Use this signature"}).click();await dialog.waitFor({state:"hidden"});await page.locator("#field-f1").click();await dialog.waitFor();
  await dialog.getByRole("button",{name:"Cancel"}).click();await second.click();assert.deepEqual([await written(page.locator("#field-f1")),await written(second)],["A. Morgan","A. Morgan"]);
- await second.click();await dialog.getByLabel("Full name").fill("Avery Morgan");await dialog.getByRole("button",{name:"Use this signature"}).click();await dialog.waitFor({state:"hidden"});assert.deepEqual([await written(page.locator("#field-f1")),await written(second)],["Avery Morgan","Avery Morgan"]);
+ await second.click();await dialog.getByRole("textbox",{name:"Full name"}).fill("Avery Morgan");await dialog.getByRole("button",{name:"Use this signature"}).click();await dialog.waitFor({state:"hidden"});assert.deepEqual([await written(page.locator("#field-f1")),await written(second)],["Avery Morgan","Avery Morgan"]);
  await second.click();await dialog.getByRole("button",{name:"Remove from this field"}).click();await guide.getByText("1 of 2 done.",{exact:false}).waitFor();
 });
+await check("signing: the signature shows the full name or the initials, as chosen",async f=>{
+ const {page,set}=f,bodies=[];set(submit,request=>{bodies.push(request.postDataJSON());return {state:"completed"};});
+ const {dialog,end}=await signingPage(f,{fields:[part("f1","signature",{y:300}),part("f2","signature"),part("i1","initials",{x:400,width:60})]}),first=page.locator("#field-f1"),ink=field=>page.locator(`#field-${field} .answer-ink`).textContent(),choose=async name=>{await dialog.getByRole("radio",{name}).click();await dialog.getByRole("button",{name:"Use this signature"}).click();await dialog.waitFor({state:"hidden"});};
+ await first.click();await choose("Initials");assert.equal(await ink("f1"),"AM");await page.locator("#field-f2").click();await page.locator("#field-i1").click();assert.deepEqual([await ink("f2"),await ink("i1")],["AM","AM"],"asked for the same thing twice");
+ // The name and the choice are still there, and a change reaches every field.
+ await first.click();assert.equal(await dialog.getByRole("textbox",{name:"Full name"}).inputValue(),"Avery Morgan");assert.equal(await dialog.getByRole("radio",{name:"Initials"}).isChecked(),true);
+ await dialog.getByRole("textbox",{name:"Full name"}).fill("Zoë van Dijk");assert.deepEqual(await dialog.locator(".signature-sample").allTextContents(),["Zoë van Dijk","ZVD"]);await choose("Full name");
+ assert.deepEqual([await ink("f1"),await ink("f2"),await ink("i1")],["Zoë van Dijk","Zoë van Dijk","ZVD"]);
+ // The signature font is there, and the writing stays inside its box.
+ assert.equal(await page.evaluate(()=>document.fonts.check("20px 'Mr De Haviland'")&&[...document.fonts].some(font=>font.family.includes("Haviland")&&font.status==="loaded")),true,"the signature font did not load");
+ for(const field of ["f1","f2","i1"]){const [box,text]=await page.locator(`#field-${field}`).evaluate(node=>[node.getBoundingClientRect(),node.querySelector("text").getBoundingClientRect()].map(({left,width})=>({left,width})));assert.ok(text.left>=box.left-1&&text.width<box.width+8,`${field} leaves its box`);}
+ await end.click();await signed(page);assert.deepEqual(bodies[0].values,{f1:"Zoë van Dijk",f2:"Zoë van Dijk",i1:"ZVD"});
+});
+for(const width of [1440,820,390,320])await check(`signing: the steps and what they say stand in the middle (${width}px)`,async f=>{
+ const {page,set}=f;set(`POST /api/sign/${token}/consent`,()=>({consented:true}));await signingAnswers(f,{consented:false,fields:[part("f1","signature")]});await page.goto(`${origin}/sign/${token}`);const {agree,go,next}=parts(page);await page.locator(".document-page[data-drawn]").first().waitFor();
+ const off=()=>page.evaluate(()=>{const middle=document.documentElement.clientWidth/2,items=[...document.querySelectorAll(".signing-steps li")].map(node=>node.getBoundingClientRect()),words=document.createRange();words.selectNodeContents(document.querySelector(".signing-say p"));const text=words.getBoundingClientRect();return [(items[0].left+items.at(-1).right)/2-middle,(text.left+text.right)/2-middle].map(Math.abs);});
+ assert.ok((await off()).every(value=>value<=2),`off the middle by ${await off()}`);await agree.click();await go.click();await next.waitFor();const later=await off();assert.ok(later.every(value=>value<=2),`off the middle by ${later}`);
+ const [say,button]=[await page.locator(".signing-say").boundingBox(),await next.boundingBox()];assert.ok(width<=640?button.y>=say.y+say.height:button.x>=say.x+say.width,"the button covers the words");
+},{width});
 await check("signing: a drawn signature fits every field and keeps its shape",async f=>{
  const {page,set}=f,bodies=[];set(submit,request=>{bodies.push(request.postDataJSON());return {state:"completed"};});const {dialog,end,field}=await signingPage(f,{fields:[part("f1","signature",{y:300}),part("f2","signature",{width:60,height:50})]});
  await field.click();await dialog.getByRole("tab",{name:"Draw"}).click();await dialog.getByRole("button",{name:"Use this signature"}).click();await dialog.getByText("Draw your signature first.").waitFor();

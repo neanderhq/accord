@@ -12,11 +12,11 @@ import { renderToStaticMarkup as renderMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import postcss from "postcss";
 import { XMLParser } from "fast-xml-parser";
-import { PDFDocument, PDFName, PDFString, degrees, PDFArray, PDFRawStream, decodePDFRawStream } from "pdf-lib";
+import { PDFDocument, PDFDict, PDFName, PDFString, degrees, PDFArray, PDFRawStream, decodePDFRawStream } from "pdf-lib";
 import { fieldInput, recipientInput, draftInput, fieldInside, isTodaySomewhere, validateValues, valuesInput, type Field } from "../lib/model";
 import { DRAW_PREFIX, parseDrawing } from "../lib/drawing";
 import { placeOnPage,pageSize } from "../lib/page-place";
-import { answerFrom,inReadingOrder,initialsOf,openFields,type Answers } from "../lib/signing";
+import { answerFrom,inReadingOrder,initialsOf,openFields,typable,type Answers } from "../lib/signing";
 import { hash, verifier, verifyCode, newToken } from "../server/crypto";
 import { inspectPdf, flatten, syntheticPdf, textPlacement, MAX_BYTES } from "../server/pdf";
 import { boundedBody, body, sameOrigin, file, handled } from "../server/http";
@@ -54,7 +54,8 @@ import TemplatesSettingsPage from "../app/(workspace)/settings/templates/page";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import { envelopePermissions,envelopeStepError,opensEnvelopeDrawer,envelopeForStep,mergeSavedEnvelopeStep,envelopeDraftPayload,envelopeSections,envelopeSectionsFor } from "../lib/envelope-wizard";
 import type { EnvelopeView,RecipientView,WorkspaceView } from "../lib/ui-types";
-import { signingPdfFixture, assertPdfMatchesScreen, assertTypedPdfMatchesScreen, drawnValue, pdfTextItems } from "./helpers/signing-pdf";
+import { signingPdfFixture, assertPdfMatchesScreen, assertTypedPdfMatchesScreen, drawnValue, paintedPages, pdfTextItems } from "./helpers/signing-pdf";
+import { placeScript,scriptCode,scriptWidths } from "../lib/script-font";
 import { fitText, textRoom, textWidth, MIN_TEXT_SIZE } from "../lib/field-text";
 
 const router={bfcacheId:"fixture",back(){},forward(){},refresh(){},hmrRefresh(){},push(){},replace(){},prefetch(){}};
@@ -644,6 +645,23 @@ test("text widths match the font of the signed PDF",async()=>{
  for(let code=32;code<256;code++){if(code>126&&code<160)continue;const character=String.fromCharCode(code);assert.ok(Math.abs(textWidth(character)-font.widthOfTextAtSize(character,1))<.001,character);}
  for(const character of "\u2018\u2019\u201c\u201d\u2013\u2014\u2026\u20ac")assert.ok(Math.abs(textWidth(character)-font.widthOfTextAtSize(character,1))<.001,character);
  assert.deepEqual(fitText("Avery Morgan",{width:160,height:36}).lines,["Avery Morgan"]);
+});
+test("a typed signature is written in the signature font, inside its field and still as text",async()=>{
+ for(const rotation of [0,90,180,270])for(const text of ["Avery Morgan","AM","Zoë van Dijk","Wilhelmina Featherstonehaugh-Montgomery","“Jo”\u00a0Ångström – 50 €"]){
+  const fixture=await signingPdfFixture([rotation],"fictional-agreement",["avery"]),{field:own,rect}=fixture.marks[0],bytes=await flatten(fixture.bytes,[own],{[own.id]:text});
+  const [item]=await pdfTextItems(bytes);assert.equal(item.text.replace(/\s+/g," "),text.replace("\u00a0"," "),`${text} at ${rotation} degrees`);
+  const pdf=await PDFDocument.load(bytes),fonts=pdf.context.enumerateIndirectObjects().filter(([,value])=>value instanceof PDFDict&&String(value.get(PDFName.of("BaseFont")))==="/MrDeHaviland-Regular");assert.equal(fonts.length,1);
+  // What a reader paints, against the box: no ink outside it, and the writing is large enough to read.
+  const [page]=await paintedPages(bytes);let left=page.width,right=0,top=page.height,bottom=0;
+  for(let y=0;y<page.height;y++)for(let x=0;x<page.width;x++)if(page.data[(y*page.width+x)*4]<170){left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);}
+  assert.ok(left>=rect.x&&right<=rect.x+rect.width&&top>=rect.y&&bottom<=rect.y+rect.height,`${text} leaves its box at ${rotation} degrees: ${[left,right,top,bottom]}`);
+  const middle=(top+bottom)/2-rect.y-rect.height/2;assert.ok(Math.abs(middle)<=2,`${text} sits ${middle} off the middle`);
+ }
+});
+test("the signature font's numbers cover every character that can be typed",()=>{
+ for(let code=32;code<256;code++){const character=String.fromCharCode(code);if(!typable(character)||/\s|\u00ad/.test(character))continue;const line=placeScript(character,{width:200,height:60},36);assert.ok(scriptWidths[scriptCode(character)-32]>0&&line.size>5&&line.size<=36,character);}
+ for(const character of "\u2018\u2019\u201c\u201d\u2013\u2014\u2026\u20ac")assert.ok(scriptWidths[scriptCode(character)-32]>0,character);
+ assert.ok(placeScript("AM",{width:200,height:60},36).letter>0);assert.equal(placeScript("Al",{width:200,height:60},36).letter,0);
 });
 test("sign-in distinguishes incorrect credentials from service errors without exposing details",()=>{
  assert.match(signInMessage("INVALID_EMAIL_OR_PASSWORD"),/Email or password is incorrect/);

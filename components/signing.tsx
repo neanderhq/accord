@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useEffectEvent, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { preload } from "react-dom";
 import Link from "next/link";
 import { ArrowRight, Check, PenLine, ShieldCheck, Signature } from "lucide-react";
 import { AccordBrand } from "./accord-brand";
@@ -20,6 +21,7 @@ import { dayNow, formatMinute } from "@/lib/dates";
 import { displayedBox } from "@/lib/field-text";
 import { CONSENT_STATEMENT, CONSENT_TEXT, SigningFieldError, validateValues, type Field } from "@/lib/model";
 import { placeOnPage } from "@/lib/page-place";
+import { SCRIPT_FONT } from "@/lib/script-font";
 import { answerFrom, answerProblem, inReadingOrder, openFields, typable, type Answers, type Marks } from "@/lib/signing";
 import type { DocumentView, OutputView } from "@/lib/ui-types";
 // When the answer never arrives, tell signers how to find out. Sending the same signature again only reads back its result.
@@ -156,7 +158,7 @@ function SigningPage({view,setView,base,code,post,busy,run,error,setError,unansw
     {nudge&&<p id="consent-nudge" role="alert" className="text-sm text-destructive">{nudge}</p>}{!declining&&<ErrorNotice error={error}/>}</div>
    <Button size="lg" className="min-h-11" disabled={!shown.length||busy||unanswered==="decline"} onClick={consent}>{busy?"Saving…":"Continue"}</Button>
   </div></footer>}
-  {making&&<SignatureDialog name={view.recipient.name} marks={marks} filled={!!values[making.id]} needs={{signature:fields.some(field=>field.type==="signature"),initials:fields.some(field=>field.type==="initials")}} onUse={useMarks} onEmpty={()=>{answer(making,"");closeDialog();}} onClose={closeDialog}/>}
+  {making&&<SignatureDialog kind={making.type==="initials"?"initials":"signature"} name={view.recipient.name} marks={marks} filled={!!values[making.id]} onUse={useMarks} onEmpty={()=>{answer(making,"");closeDialog();}} onClose={closeDialog}/>}
   <Dialog open={declining} onOpenChange={value=>{if(!busy)setDeclining(value);}}><DialogContent closeDisabled={busy}><DialogHeader><DialogTitle>Decline to sign?</DialogTitle><DialogDescription>This closes signing for everyone. The sender sees your reason, and it is kept in the activity record.</DialogDescription></DialogHeader><Label htmlFor="decline-reason">Reason</Label><Textarea id="decline-reason" disabled={busy} maxLength={500} value={reason} onChange={event=>setReason(event.target.value)}/><ErrorNotice error={error}/><DialogFooter><Button variant="outline" className="min-h-11" disabled={busy} onClick={()=>setDeclining(false)}>Keep reading</Button><Button variant="destructive" className="min-h-11" disabled={busy||reason.trim().length<3} onClick={()=>run(async()=>{await post("decline",{reason});onDone("declined");})}>Decline</Button></DialogFooter></DialogContent></Dialog>
  </div>;
 }
@@ -168,6 +170,7 @@ const outcomes:Record<string,[string,string]>={
 export function Signing({token}:{token:string}) {
  const [view,setView]=useState<SigningView|null>(null),[error,setError]=useState<Error|null>(null),[code,setCode]=useState(""),[activeCode,setActiveCode]=useState(""),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[done,setDone]=useState("");
  const base=`/api/sign/${token}`;
+ preload(`/${SCRIPT_FONT}`,{as:"font",type:"font/ttf",crossOrigin:"anonymous"});
  async function load(value: string, signal?: AbortSignal) {
    setBusy(true);
    setError(null);

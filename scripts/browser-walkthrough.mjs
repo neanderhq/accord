@@ -175,7 +175,7 @@ async function fillWith(page, makeSignature) {
 
 async function fillTyped(page, name = "Avery Morgan") {
   await fillWith(page, async dialog => {
-    if (await dialog.getByLabel("Full name").count()) await dialog.getByLabel("Full name").fill(name);
+    if (await dialog.getByRole("textbox", { name: "Full name" }).count()) await dialog.getByRole("textbox", { name: "Full name" }).fill(name);
     await dialog.getByRole("button", { name: /^Use th/ }).click();
     await dialog.waitFor({ state: "hidden" });
   });
