@@ -399,6 +399,22 @@ await check("lost access and sign-out drop everything kept",async f=>{
  set("DELETE /api/auth/managed",{});state.status=401;const before=(await f.identity()).sentinel;await page.getByRole("button",{name:"Sign out"}).click();await page.waitForURL("**/login*");await page.goBack();await page.getByRole("heading",{name:"Welcome back"}).waitFor();
  assert.notEqual((await f.identity()).sentinel,before,"Back brought the signed-in page back");assert.equal(await page.getByText(contact.email).count(),0);
 });
+// ---- Private links to copy
+const clipboard=page=>page.addInitScript(()=>{window.copied=[];const answer=async items=>{if(window.refuseCopy)throw new DOMException("Refused","NotAllowedError");window.copied.push(await (await items[0].getType("text/plain")).text());};Object.defineProperty(navigator,"clipboard",{value:{write:answer}});});
+for(const width of [1440,390])await check(`waiting invitations: copy, resend and cancel (${width}px)`,async f=>{
+ const {page,set,sent}=f,link=`${origin}/invite/fictional-invitation`,invite={id:"i1",email:"robin@accord.test",role:"sender",created_at:"2026-12-01T09:00:00Z",expires_at:"2026-12-08T09:00:00Z",expired:false,invited_by:"Alex Rivera"};let waiting=[invite,{...invite,id:"i2",email:"casey@accord.test",expired:true}];
+ await clipboard(page);set("GET /api/team",members);set("GET /api/manage/invites",()=>waiting);set("POST /api/manage/invite-link",{url:link});await page.goto(`${origin}/team`);const list=page.locator(".team-invitations");await list.getByText("casey@accord.test").waitFor();
+ assert.equal(await list.getByText("Expired",{exact:true}).count(),1);assert.equal(await list.getByRole("button",{name:/^Copy the invitation link/}).count(),1,"an expired link can be copied");
+ await list.getByRole("button",{name:"Copy the invitation link for robin@accord.test"}).click();await list.getByText("Link copied. Send it only to robin@accord.test.").waitFor();assert.deepEqual(await page.evaluate(()=>window.copied),[link]);assert.equal(await page.getByText(link).count(),0);
+ await page.evaluate(()=>{window.refuseCopy=true;});await list.getByRole("button",{name:"Copy the invitation link for robin@accord.test"}).click();const byHand=list.getByLabel(/didn’t allow copying/);await byHand.waitFor();assert.equal(await byHand.inputValue(),link);
+ await list.getByRole("button",{name:"More actions for robin@accord.test"}).click();await page.getByRole("menuitem",{name:"Cancel invitation"}).click();const dialog=page.getByRole("dialog",{name:"Cancel this invitation?"});await dialog.getByRole("button",{name:"Keep invitation"}).click();await dialog.waitFor({state:"hidden"});assert.equal(sent.includes("POST /api/manage/invite-cancel"),false);
+ const hold=gate();set("POST /api/manage/invite-cancel",()=>{waiting=waiting.slice(1);return {cancelled:true};},{hold});await list.getByRole("button",{name:"More actions for robin@accord.test"}).click();await page.getByRole("menuitem",{name:"Cancel invitation"}).click();await dialog.getByRole("button",{name:"Cancel invitation"}).click();await page.waitForTimeout(200);assert.equal(await dialog.count(),1);hold.release();await dialog.waitFor({state:"hidden"});await list.getByText("robin@accord.test",{exact:true}).waitFor({state:"detached"});
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+},{width});
+await check("a closed invitation says why before asking for anything",async f=>{
+ const {page,set}=f;set("POST /api/account/invite-check",{error:"This invitation expired. Ask the person who invited you for a new one.",code:"INVITE_EXPIRED"},{status:410});await page.goto(`${origin}/invite/fictional-invitation`);await page.getByRole("heading",{name:"This invitation can’t be used"}).waitFor();
+ await page.getByText("This invitation expired.",{exact:false}).waitFor();assert.equal(await page.locator("input").count(),0);assert.equal(await page.getByRole("link",{name:"Go to sign in"}).getAttribute("href"),"/login");
+});
 // ---- A session that ends while someone works
 async function signInAnswers({page,set,context},{person="alex@accord.test"}={}){
  set("GET /api/auth/managed",{apiKey:"fictional-key",authDomain:"fictional.test",projectId:"fictional",tenantId:"fictional",emulatorUrl:origin});set("POST /api/auth/managed",{signedIn:true});
