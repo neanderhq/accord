@@ -138,7 +138,7 @@ async function accessGate(page, code) {
   if (!await page.locator("#access-code").isVisible().catch(() => false)) return;
   if (!code) throw new Error('A signing access code is required for this fixture');
   await page.fill("#access-code", code);
-  await page.getByRole("button", { name: /check access/i }).click();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
   await page.locator(".signing-page").waitFor({ timeout: TIMEOUT });
 }
 
@@ -290,10 +290,11 @@ await scenario("D3", "Contacts create, edit, delete, template, duplicate import"
   await page.getByRole("dialog").getByRole("button", { name: "Import CSV" }).waitFor();
   await page.waitForFunction(() => [...document.querySelectorAll('[role="dialog"] button')].every(button => !button.disabled));
   await page.keyboard.press("Escape");
-  const remove = page.locator("tr", { hasText: "newimport@client.test" }).getByRole("button", { name: "Remove" });
-  await remove.click();
-  const removeEdited = page.locator("tr", { hasText: "QA Walkthrough Edited" }).getByRole("button", { name: "Remove" });
-  await removeEdited.click();
+  for (const row of ["newimport@client.test", "QA Walkthrough Edited"]) {
+    await page.locator("tr", { hasText: row }).getByRole("button", { name: "Remove" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Remove contact" }).click();
+    await page.locator("tr", { hasText: row }).waitFor({ state: "detached" });
+  }
 });
 
 await scenario("D4", "Template reuse twice and DOCX upload notice", async () => {
@@ -345,7 +346,7 @@ await scenario("D6", "Sender usage counts", async () => {
 await scenario("D7", "Honest outbox and retry", async () => {
   const page = await pageOf(admin);
   await page.goto(`${BASE_URL}/settings/email-jobs`);
-  await expectText(page, "Managed email unavailable");
+  await expectText(page, "Email is off");
   await shot(page, "D7");
 });
 
@@ -454,16 +455,16 @@ await scenario("D17", "Sequential access code and routing order", async () => {
   const jordanProbe = await newContext();
   const probePage = await jordanProbe.newPage();
   await probePage.goto(`${BASE_URL}${jordanLink.path}`);
-  await probePage.getByText(/not your turn|not yet available|No fields|earlier recipient must sign first/i).first().waitFor({ timeout: TIMEOUT });
+  await probePage.getByText(/not your turn/i).first().waitFor({ timeout: TIMEOUT });
   const avery = await newContext();
   const averyLink = state.sequentialLinks.find(link => link.email === "avery@client.test");
   const averyPage = await avery.newPage();
   await averyPage.goto(`${BASE_URL}${averyLink.path}`);
   await averyPage.fill("#access-code", "wrong-code-123");
-  await averyPage.getByRole("button", { name: /check access/i }).click();
+  await averyPage.getByRole("button", { name: "Continue", exact: true }).click();
   await expectText(averyPage, "Access code");
   await averyPage.fill("#access-code", "Avery-code-123");
-  await averyPage.getByRole("button", { name: /check access/i }).click();
+  await averyPage.getByRole("button", { name: "Continue", exact: true }).click();
   await averyPage.locator(".signing-page").waitFor({ timeout: TIMEOUT });
   await fillTyped(averyPage, "Avery Morgan");
   await submitSigning(averyPage);
@@ -599,7 +600,7 @@ await scenario("D25", "Access-code lockout then admin soft delete", async () => 
   await page.goto(`${BASE_URL}${lockoutLinks.find(l => l.email === "avery@client.test").path}`);
   for (let attempt = 0; attempt < 5; attempt++) {
     await page.fill("#access-code", "wrong-code-123");
-    const [response] = await Promise.all([page.waitForResponse(value => value.url().includes("/api/sign/")), page.getByRole("button", { name: /check access/i }).click()]);
+    const [response] = await Promise.all([page.waitForResponse(value => value.url().includes("/api/sign/")), page.getByRole("button", { name: "Continue", exact: true }).click()]);
     if (response.status() !== (attempt === 4 ? 429 : 401)) throw new Error(`Unexpected access-code status on attempt ${attempt + 1}: ${response.status()}`);
   }
   await page.getByText(/lock|too many attempts/i).first().waitFor({ timeout: TIMEOUT });

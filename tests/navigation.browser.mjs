@@ -28,13 +28,14 @@ export async function navigationFixture(browser,origin,{role="admin",width=1440,
   if(path==="/api/workspace"&&method==="GET"){
    state.workspaceReads++;state.active++;state.maxActive=Math.max(state.maxActive,state.active);
    // Capture a response before waiting, so revocation tests exercise old data.
-   const status=state.status,value=status===200?{company:{id:state.company,name:"Northstar Studio"},role:state.role,userId:state.user,user:{name:"Alex Rivera",email:"alex@accord.test"},verificationOnly:true,developmentLinks:false,envelopes:structuredClone(state.envelopes)}:{error:"Fictional workspace access denied.",code:status===401?"SIGN_IN_REQUIRED":"MEMBERSHIP_REQUIRED"};
+   const status=state.status,value=status===200?{company:{id:state.company,name:"Northstar Studio"},role:state.role,userId:state.user,user:{name:"Alex Rivera",email:"alex@accord.test"},verificationOnly:!state.email,developmentLinks:false,envelopes:structuredClone(state.envelopes)}:{error:"Fictional workspace access denied.",code:status===401?"SIGN_IN_REQUIRED":"MEMBERSHIP_REQUIRED"};
    const held=state.gates.get(path);if(held)await held.promise;state.active--;return json(route,value,status);
   }
   const held=state.gates.get(path);if(held)await held.promise;
   if(method==="GET"){
    if(state.resourceStatus!==200)return json(route,{error:"Fictional resource unavailable.",code:"FIXTURE_FAILURE"},state.resourceStatus);
    if(path==="/api/team")return json(route,[]);
+   if(path==="/api/setup")return json(route,{firstCompany:!!state.firstCompany});
    if(path==="/api/manage/settings")return json(route,{brand_name:"Northstar Studio",brand_color:"#2563eb",logo:null,retention_days:365,webhook_url:null,webhook_configured:false,emailConfigured:false,emailDispatchEnabled:false,schedulerConfigured:false,webhookDispatchEnabled:false});
    if(path==="/api/manage/templates")return json(route,[{id:"fixture-template",name:"Fixture reusable agreement",owner_id:"fixture-owner",created_at:envelope.created_at,roles:[]}]);
    if(["/api/manage/contacts","/api/manage/colleagues","/api/manage/bulk-send","/api/manage/signing-links","/api/manage/invites"].includes(path))return json(route,[]);
