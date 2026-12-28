@@ -96,6 +96,13 @@ test("exhausted fallback buckets bound database work and preserve recipient auth
   "INSERT INTO completion_links(recipient_id,token_hash,expires_at) VALUES($1,$2,clock_timestamp()+interval '1 day')",
   [completed.rs[0].id,hash(legacyCompletion)],
  );
+ // Exercise the largest summary the database schema can produce.
+ await pool.query(`
+  INSERT INTO recipient_link_admission(kind,shard,bits)
+  SELECT kinds.kind,shards.shard,0::bit(16384)
+  FROM (VALUES ('sign'),('complete')) AS kinds(kind) CROSS JOIN generate_series(0,255) AS shards(shard)
+  ON CONFLICT (kind,shard) DO NOTHING
+ `);
 
  const requestLink=(route:"sign"|"complete",token:string,code?:string)=>(route==="sign"?signerRoute:completionRoute)(
   new Request(`${origin}/api/${route}/${token}`,{headers:code?{"x-access-code":code}:{}}),{params:Promise.resolve({token})},
@@ -105,6 +112,7 @@ test("exhausted fallback buckets bound database work and preserve recipient auth
  const priorProxyTrust=process.env.TRUST_PROXY_IP;
  delete process.env.TRUST_PROXY_IP;
  const query=t.mock.method(Client.prototype,"query");
+ const poolQuery=t.mock.method(pool,"query");
  const fixtureTime=Date.now()-120_000;
  const now=t.mock.method(Date,"now",()=>fixtureTime);
  let monotonicTime=performance.now();
@@ -122,11 +130,12 @@ test("exhausted fallback buckets bound database work and preserve recipient auth
   }));
   const assertBoundedRefresh=async()=>{
    assert.equal(query.mock.callCount(),1);
-   const {calls:[call]}=query.mock;
+   assert.equal(poolQuery.mock.callCount(),1);
+   const {calls:[call]}=poolQuery.mock;
    assert.match(String(call.arguments[0]),/FROM recipient_link_admission\s*$/);
    assert.equal(call.arguments.length,1);
    const result=await (call.result as unknown as Promise<QueryResult<{bits:Buffer}>>);
-   assert.ok(result.rows.length>0 && result.rows.length<=512);
+   assert.equal(result.rows.length,512);
    for(const {bits} of result.rows) assert.equal(bits.length,2048+4);
   };
   // Both routes share one fixed-width read on a cold worker.
@@ -150,8 +159,10 @@ test("exhausted fallback buckets bound database work and preserve recipient auth
 
   // Refresh once when the summary expires, even while both routes are
   // rejecting unknown credentials. The fallback counter clock stays fixed.
+  const tokenLimitsBeforeRefresh=await countTokenLimits();
   monotonicTime+=60_001;
   query.mock.resetCalls();
+  poolQuery.mock.resetCalls();
   await Promise.all((["sign","complete"] as const).map(async route=>{
    const blocked=await requestLink(route,unknownToken);
    assert.equal(blocked.status,429);
@@ -161,7 +172,7 @@ test("exhausted fallback buckets bound database work and preserve recipient auth
   query.mock.resetCalls();
   assert.equal((await requestLink("complete",unknownToken)).status,429);
   assert.equal(query.mock.callCount(),0);
-  assert.equal(await countTokenLimits(),tokenLimitsBefore);
+  assert.equal(await countTokenLimits(),tokenLimitsBeforeRefresh);
 
   for(const [route,token,code] of [
    ["sign",legacySigning,signing.access[0].code],
@@ -191,6 +202,7 @@ test("exhausted fallback buckets bound database work and preserve recipient auth
  } finally {
   monotonic.mock.restore();
   now.mock.restore();
+  poolQuery.mock.restore();
   query.mock.restore();
   if(priorProxyTrust!==undefined) process.env.TRUST_PROXY_IP=priorProxyTrust;
  }
