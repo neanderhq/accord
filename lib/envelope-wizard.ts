@@ -7,15 +7,10 @@ export const draftSteps = {details:"Documents and people",fields:"Place fields",
 export type DraftStep = keyof typeof draftSteps;
 export const draftStepNames = Object.keys(draftSteps) as DraftStep[];
 export const draftStepOf = (section:EnvelopeSection):DraftStep => section==="fields"||section==="review"?section:"details";
-// A sent envelope, one section at a time.
-export const envelopeSections = {details:"Documents & details",recipients:"Recipients & order",fields:draftSteps.fields,signing:"Signing & evidence",sharing:"Sharing & template",lifecycle:"Lifecycle & retention",review:draftSteps.review} as const;
-export type EnvelopeSection = keyof typeof envelopeSections;
+// Every step an address may name. After sending, the older ones lead to a part of the page or its menu.
+export const envelopeSections = ["details","recipients","fields","signing","sharing","lifecycle","review"] as const;
+export type EnvelopeSection = typeof envelopeSections[number];
 export const finishedStates = ["completed","declined","expired","voided"];
-
-export function envelopeSectionsFor(state:string,canManage:boolean):EnvelopeSection[] {
-  if(state==="draft")return ["details","recipients"];
-  return ["details","recipients","signing",...(canManage?["sharing" as const]:[]),...(canManage&&finishedStates.includes(state)?["lifecycle" as const]:[])];
-}
 /** `save` keeps what is unsaved, and says whether that worked. Without it, leaving asks first. */
 export type EnvelopeGuard = { dirty:boolean; busy:boolean; save?:()=>Promise<boolean> };
 

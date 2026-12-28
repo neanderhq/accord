@@ -23,7 +23,7 @@ export function PersonDot({person,index,ordered}:{person:{name:string};index:num
   return <span className="avatar avatar-small" style={{"--tint":background,"--ink":foreground} as CSSProperties} aria-hidden="true">{ordered?index+1:person.name.trim()?personInitials(person.name):<UserRound size={14}/>}</span>;
 }
 /** Something small to recognize a file by. It never opens the file. */
-function MiniPage() {
+export function MiniPage() {
   return <span className="file-thumb" aria-hidden="true"><svg width="50" height="62" viewBox="0 0 58 72" fill="none"><rect x=".5" y=".5" width="57" height="71" rx="2" fill="#fff" stroke="#d4d4d4"/><path d="M8 11h22" stroke="#404040" strokeWidth="3"/><path d="M8 20h42M8 27h42M8 34h38M8 41h42M8 48h40M8 55h42M8 62h24" stroke="#d4d4d4" strokeWidth="2"/></svg></span>;
 }
 export const fileSize=(bytes:number)=>bytes>=1024*1024?`${(bytes/1024/1024).toFixed(1)} MB`:`${Math.ceil(bytes/1024)} KB`;

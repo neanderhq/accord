@@ -5,7 +5,9 @@ import type { ActivityPage } from "@/lib/ui-types";
 import { api,ApiError,ErrorNotice } from "./app-kit";
 import { Button } from "./ui/button";
 
-export function EnvelopeActivity({id,initial}:{id:string;initial:ActivityPage}) {
+const FEW=5;
+/** What happened, newest first. With `onAll` only the last few show until the person asks for the rest. */
+export function EnvelopeActivity({id,initial,all=true,onAll}:{id:string;initial:ActivityPage;all?:boolean;onAll?:()=>void}) {
   const [activity,setActivity]=useState<ActivityPage|null>(initial);
   const [loading,setLoading]=useState(false);
   const [error,setError]=useState<Error|null>(null);
@@ -13,6 +15,13 @@ export function EnvelopeActivity({id,initial}:{id:string;initial:ActivityPage}) 
   const request=useRef<AbortController|null>(null);
   const list=useRef<HTMLUListElement>(null);
   useEffect(()=>()=>request.current?.abort(),[]);
+  const newest=initial.events.at(-1)?.id,seen=useRef(newest);
+  // New entries join what is already shown. When they don't meet it, the list starts again rather than hide a gap.
+  useEffect(()=>{
+    if(seen.current===newest)return;
+    seen.current=newest;
+    setActivity(old=>{const at=old?.events.findIndex(entry=>entry.id===initial.events[0]?.id)??-1;return old&&at>=0?{events:[...old.events.slice(0,at),...initial.events],nextActivityCursor:old.nextActivityCursor}:initial;});
+  },[newest,initial]);
 
   async function loadOlder() {
     if(!activity?.nextActivityCursor||request.current)return;
@@ -38,13 +47,15 @@ export function EnvelopeActivity({id,initial}:{id:string;initial:ActivityPage}) 
     }
   }
 
+  const entries=activity?.events.toReversed()??[],few=!all&&(entries.length>FEW||!!activity?.nextActivityCursor);
   return <>
-      {activity?.nextActivityCursor&&<Button type="button" variant="outline" className="mb-4" aria-disabled={loading} onClick={loadOlder}>{loading?"Loading older activity…":"Load older activity"}</Button>}
+      {activity&&<>
+        <ul ref={list} tabIndex={-1} className="audit-list" aria-label="Envelope activity">{(few?entries.slice(0,FEW):entries).map(v=><li key={v.id}><strong>{v.event.replaceAll("_"," ")}</strong><span>{v.actor}</span><time dateTime={v.created_at} title={new Date(v.created_at).toISOString()}>{formatSecondUtc(v.created_at)}</time></li>)}</ul>
+        {!entries.length&&<p>No recorded activity yet.</p>}
+        {few&&<Button type="button" variant="outline" className="activity-more" onClick={()=>{onAll?.();list.current?.focus({preventScroll:true});}}>Show all</Button>}
+      </>}
+      {!few&&activity?.nextActivityCursor&&<Button type="button" variant="outline" className="activity-more" aria-disabled={loading} onClick={loadOlder}>{loading?"Loading older activity…":"Load older activity"}</Button>}
       <span className="sr-only" role="status">{loading?"Loading older activity":status}</span>
       <ErrorNotice error={error}/>
-      {activity&&<>
-        <ul ref={list} tabIndex={-1} className="audit-list" aria-label="Envelope activity">{activity.events.map(v=><li key={v.id}><strong>{v.event.replaceAll("_"," ")}</strong><span>{v.actor}</span><time dateTime={v.created_at} title={new Date(v.created_at).toISOString()}>{formatSecondUtc(v.created_at)}</time></li>)}</ul>
-        {!activity.events.length&&<p>No recorded activity yet.</p>}
-      </>}
   </>;
 }

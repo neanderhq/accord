@@ -1,0 +1,107 @@
+"use client";
+import { useEffect,useRef,useState,type Dispatch,type ReactNode,type SetStateAction } from "react";
+import { Bell,Copy,Download,FilePlus2,RotateCcw,Send } from "lucide-react";
+import { useRouter,useSearchParams } from "next/navigation";
+import { savedNotRefreshed } from "@/lib/client-api";
+import { copyText } from "@/lib/copy-text";
+import { formatMinute,formatMinuteUtc } from "@/lib/dates";
+import { envelopeStep,pushOpenedAddress,replaceAddress,withEnvelope,withEnvelopeStep,withEnvelopeTab } from "@/lib/envelope-address";
+import { canSignNow,envelopeArrival,envelopeParts,envelopeStory,names,underWay,type EnvelopePart } from "@/lib/envelope-story";
+import { envelopePermissions,finishedStates,reminderDays } from "@/lib/envelope-wizard";
+import type { EnvelopeView as Envelope,RecipientView,WorkspaceView } from "@/lib/ui-types";
+import { counted } from "@/lib/utils";
+import { api,ErrorNotice,Status,useWorkspace } from "./app-kit";
+import { CopiedLinkNotice,type CopiedLink } from "./copied-link";
+import { EnvelopeActivity } from "./envelope-activity";
+import { EnvelopeFiles,saveSigned } from "./envelope-files";
+import { EnvelopeTopBar,useEnvelopeGuard,type EditorSession } from "./envelope-frame";
+import { EnvelopeMenu,EnvelopePartDialog } from "./envelope-parts";
+import { MailProblems } from "./mail-problems";
+import { remind,signingLinkOf,SigningPeople } from "./signing-progress";
+import { Button } from "./ui/button";
+import { TaskAnswer,useTask } from "./use-task";
+
+/** An envelope after it was sent, on one page: what is happening, who signs, the files, and what was done. */
+export function EnvelopeView({envelope,setEnvelope,workspace,addressed,arrived=false,onSaved,onGuardChange,onConfirmationPresence,onDismiss}:{envelope:Envelope;setEnvelope:Dispatch<SetStateAction<Envelope|null>>;workspace:WorkspaceView;addressed:boolean;arrived?:boolean}&EditorSession) {
+  const id=envelope.id,query=useSearchParams(),router=useRouter(),{refreshError}=useWorkspace();
+  const [arrival]=useState(()=>envelopeArrival(query,workspace,envelope)),[allActivity,setAllActivity]=useState(arrival.area==="activity");
+  const [part,setPart]=useState<{name:EnvelopePart;open:boolean;session:number}|null>(arrival.part?{name:arrival.part,open:true,session:0}:null);
+  const [childBusy,setChildBusy]=useState(false),[dirty,setDirty]=useState(false),[stale,setStale]=useState<Error|null>(null),[copied,setCopied]=useState<(CopiedLink&{person:string})|null>(null);
+  const body=useRef<HTMLDivElement>(null),heading=useRef<HTMLHeadingElement>(null),menu=useRef<HTMLButtonElement>(null),opener=useRef<HTMLElement|null>(null);
+  const task=useTask({onSaved}),busy=task.busy||childBusy;
+  const {canManage}=envelopePermissions(workspace,envelope),emailOff=workspace.verificationOnly,{documents,recipients,lifecycle,state}=envelope,open=underWay(envelope),finished=finishedStates.includes(state),deleted=!!lifecycle?.deleted_at;
+  // An answer belongs to what was happening then. When people sign or decline afterwards, it goes.
+  const story=envelopeStory(envelope),[told,setTold]=useState({done:task.done,story});
+  if(told.done!==task.done)setTold({done:task.done,story});
+  const current=!task.done||told.done!==task.done||told.story===story;
+  useEnvelopeGuard({dirty,busy},onGuardChange);
+  // An address can lead to one part of the page. Only the page itself scrolls, whatever moves around it.
+  useEffect(()=>{
+    const target=arrival.area?document.getElementById(`envelope-${arrival.area}`):null;
+    if(target&&body.current)body.current.scrollTop+=target.getBoundingClientRect().top-body.current.getBoundingClientRect().top-20;
+    if(target||arrived)(target??heading.current)?.focus({preventScroll:true});
+  },[arrival,arrived]);
+
+  // A saved change is read back, so the page always shows what is saved. When only that
+  // fails, the change still counts: say so, and keep what is already known.
+  async function reread(known:Partial<Envelope>={}) {
+    try{setEnvelope(await api<Envelope>(`/api/envelopes/${id}`));setStale(null);}
+    catch(error){setStale(savedNotRefreshed(error));setEnvelope(old=>old&&{...old,...known});}
+  }
+  const run=(at:string,work:()=>Promise<ReactNode|void>)=>{setStale(null);setCopied(null);task.run(at,work);};
+  function show(name:EnvelopePart,from:HTMLElement|null) {opener.current=from;task.clear();setStale(null);setCopied(null);setPart(old=>({name,open:true,session:(old?.session??0)+1}));}
+  function closePart() {setPart(old=>old&&{...old,open:false});if(addressed&&envelopeStep(new URLSearchParams(location.search))!=="details")replaceAddress(withEnvelopeStep(location.href,"details"));}
+  const openCopy=(copy:string)=><Button type="button" onClick={()=>{if(!onDismiss)router.push(`/envelopes/${copy}`);else if(!pushOpenedAddress(withEnvelope(location.href,copy)))location.assign(`/envelopes/${copy}`);}}>Open the corrected copy</Button>;
+  const copyFor=(person:RecipientView,at:string)=>run(at,async()=>{setCopied({...await copyText(signingLinkOf(envelope,person)),to:person.name,person:at});});
+  const remindAll=(people:RecipientView[])=>run("",async()=>{
+    const failed:string[]=[],reached:RecipientView[]=[];let problem:unknown;
+    for(const person of people)try{await remind(envelope,person);reached.push(person);}catch(error){problem=error;failed.push(`${person.name}: ${(error as Error).message}`);}
+    if(!reached.length)throw problem;
+    await reread();
+    return <>{names(reached)} {reached.length>1?"get":"gets"} a reminder.{failed.map(line=><span key={line} className="block">{line}</span>)}</>;
+  });
+
+  // The one thing that fits what is happening. The rest is beside each person and in the menu.
+  const asked=canManage?canSignNow(envelope).filter(person=>!person.mail_problem):[];
+  const action=deleted?workspace.role==="admin"&&<Button type="button" disabled={busy} onClick={event=>{if(state!=="draft")return show("restore",event.currentTarget);run("",async()=>{await api("/api/manage/lifecycle",{method:"POST",body:JSON.stringify({envelopeId:id,action:"restore"})});await reread();return "Draft restored.";});}}><RotateCcw/>Restore</Button>
+    :state==="completed"?envelope.outputs.length>0&&<Button type="button" disabled={busy} onClick={()=>run("",()=>saveSigned(envelope))}><Download/>{task.busy&&!task.at?"Checking the files…":documents.length>1?"Download signed files":"Download signed file"}</Button>
+    :finished?canManage&&<Button type="button" disabled={busy} onClick={event=>show("reissue",event.currentTarget)}><FilePlus2/>Make a corrected copy</Button>
+    :emailOff?asked.length===1&&<Button type="button" disabled={busy} aria-label={`Copy the link for ${asked[0].name}`} onClick={()=>copyFor(asked[0],"top")}><Copy/>Copy the link</Button>
+    :asked.length>0&&<Button type="button" disabled={busy} onClick={()=>remindAll(asked)}><Bell/>{asked.length>1?`Remind ${asked.length} people`:"Send a reminder"}</Button>;
+  const ordered=recipients.length>1&&envelope.routing==="sequential",days=reminderDays(envelope);
+  const change=<Button type="button" variant="link" disabled={busy} aria-label="Change reminders and retention" onClick={event=>show("schedule",event.currentTarget)}>Change</Button>;
+  return <div className="draft-editor envelope-view" aria-busy={busy}>
+    <EnvelopeTopBar title={envelope.title} description={`${counted(documents.length,"document")}, ${recipients.length===1?"1 person":`${recipients.length} people`}`} busy={busy} onDismiss={onDismiss} actions={<EnvelopeMenu groups={envelopeParts(workspace,envelope)} busy={busy} triggerRef={menu} onChoose={name=>show(name,menu.current)}/>}><Status state={state}/></EnvelopeTopBar>
+    <div className="envelope-answer">{current&&<TaskAnswer task={task} at={task.at}/>}
+      {/* The list’s own notice is behind the drawer. */}<ErrorNotice error={stale??(onDismiss&&!task.error&&refreshError?.code==="SAVED_NOT_REFRESHED"?refreshError:null)}/></div>
+    <div ref={body} className="draft-body"><div className="draft-form" data-content-enter={onDismiss?"":undefined}>
+      <section className="envelope-now" aria-labelledby="envelope-now" data-task-area="" tabIndex={-1}>
+        <div><h2 id="envelope-now" ref={heading} tabIndex={-1}>{story}</h2>
+          {envelope.reason&&["declined","voided"].includes(state)&&<p className="draft-help envelope-reason">Reason: {envelope.reason}</p>}
+          {!deleted&&lifecycle?.archived_at&&<p className="draft-help">Archived {formatMinuteUtc(lifecycle.archived_at)}. It is listed under Show: Archived envelopes.</p>}</div>
+        {action}
+        {copied?.person==="top"&&asked.some(person=>person.name===copied.to)&&<CopiedLinkNotice id="top-link" link={copied}/>}
+        <MailProblems recipients={recipients} actions={canManage?person=><><div className="mail-problem-actions"><Button type="button" variant="outline" disabled={busy} aria-label={`Send the email to ${person.name} again`} onClick={()=>run(`mail-${person.id}`,async()=>{await api("/api/manage/send-again",{method:"POST",body:JSON.stringify({envelopeId:id,recipientId:person.id})});await reread();return `The email to ${person.name} is being sent again. If it fails, you will see it here.`;})}><Send/>Send again</Button><Button type="button" variant="outline" disabled={busy} aria-label={`Copy signing link for ${person.name}`} onClick={()=>copyFor(person,`mail-${person.id}`)}><Copy/>Copy signing link</Button></div>{copied?.person===`mail-${person.id}`&&<CopiedLinkNotice id={`undelivered-link-${person.id}`} link={copied}/>}</>:undefined}/>
+      </section>
+      <section id="envelope-people" tabIndex={-1} aria-labelledby="people-title"><h2 id="people-title">{state==="completed"?"Who signed":recipients.length<2?"Who signs":ordered?"Who signs, in this order":"Who signs"}</h2>
+        {recipients.length?<SigningPeople envelope={envelope} workspace={workspace} canManage={canManage} disabled={busy} view={{onBusy:setChildBusy,onSaved:saved=>onSaved?.(saved),reread}}/>:<p className="draft-help">Nobody has been added yet.</p>}</section>
+      <section id="envelope-documents" tabIndex={-1} aria-labelledby="documents-title"><h2 id="documents-title">Documents</h2><EnvelopeFiles envelope={envelope} disabled={busy} onBusy={setChildBusy} onConfirmationPresence={onConfirmationPresence}/></section>
+      <section aria-labelledby="details-title"><h2 id="details-title">Details</h2>
+        <dl className="draft-summary">
+          <div><dt>Message</dt><dd>{envelope.title}{envelope.note?.trim()&&<small className="draft-note">{envelope.note.trim()}</small>}</dd></div>
+          {envelope.folder&&<div><dt>Folder</dt><dd>{envelope.folder}</dd></div>}
+          {envelope.tags.length>0&&<div><dt>Tags</dt><dd>{envelope.tags.join(", ")}</dd></div>}
+          {envelope.expires_at&&state!=="draft"&&<div><dt>Time to sign</dt><dd>{state==="expired"?"Ended ":"Until "}{formatMinute(envelope.expires_at)}</dd></div>}
+          {canManage&&state!=="draft"&&<>
+            <div><dt>Signed copy to</dt><dd>{envelope.copy_email??"Nobody else"}</dd></div>
+            {open&&<div><dt>Reminders</dt><dd>{days?`After ${counted(days,"day")}`:"Off"}{emailOff&&<small className="draft-note">Email is switched off in this workspace, so nobody is reminded for now.</small>}</dd>{change}</div>}
+            {finished&&<div><dt>Retention</dt><dd>{lifecycle?.retention_at?`${lifecycle.archived_at?"":"Moves to the archived envelopes on "}${formatMinuteUtc(lifecycle.retention_at)}`:"Not set. It stays in the active list until you archive it."}</dd>{change}</div>}
+          </>}
+        </dl>
+        {state!=="draft"&&<p className="draft-help">The documents, fields and people can’t be changed after sending.</p>}</section>
+      <section id="envelope-activity" tabIndex={-1} aria-labelledby="activity-title"><h2 id="activity-title">Activity <span>in UTC</span></h2>
+        <EnvelopeActivity id={id} initial={{events:envelope.events,nextActivityCursor:envelope.nextActivityCursor??null}} all={allActivity} onAll={()=>{setAllActivity(true);if(addressed)replaceAddress(withEnvelopeTab(location.href,"activity"));}}/></section>
+    </div></div>
+    {part&&<EnvelopePartDialog key={part.session} part={part.name} open={part.open} envelope={envelope} disabled={task.busy} onClose={closePart} onClosed={()=>{const from=opener.current;(from?.isConnected?from:menu.current??heading.current)?.focus({preventScroll:true});}} onBusy={setChildBusy} onDirty={setDirty} onDone={task.say} onSaved={onSaved} onVersion={version=>setEnvelope(old=>old&&{...old,version})} onConfirmationPresence={onConfirmationPresence} reread={reread} onCopy={openCopy}/>}
+  </div>;
+}

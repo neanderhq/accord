@@ -1,0 +1,146 @@
+// An envelope after it was sent, on one page: every state and role, the files, the people, the menu and older addresses. Run it against a running local copy.
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { unzipSync } from "fflate";
+import { choice } from "./helpers/browser-checks.mjs";
+import { bytes,envelope,envelopeChecks,file,fits,gate,person,wait } from "./helpers/envelopes.mjs";
+import { outputsOf,sentEnvelope,sentStates,signed } from "./helpers/sent-envelopes.mjs";
+
+const {check,finish}=await envelopeChecks(process.env.ACCORD_VIEW_ORIGIN||"http://127.0.0.1:56327",choice(process.argv[2]));
+const button=(where,name)=>where.getByRole("button",{name,exact:true});
+const menuOf=async(page,drawer)=>{await button(drawer,"More for this envelope").click();await page.getByRole("menu").waitFor();const items=await page.getByRole("menuitem").allInnerTexts();await page.keyboard.press("Escape");await page.getByRole("menu").waitFor({state:"detached"});return items;};
+const part=async(page,where,name,title=name)=>{await button(where,"More for this envelope").click();await page.getByRole("menuitem",{name,exact:true}).click();const dialog=page.getByRole("dialog",{name:title,exact:true});await dialog.waitFor();return dialog;};
+const focusOn=(page,what)=>wait(()=>page.evaluate(what=>[document.activeElement?.getAttribute("aria-label"),document.activeElement?.id,document.activeElement?.textContent].includes(what),what),`the focus is not on ${what}`);
+const sentence=drawer=>drawer.locator("#envelope-now").innerText().then(text=>text.replaceAll("\u00a0"," "));
+const look=async(page,name)=>{await page.waitForTimeout(250);if(process.env.SHOTS)await page.screenshot({path:`${process.env.SHOTS}/${name}.png`});await fits(page,name);};
+const bottom=drawer=>drawer.locator(".draft-body").evaluate(el=>{el.scrollTop=el.scrollHeight;});
+/** Signed files whose fingerprint fits what the fictional server gives back. */
+const real=documents=>outputsOf(documents).map(output=>({...output,size:bytes.length,sha256:createHash("sha256").update(bytes).digest("hex")}));
+const signedFiles=page=>page.route("**/api/envelopes/*/outputs?*",route=>route.fulfill({contentType:"application/pdf",body:bytes}));
+
+const expected={
+  sent:["Waiting for Avery Morgan and Jordan Lee.","Remind 2 people"],viewed:["Waiting for Avery Morgan and Jordan Lee.","Remind 2 people"],
+  "part-signed":["Waiting for Jordan Lee. Avery Morgan signed on Dec 22, 2026.","Send a reminder"],completed:["Everyone has signed. It was completed on Dec 23, 2026.","Download signed files"],
+  declined:["Jordan Lee declined to sign on Dec 23, 2026. 1 of 2 people had signed.","Make a corrected copy"],expired:[/^The time to sign ended on Dec 27, 2026 at .* 1 of 2 people had signed\.$/,"Make a corrected copy"],
+  voided:["This envelope was voided on Dec 23, 2026. Nobody can sign it any more.","Make a corrected copy"],
+};
+/** Every card has the same size and holds its own text. */
+const cards=async drawer=>{const all=await drawer.locator(".file-tiles>li").evaluateAll(all=>all.map(one=>{const {width,height}=one.getBoundingClientRect();return {size:`${Math.round(width)}x${Math.round(height)}`,fits:one.scrollHeight<=one.clientHeight&&one.scrollWidth<=one.clientWidth};}));assert.equal(new Set(all.map(one=>one.size)).size,1,"the cards differ");assert.equal(all.every(one=>one.fits),true,"a card is too small for its text");};
+const waiting=["sent","viewed","part-signed"],offers=(state,role)=>role==="read-only"?["Evidence details"]:["Share with a colleague","Save as a template","Reminders and retention","Evidence details",...(waiting.includes(state)?["Test links","Void envelope"]:[...(state==="completed"?["Test links"]:[]),"Archive",...(role==="admin"?["Delete"]:[])])];
+for(const [width,dark] of [[1440,false],[1440,true],[390,false],[390,true],[320,false]])for(const state of sentStates)await check(`${state}: says what is happening, has the one action that fits, and stays in its place (${width}px, ${dark?"dark":"light"})`,async({page,show})=>{
+  const drawer=await show(),[text,action]=expected[state],said=await sentence(drawer);if(text instanceof RegExp)assert.match(said,text);else assert.equal(said,text);
+  assert.deepEqual(await drawer.locator(".envelope-now>button").allInnerTexts(),[action]);await look(page,`${width}${dark?"-dark":""}-${state}`);await bottom(drawer);await look(page,`${width}${dark?"-dark":""}-${state}-end`);
+  assert.deepEqual(await menuOf(page,drawer),offers(state,"admin"));
+  assert.equal(await drawer.evaluate(el=>[el,...el.querySelectorAll(".envelope-drawer-body,.draft-editor")].every(one=>one.scrollHeight<=one.clientHeight+1)),true,"the drawer itself can scroll");
+  const small=await drawer.locator("button:visible").evaluateAll(all=>all.filter(one=>!one.matches("[data-variant=link]")&&one.getBoundingClientRect().height+(one.closest(".file-buttons")?12:0)<(innerWidth<700?44:36)).map(one=>one.getAttribute("aria-label")??one.textContent));assert.deepEqual(small,[],"too small to press");
+  await cards(drawer);
+},()=>({width,height:width<500?844:960,dark,touch:width<500,email:true,list:[sentEnvelope(state)]}));
+
+for(const [who,options] of [["the sender",{role:"sender"}],["a viewer",{role:"read-only"}],["a colleague it is shared with",{role:"sender",theirs:true}]])for(const state of sentStates)await check(`${state}, for ${who}: only what this person may do`,async({page,state:server,show})=>{
+  await signedFiles(page);const drawer=await show(),reads=who!=="the sender",action=reads?state==="completed"?["Download signed files"]:[]:[expected[state][1]];
+  assert.deepEqual(await drawer.locator(".envelope-now>button").allInnerTexts(),action);assert.deepEqual(await menuOf(page,drawer),offers(state,reads?"read-only":"sender"));
+  assert.equal(await drawer.locator(".signing-people button").count()>0,!reads&&waiting.includes(state));assert.equal(await drawer.getByRole("button",{name:"Change reminders and retention"}).count(),reads?0:1);
+  await button(drawer,"View Price list 2027.pdf").click();const view=page.locator(".document-preview");if(state==="completed")await button(view,"As sent").click();await view.locator(".document-page[data-drawn]").first().waitFor();
+  assert.equal(server.calls.some(call=>!call.startsWith("GET")),false);
+},()=>({role:options.role,email:true,list:[sentEnvelope(state,options.theirs?{owner_id:"another-fixture-owner"}:{})]}));
+
+const long="Fictional_"+"studio_services_agreement_".repeat(4),crowd=()=>Array.from({length:10},(_,at)=>at<3?signed(at?`Signer Number ${at+1}`:`Maximiliana ${"Featherstonehaugh-".repeat(4)}Cholmondeley`,at+1):person(at===4?`${"Verylongname".repeat(6)}`:`Signer Number ${at+1}`,at+1,{email:`${"a-long-address-".repeat(at===4?5:1)}${at}@client.test`,has_access_code:at===5}));
+for(const [width,dark] of [[1440,false],[390,true],[320,false]])for(const routing of ["parallel","sequential"])await check(`ten people and long names stay in their place, ${routing} (${width}px)`,async({page,show})=>{
+  const drawer=await show();await look(page,`crowd-${width}-${routing}`);
+  assert.equal(await sentence(drawer),routing==="parallel"?`Waiting for Signer Number 4, ${"Verylongname".repeat(6)} and 5 others. 3 of 10 people have signed.`:`Waiting for Signer Number 4. ${"Verylongname".repeat(6)} signs next. 3 of 10 people have signed.`);
+  assert.equal(await drawer.getByRole("button",{name:/^Send a reminder to /}).count(),routing==="parallel"?7:1);assert.equal(await drawer.getByText(/^Gets the email when /).count(),routing==="parallel"?0:6);
+  await drawer.locator("#envelope-documents").scrollIntoViewIfNeeded();await look(page,`crowd-${width}-${routing}-files`);await bottom(drawer);await look(page,`crowd-${width}-${routing}-end`);
+  await cards(drawer);
+  for(const [name,title] of [["Share with a colleague"],["Evidence details"],["Void envelope","Void this envelope?"]]){await part(page,drawer,name,title);await look(page,`crowd-${width}-${routing}-${name}`);await page.keyboard.press("Escape");await page.getByRole("dialog",{name:title??name,exact:true}).waitFor({state:"detached"});}
+  await drawer.getByRole("button",{name:/^View Fictional/}).first().click();await page.locator(".document-preview .document-page[data-drawn]").first().waitFor();await look(page,`crowd-${width}-${routing}-file`);
+},()=>({width,height:width<500?844:960,dark,touch:width<500,email:true,list:[sentEnvelope("part-signed",{title:long,routing,documents:[file(`${long}a.pdf`),file(`${long}b.pdf`)],recipients:crowd(),folder:long.slice(0,60),tags:["averylongtagwithoutanyspaces12","averylongtagwithoutanyspaces13"],note:`${long} `.repeat(3)})]}));
+
+// Files
+await check("a file opens large with every page and its fields, as signed or as sent, and gives the focus back",async({page,show})=>{
+  await signedFiles(page);const drawer=await show();await button(drawer,"View Studio services agreement.pdf").click();const view=page.locator(".document-preview");await view.locator(".document-page[data-drawn]").first().waitFor();
+  assert.equal(await button(view,"Signed").getAttribute("aria-pressed"),"true");assert.equal(await view.locator(".place-box").count(),0,"the signed file shows no boxes");assert.equal(await view.locator(".document-page").count(),2);
+  await button(view,"As sent").click();await view.locator(".place-box").first().waitFor();assert.deepEqual(await view.locator(".place-box").evaluateAll(all=>all.map(one=>one.getAttribute("aria-label"))),["Signature for Avery Morgan","Date for Avery Morgan","Signature for Jordan Lee","Date for Jordan Lee"]);
+  for(const dark of [false,true]){await page.evaluate(on=>document.documentElement.classList.toggle("dark",on),dark);await page.waitForTimeout(250);const [one,two]=await view.locator(".file-version button").evaluateAll(all=>all.map(one=>getComputedStyle(one).borderColor));assert.notEqual(one,two,"nobody can see which version is open");}
+  await view.getByRole("region",{name:"Pages"}).evaluate(el=>{el.scrollTop=el.scrollHeight;});await view.locator(".document-page").nth(1).and(page.locator("[data-drawn]")).waitFor();
+  await page.keyboard.press("Escape");await view.waitFor({state:"detached"});await focusOn(page,"View Studio services agreement.pdf");assert.equal(await drawer.getAttribute("data-state"),"open");
+},()=>({list:[sentEnvelope("completed")]}));
+await check("downloads are checked first: one file as it is, all of them in one zip, and a changed one is refused",async({page,list,show})=>{
+  await signedFiles(page);const drawer=await show(),saved=async name=>{const [download]=await Promise.all([page.waitForEvent("download"),button(drawer,name).click()]);return [download.suggestedFilename(),await readFile(await download.path())];};
+  const [one,content]=await saved("Download Price list 2027-signed.pdf");assert.equal(one,"Price list 2027-signed.pdf");assert.ok(content.equals(bytes));await drawer.getByText("Checked and saved").waitFor();
+  const [all,packed]=await saved("Download signed files");assert.equal(all,"Studio services agreement-signed.zip");assert.deepEqual(Object.keys(unzipSync(new Uint8Array(packed))),["Studio services agreement-signed.pdf","Price list 2027-signed.pdf","completion-receipt.json"]);
+  await page.unroute("**/api/envelopes/*/outputs?*");await page.route("**/api/envelopes/*/outputs?*",route=>route.fulfill({contentType:"application/pdf",body:Buffer.from("changed")}));let more=0;page.on("download",()=>more++);
+  await button(drawer,"Download signed files").click();await drawer.locator(".envelope-answer [role=alert]").waitFor();await button(drawer,"Download Price list 2027-signed.pdf").click();await drawer.locator("#envelope-documents [role=alert]").waitFor();assert.equal(more,0,"a changed file was saved");void list;
+},()=>{const documents=[file("Studio services agreement.pdf"),file("Price list 2027.pdf")];return {list:[sentEnvelope("completed",{documents,outputs:real(documents)})]};});
+
+// People
+await check("reminders: to everyone who can sign, to one person, and a refusal names the person",async({page,state,list,show})=>{
+  const asked=[];state.answers.set("POST manage/reminder",request=>{const {recipientId}=request.postDataJSON();asked.push(recipientId);return state.refuse&&recipientId===state.refuse?{status:429,body:{error:"A reminder went out less than a minute ago."}}:{body:{}};});
+  const drawer=await show(),people=[...await drawer.locator(".signing-people b").allInnerTexts()];assert.equal(people.length,2);
+  await button(drawer,"Remind 2 people").click();await drawer.getByText("Avery Morgan and Jordan Lee get a reminder.").waitFor();assert.equal(new Set(asked).size,2);
+  state.refuse=asked[1];await button(drawer,"Remind 2 people").click();await drawer.getByText("Avery Morgan gets a reminder.").waitFor();await drawer.getByText("Jordan Lee: A reminder went out less than a minute ago.").waitFor();
+  await button(drawer,"Send a reminder to Jordan Lee").click();await drawer.locator(".signing-people").getByText("A reminder went out less than a minute ago.").waitFor();state.refuse=null;await button(drawer,"Send a reminder to Jordan Lee").click();await drawer.locator(".signing-people").getByText("Jordan Lee gets a reminder.").waitFor();
+  await button(drawer,"Remind 2 people").click();const told=drawer.getByText("Avery Morgan and Jordan Lee get a reminder.");await told.waitFor();Object.assign(list[0],sentEnvelope("declined",{id:list[0].id}));await page.evaluate(()=>window.dispatchEvent(new Event("focus")));await drawer.getByRole("heading",{name:/declined to sign/}).waitFor();assert.equal(await told.count(),0,"an old answer stays");assert.equal(await drawer.getByText(/gets a reminder/).count(),0);
+},()=>({email:true,list:[sentEnvelope("sent")]}));
+await check("without email: one link to copy at the top, the signing page opens from the person, and a new link replaces the old one",async({page,context,state,list,show})=>{
+  await page.addInitScript(()=>{window.copied=[];Object.defineProperty(navigator,"clipboard",{value:{write:async items=>{window.copied.push(await (await items[0].getType("text/plain")).text());}}});});
+  state.answers.set("POST manage/recipient-link",{body:{}});const drawer=await show();await button(drawer,"Copy the link for Jordan Lee").click();await drawer.locator(".envelope-now").getByText("Link copied. Send it only to Jordan Lee.").waitFor();assert.equal(await page.evaluate(()=>window.copied.length),1);
+  await button(drawer,"More for Jordan Lee").click();const opened=context.waitForEvent("page");await page.getByRole("menuitem",{name:"Open signing page"}).click();const tab=await opened;await tab.waitForURL("**/sign/fixture-*",{waitUntil:"commit"});await tab.close();await page.bringToFront();await focusOn(page,"More for Jordan Lee");
+  await button(drawer,"More for Jordan Lee").click();await page.getByRole("menuitem",{name:"Reissue this link"}).click();await drawer.getByText("There is a new link to copy. The one before no longer works.").waitFor();assert.ok(state.calls.includes("POST manage/recipient-link"));
+  // Once the person has signed, the note about their link goes.
+  await button(drawer,"Copy link for Jordan Lee").click();await drawer.locator(".signing-people").getByText("Link copied. Send it only to Jordan Lee.").waitFor();Object.assign(list[0],{state:"completed",version:4,recipients:list[0].recipients.map((one,at)=>signed(one.name,at+1))});await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await drawer.getByRole("heading",{name:/^Everyone has signed/}).waitFor();assert.equal(await drawer.getByText(/Link copied/).count(),0);
+},()=>({list:[sentEnvelope("part-signed")]}));
+await check("an email that did not arrive stays at the top with its fixes, and is not reminded about",async({page,state,list,show})=>{
+  state.answers.set("POST manage/send-again",()=>{delete list[0].recipients[0].mail_problem;return {body:{}};});const drawer=await show(),box=drawer.getByRole("list",{name:"Emails that did not arrive"});await look(page,"mail-problem");
+  assert.ok((await box.boundingBox()).y<(await drawer.locator("#envelope-people").boundingBox()).y);await button(drawer,"Send a reminder").waitFor();assert.equal(await button(drawer,"Send a reminder to Avery Morgan").count(),0);await drawer.locator(".signing-people").getByText("The email did not arrive").waitFor();
+  await button(drawer,"Send the email to Avery Morgan again").click();await drawer.locator(".envelope-answer").getByText(/The email to Avery Morgan is being sent again/).waitFor();await box.waitFor({state:"detached"});await button(drawer,"Remind 2 people").waitFor();
+},()=>({email:true,list:[sentEnvelope("sent",{recipients:[person("Avery Morgan",1,{mail_problem:"failed"}),person("Jordan Lee",2)]})]}));
+
+// Corrected copies
+for(const [name,state] of [["voiding","sent"],["a declined envelope","declined"],["an expired envelope","expired"]])await check(`a corrected copy after ${name}: made once, opened from the answer, and Back returns`,async({page,state:server,list,show})=>{
+  const [shown,copy]=list,calls=[];server.answers.set("POST void",()=>{calls.push("void");Object.assign(shown,{state:"voided",version:4});return {body:{}};});server.answers.set("POST manage/reissue",request=>{calls.push(["reissue",request.postDataJSON().reason]);return {body:{id:copy.id}};});
+  const drawer=await show(shown.title);let dialog;
+  if(state==="sent"){dialog=await part(page,drawer,"Void envelope","Void this envelope?");await dialog.getByLabel("Make a corrected copy to send again").click();}else{await button(drawer,"Make a corrected copy").click();dialog=page.getByRole("dialog",{name:"Make a corrected copy"});}
+  const make=button(dialog,state==="sent"?"Void and make a copy":"Make a copy");await dialog.getByLabel("Reason",{exact:true}).fill("ab");assert.equal(await make.isDisabled(),true);await dialog.getByLabel("Reason",{exact:true}).fill("Fictional reason");await make.click();await dialog.waitFor({state:"detached"});
+  assert.deepEqual(calls,[...(state==="sent"?["void"]:[]),["reissue","Fictional reason"]]);assert.equal(await drawer.locator(".draft-heading .status").innerText(),{sent:"Voided",declined:"Declined",expired:"Expired"}[state]);
+  await button(drawer,"Open the corrected copy").click();await drawer.locator("[data-draft]").waitFor();assert.equal(new URL(page.url()).searchParams.get("envelope"),copy.id);await page.goBack();await drawer.locator("#envelope-now").waitFor();assert.equal(new URL(page.url()).searchParams.get("envelope"),shown.id);
+},()=>({list:[sentEnvelope(state),envelope("Fixture corrected copy")]}));
+
+// Archive, deletion, activity, refresh
+await check("archived and deleted envelopes say so and come back from the page or the menu",async({page,state,list,show})=>{
+  state.answers.set("POST manage/lifecycle",request=>{const {action}=request.postDataJSON();list[0].lifecycle=action==="restore"?{retention_at:"2027-12-20T09:05:00Z"}:list[0].lifecycle;return {body:{retentionAt:"2027-12-20T09:05:00Z",restarted:false}};});
+  const drawer=await show();await drawer.getByText(/^Archived Dec 24, 2026 at 10:00 AM UTC\. It is listed under/).waitFor();assert.ok((await menuOf(page,drawer)).includes("Restore"));
+  const dialog=await part(page,drawer,"Restore","Restore this envelope?");await button(dialog,"Restore").click();await drawer.getByText("Envelope restored. Its retention date is still Dec 20, 2027 at 9:05 AM UTC.").waitFor();
+  list[0].lifecycle={deleted_at:"2026-12-24T10:00:00Z"};await page.reload();await drawer.getByText("This envelope was deleted. The signed originals are kept.").waitFor();assert.deepEqual(await drawer.locator(".envelope-now>button").allInnerTexts(),["Restore"]);assert.equal((await menuOf(page,drawer)).includes("Delete"),false);
+},()=>({list:[sentEnvelope("completed",{lifecycle:{archived_at:"2026-12-24T10:00:00Z",retention_at:"2027-12-20T09:05:00Z"}})]}));
+await check("activity: the newest first, five at the start, all on request, older ones below",async({page,drawer,show})=>{
+  await page.route("**/api/envelopes/*/activity?*",route=>route.fulfill({contentType:"application/json",body:JSON.stringify({events:[{id:"old",event:"template_used",actor:"Alex Rivera",created_at:"2026-12-01T00:00:00Z",data:{}}],nextActivityCursor:null})}));
+  await show();const list=drawer.getByRole("list",{name:"Envelope activity"}),names=()=>list.locator("strong").allInnerTexts();assert.deepEqual(await names(),["completed","signed","consented","viewed","sent"]);assert.equal(await list.locator("time").first().getAttribute("title"),"2026-12-23T14:12:01.000Z");
+  await button(drawer,"Show all").click();assert.equal((await names()).length,7);assert.equal(new URL(page.url()).searchParams.get("tab"),"activity");await button(drawer,"Load older activity").click();await wait(async()=>(await names()).at(-1)==="template used","older entries are not at the end");
+},()=>({list:[sentEnvelope("completed",{nextActivityCursor:"fixture-cursor"})]}));
+await check("while people sign, the page keeps up by itself and leaves an open dialog alone",async({page,list,show})=>{
+  await page.clock.install();const drawer=await show(),dialog=await part(page,drawer,"Void envelope","Void this envelope?");await dialog.getByLabel("Reason",{exact:true}).fill("Still typing");
+  Object.assign(list[0],{state:"part-signed",version:4,recipients:[signed("Avery Morgan",1),list[0].recipients[1]]});await page.clock.runFor(21000);await wait(async()=>/^Waiting for Jordan Lee\./.test(await sentence(drawer)),"the page did not keep up");
+  assert.equal(await dialog.getByLabel("Reason",{exact:true}).inputValue(),"Still typing");
+},()=>({list:[sentEnvelope("sent")]}));
+
+// Addresses and keyboard
+for(const place of ["drawer","page"])await check(`older addresses still lead to the right part, in the ${place}`,async({page,list,state,start})=>{
+  await start();const {origin}=new URL(page.url()),[one]=list,go=async query=>{await page.goto(place==="drawer"?`${origin}/envelopes?envelope=${one.id}&${query}`:`${origin}/envelopes/${one.id}?${query}`);await page.locator("#envelope-now").waitFor();};
+  for(const [query,area] of [["step=recipients","people"],["step=signing","people"],["step=fields","documents"],["tab=activity","activity"]]){await go(query);await focusOn(page,`envelope-${area}`);await page.waitForTimeout(350);const box=await page.locator(`#envelope-${area}`).boundingBox();assert.ok(box.y>=0&&box.y<900,`${query} is not in view (${box.y})`);if(place==="drawer")assert.equal(await page.evaluate(()=>window.scrollY),0);}
+  for(const [query,title] of [["step=sharing","Share with a colleague"],["step=lifecycle","Reminders and retention"]]){await go(query);const dialog=page.getByRole("dialog",{name:title,exact:true});await dialog.waitFor();await page.keyboard.press("Escape");await dialog.waitFor({state:"detached"});assert.equal(new URL(page.url()).searchParams.get("step"),null);await focusOn(page,"More for this envelope");}
+  await go("step=review");assert.equal(await page.getByRole("dialog",{name:"Share with a colleague"}).count(),0);state.role="read-only";await go("step=sharing");await page.waitForTimeout(300);assert.equal(await page.getByRole("dialog",{name:"Share with a colleague"}).count(),0);
+},()=>({list:[sentEnvelope("completed")]}));
+await check("by keyboard: every action is reached in reading order, and the menu opens, chooses and closes",async({page,drawer,show})=>{
+  await show();await button(drawer,"More for this envelope").focus();const passed=[];
+  for(let i=0;i<9;i++){await page.keyboard.press("Tab");passed.push(await page.evaluate(()=>{const {activeElement:at}=document,{outlineWidth,boxShadow}=getComputedStyle(at);return [at.getAttribute("aria-label")??at.textContent,outlineWidth!=="0px"||boxShadow!=="none"];}));}
+  assert.deepEqual(passed.map(([name])=>name),["Close","Send a reminder","Send a reminder to Jordan Lee","More for Jordan Lee","View Studio services agreement.pdf","View Price list 2027.pdf","Change reminders and retention","Show all","More for this envelope"]);assert.ok(passed.every(([,seen])=>seen),`focus is not visible: ${JSON.stringify(passed)}`);
+  await page.keyboard.press("Enter");await focusOn(page,"Share with a colleague");await page.keyboard.press("End");await focusOn(page,"Void envelope");await page.keyboard.press("Enter");const dialog=page.getByRole("dialog",{name:"Void this envelope?"});await dialog.waitFor();await focusOn(page,"part-reason");await page.keyboard.press("Escape");await dialog.waitFor({state:"detached"});await focusOn(page,"More for this envelope");
+},()=>({email:true,list:[sentEnvelope("part-signed")]}));
+await check("nothing on the page runs twice: every action waits while one is running",async({page,state,show})=>{
+  const drawer=await show();state.answers.set("POST manage/reminder",{body:{}});state.hold=gate();await button(drawer,"Send a reminder").click();await wait(()=>button(drawer,"Close").isDisabled(),"Close stays available");
+  for(const name of ["Send a reminder","Send a reminder to Jordan Lee","More for this envelope","Change reminders and retention"])assert.equal(await button(drawer,name).isDisabled(),true,name);await page.keyboard.press("Escape");await page.waitForTimeout(250);assert.equal(await drawer.getAttribute("data-state"),"open");
+  state.hold.release();state.hold=null;await drawer.getByText("Jordan Lee gets a reminder.").waitFor();assert.equal(state.calls.filter(call=>call==="POST manage/reminder").length,1);
+},()=>({email:true,list:[sentEnvelope("part-signed")]}));
+await finish();
