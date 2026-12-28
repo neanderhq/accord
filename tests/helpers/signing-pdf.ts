@@ -139,3 +139,18 @@ export async function assertTypedPdfMatchesScreen(bytes:Uint8Array,marks:ScreenM
   }
  } finally {await task.destroy();}
 }
+
+// Text as a PDF reader finds it: size in points, and its box in displayed page points from the top left.
+export async function pdfTextItems(bytes:Uint8Array,page=1) {
+ const {pdfjs,standardFontDataUrl}=await renderer();
+ const task=pdfjs.getDocument({data:new Uint8Array(bytes),standardFontDataUrl});
+ try {
+  const source=await (await task.promise).getPage(page),viewport=source.getViewport({scale:1});
+  const {items}=await source.getTextContent();
+  return items.flatMap(item=>{
+   if(!("str" in item)||!item.str.trim())return [];
+   const [a,b,,,x,y]=pdfjs.Util.transform(viewport.transform,item.transform);
+   return [{text:item.str,size:Math.hypot(a,b),x,baseline:y,width:item.width}];
+  });
+ } finally {await task.destroy();}
+}

@@ -133,7 +133,7 @@ await check("reminder dialog: locked while saving",async f=>{
 });
 await check("sending: locked while saving",async f=>{
  const {page,set,state}=f,open=await drawer(f);await open.getByRole("button",{name:/Review/}).first().click();await open.getByRole("button",{name:"Review & freeze for signing"}).click();const dialog=page.getByRole("dialog",{name:"Freeze this envelope for signing?"});
- const hold=gate();set("POST /api/envelopes/fixture-envelope/send",()=>{state.envelopes[0].state="sent";return {};},{hold});await dialog.getByRole("button",{name:"Confirm & freeze"}).click();await f.staysOpen(dialog);hold.release();await dialog.waitFor({state:"hidden"});await open.getByText("Frozen for signing.",{exact:false}).waitFor();
+ const hold=gate();set("POST /api/envelopes/fixture-envelope/send",()=>{state.envelopes[0].state="sent";return {};},{hold});await dialog.getByRole("button",{name:"Confirm & freeze"}).click();await f.staysOpen(dialog);hold.release();await dialog.waitFor({state:"hidden"});await open.getByText("Ready for signing.",{exact:false}).waitFor();
 });
 await check("delete envelope: locked while saving",async f=>{
  const {page,set,state}=f;state.envelopes[0].state="completed";const open=await drawer(f);await open.getByRole("button",{name:/Lifecycle/}).click();await open.getByRole("button",{name:"Delete",exact:true}).click();const dialog=page.getByRole("dialog",{name:"Delete this envelope?"});await dialog.getByLabel(/Reason/).fill("Fictional reason");
@@ -223,6 +223,22 @@ await check("public signing: consent waits while a decline is unanswered",async 
  await page.getByRole("button",{name:"Decline to sign"}).click();await dialog.getByLabel("Reason").fill("Fictional reason");set(`POST /api/sign/${token}/decline`,"offline");await dialog.getByRole("button",{name:"Confirm decline"}).click();await dialog.getByText(/your decline may have been recorded/).waitFor();
  await page.keyboard.press("Escape");await dialog.waitFor({state:"hidden"});assert.equal(await confirm.isDisabled(),true);assert.equal(await agree.isDisabled(),true);
 });
+await check("public signing: leaving asks once something is filled in, and not after signing",async f=>{
+ const {page,set}=f,token=await signingPage(f),field=page.locator("#value-f1"),asked=[];page.on("dialog",box=>{asked.push([box.type(),box.message()]);void box.dismiss();});
+ await page.reload();await field.waitFor();assert.deepEqual(asked,[],"an untouched page asked");
+ await field.fill("Avery Morgan");await page.reload({timeout:1500}).catch(()=>{});assert.deepEqual(asked.map(([type])=>type),["beforeunload"]);
+ await page.locator(".signing-header a").click();await page.waitForTimeout(400);assert.deepEqual(asked[1],["confirm","Leave without signing? What you filled in will be lost."]);assert.ok(page.url().endsWith(token));assert.equal(await field.inputValue(),"Avery Morgan");
+ await field.fill("");await page.reload();await field.waitFor();assert.equal(asked.length,2,"an emptied page asked");
+ await field.fill("Avery Morgan");set(`POST /api/sign/${token}/submit`,{state:"completed"});await page.getByRole("button",{name:"Review & submit signature"}).click();await page.getByRole("dialog").getByRole("button",{name:"Confirm & sign"}).click();await page.getByText("Your signature is recorded").waitFor();await page.reload();assert.equal(asked.length,2,"a signed page asked");
+});
+for(const width of [1440,390])await check(`public signing: an answer that is too long for its field says so while typing (${width}px)`,async f=>{
+ const {page,set}=f,token=await signingAnswers(f),field={id:"f1",documentId:"d1",recipientId:"r1",type:"text",page:0,x:60,y:100,width:160,height:36,required:true};
+ set(`GET /api/sign/${token}`,{branding:{name:"Northstar Studio",color:"#2563eb",logo:null},id:"e1",title:"Fictional agreement",state:"sent",expiresAt:"2026-12-31T00:00:00Z",recipient:{id:"r1",name:"Avery Morgan",email:"avery@client.test",consented:true},fields:[field],documents:[{id:"d1",name:"agreement.pdf",size:10,sha256:"0",geometry:[{x:0,y:0,width:600,height:800,rotation:0}]}]});
+ await page.goto(`${origin}/sign/${token}`);const input=page.locator("#value-f1"),warning=page.getByText(/^This answer is too long for its space in the document\. Shorten it by about \d+ characters\.$/);
+ await input.fill("Unit 14, Harbour Business Park");assert.equal(await warning.count(),0);await input.fill("word ".repeat(80).trim());await warning.waitFor();assert.equal(await input.getAttribute("aria-invalid"),"true");
+ await page.getByRole("button",{name:"Review & submit signature"}).click();assert.equal(await page.getByRole("dialog").count(),0);assert.equal(await input.evaluate(node=>node===document.activeElement),true);
+ await input.fill("Unit 14, Harbour Business Park");await page.getByRole("button",{name:"Review & submit signature"}).click();await page.getByRole("dialog").waitFor();
+},{width});
 await check("public signing: a closed link says the person may already have signed",async f=>{
  const {page,set}=f,token=await signingAnswers(f);set(`GET /api/sign/${token}`,{error:"Signing is closed for this recipient or envelope.",code:"SIGNING_CLOSED"},{status:410});await page.goto(`${origin}/sign/${token}`);await page.getByText("You may already have signed it.",{exact:false}).waitFor();
 });
@@ -382,6 +398,56 @@ await check("lost access and sign-out drop everything kept",async f=>{
  const stored=await page.evaluate(()=>JSON.stringify([{...localStorage},{...sessionStorage}]));for(const text of [contact.name,contact.email,"Fictional"])assert.ok(!stored.includes(text),`browser storage holds ${text}`);
  set("DELETE /api/auth/managed",{});state.status=401;const before=(await f.identity()).sentinel;await page.getByRole("button",{name:"Sign out"}).click();await page.waitForURL("**/login*");await page.goBack();await page.getByRole("heading",{name:"Welcome back"}).waitFor();
  assert.notEqual((await f.identity()).sentinel,before,"Back brought the signed-in page back");assert.equal(await page.getByText(contact.email).count(),0);
+});
+// ---- Private links to copy
+const clipboard=page=>page.addInitScript(()=>{window.copied=[];const answer=async items=>{if(window.refuseCopy)throw new DOMException("Refused","NotAllowedError");window.copied.push(await (await items[0].getType("text/plain")).text());};Object.defineProperty(navigator,"clipboard",{value:{write:answer}});});
+const fits=async(page,area)=>assert.deepEqual(await area.locator("button:visible,label:visible,input:visible").evaluateAll(all=>all.filter(e=>{const card=e.closest("[data-slot=card],section")?.getBoundingClientRect().right??innerWidth,box=e.getBoundingClientRect();return box.right>card+1||box.right>innerWidth;}).map(e=>e.textContent||e.value)),[],"something is cut off at the right edge");
+for(const width of [1440,390])await check(`signing link: copy it, or show it when the browser refuses (${width}px)`,async f=>{
+ const {page,set,state}=f,link=`${origin}/sign/${"fictional-link-".repeat(4)}`;await clipboard(page);const envelope=structuredClone(state.envelopes.find(e=>e.id==="fixture-envelope"));set("GET /api/envelopes/fixture-envelope",{...envelope,state:"sent",recipients:[{id:"r1",name:"Avery Morgan",email:"avery@client.test",status:"pending",routing_order:1}]});set("POST /api/manage/copy-signing-link",{url:link});
+ await page.goto(`${origin}/envelopes/fixture-envelope`);await page.locator(".envelope-steps").getByRole("button",{name:/Signing & evidence/}).click();const copy=page.getByRole("button",{name:/^Copy signing link for /}).first();await copy.click();await page.getByText(/^Link copied\. Send it only to /).waitFor();assert.deepEqual(await page.evaluate(()=>window.copied),[link]);
+ await page.evaluate(()=>{window.refuseCopy=true;});await copy.click();const byHand=page.getByLabel(/didn’t allow copying/);await byHand.waitFor();assert.equal(await byHand.inputValue(),link);await fits(page,page.locator(".envelope-editor"));
+},{width});
+for(const width of [1440,390])await check(`waiting invitations: copy, resend and cancel (${width}px)`,async f=>{
+ const {page,set,sent}=f,link=`${origin}/invite/fictional-invitation`,invite={id:"i1",email:"robin@accord.test",role:"sender",created_at:"2026-12-01T09:00:00Z",expires_at:"2026-12-08T09:00:00Z",expired:false,invited_by:"Alex Rivera"};let waiting=[invite,{...invite,id:"i2",email:"casey@accord.test",expired:true}];
+ await clipboard(page);set("GET /api/team",members);set("GET /api/manage/invites",()=>waiting);set("POST /api/manage/invite-link",{url:link});await page.goto(`${origin}/team`);const list=page.locator(".team-invitations");await list.getByText("casey@accord.test").waitFor();
+ assert.equal(await list.getByText("Expired",{exact:true}).count(),1);assert.equal(await list.getByRole("button",{name:/^Copy the invitation link/}).count(),1,"an expired link can be copied");
+ await list.getByRole("button",{name:"Copy the invitation link for robin@accord.test"}).click();await list.getByText("Link copied. Send it only to robin@accord.test.").waitFor();assert.deepEqual(await page.evaluate(()=>window.copied),[link]);assert.equal(await page.getByText(link).count(),0);
+ await page.evaluate(()=>{window.refuseCopy=true;});await list.getByRole("button",{name:"Copy the invitation link for robin@accord.test"}).click();const byHand=list.getByLabel(/didn’t allow copying/);await byHand.waitFor();assert.equal(await byHand.inputValue(),link);await fits(page,list);
+ await list.getByRole("button",{name:"More actions for robin@accord.test"}).click();await page.getByRole("menuitem",{name:"Cancel invitation"}).click();const dialog=page.getByRole("dialog",{name:"Cancel this invitation?"});await dialog.getByRole("button",{name:"Keep invitation"}).click();await dialog.waitFor({state:"hidden"});assert.equal(sent.includes("POST /api/manage/invite-cancel"),false);
+ const hold=gate();set("POST /api/manage/invite-cancel",()=>{waiting=waiting.slice(1);return {cancelled:true};},{hold});await list.getByRole("button",{name:"More actions for robin@accord.test"}).click();await page.getByRole("menuitem",{name:"Cancel invitation"}).click();await dialog.getByRole("button",{name:"Cancel invitation"}).click();await page.waitForTimeout(200);assert.equal(await dialog.count(),1);hold.release();await dialog.waitFor({state:"hidden"});await list.getByText("robin@accord.test",{exact:true}).waitFor({state:"detached"});
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+},{width});
+await check("a closed invitation says why before asking for anything",async f=>{
+ const {page,set}=f;set("POST /api/account/invite-check",{error:"This invitation expired. Ask the person who invited you for a new one.",code:"INVITE_EXPIRED"},{status:410});await page.goto(`${origin}/invite/fictional-invitation`);await page.getByRole("heading",{name:"This invitation can’t be used"}).waitFor();
+ await page.getByText("This invitation expired.",{exact:false}).waitFor();assert.equal(await page.locator("input").count(),0);assert.equal(await page.getByRole("link",{name:"Go to sign in"}).getAttribute("href"),"/login");
+});
+// ---- A session that ends while someone works
+async function signInAnswers({page,set,context},{person="alex@accord.test"}={}){
+ set("GET /api/auth/managed",{apiKey:"fictional-key",authDomain:"fictional.test",projectId:"fictional",tenantId:"fictional",emulatorUrl:origin});set("POST /api/auth/managed",{signedIn:true});
+ const token=["{}",JSON.stringify({sub:"u1",exp:Math.floor(Date.now()/1000)+3600,iat:Math.floor(Date.now()/1000),firebase:{tenant:"fictional"}}),"x"].map(part=>Buffer.from(part).toString("base64url")).join(".");
+ await context.route("**/identitytoolkit.googleapis.com/**",route=>{const password=route.request().postDataJSON()?.password;return route.fulfill(password==="wrong password"?{status:400,contentType:"application/json",body:JSON.stringify({error:{code:400,message:"INVALID_LOGIN_CREDENTIALS"}})}:{contentType:"application/json",body:JSON.stringify(route.request().url().includes("lookup")?{users:[{localId:"u1",email:person,emailVerified:true,tenantId:"fictional",providerUserInfo:[]}]}:{localId:"u1",email:person,idToken:token,refreshToken:"fictional-refresh",expiresIn:"3600",tenantId:"fictional"})});});
+}
+for(const width of [1440,390])await check(`ended session: the page and typed text stay until the same person signs in (${width}px)`,async f=>{
+ const {page,set,state}=f;await signInAnswers(f);const open=await drawer(f),title=page.locator(".envelope-drawer").getByLabel("Title",{exact:true});await title.fill("Typed before the session ended");
+ state.status=401;set("PATCH /api/envelopes/fixture-envelope",{error:"Sign in to your workspace.",code:"SIGN_IN_REQUIRED"},{status:401});await open.getByRole("button",{name:"Save draft"}).click();
+ const dialog=page.getByRole("dialog",{name:"You were signed out"}),password=dialog.getByLabel("Password");await dialog.getByText("Sign in to continue. Your work is still here.").waitFor();
+ assert.equal(await dialog.getByLabel("Email address").inputValue(),"alex@accord.test");await page.waitForFunction(()=>document.activeElement?.id==="session-password");
+ await page.keyboard.press("Escape");await page.mouse.click(4,4);await page.evaluate(()=>window.dispatchEvent(new Event("focus")));await page.waitForTimeout(400);assert.equal(await dialog.count(),1);assert.equal(await title.inputValue(),"Typed before the session ended");
+ const box=await dialog.boundingBox();assert.ok(box.x>=0&&box.x+box.width<=width);
+ await password.fill("wrong password");await page.keyboard.press("Enter");await dialog.getByText(/Email or password could not be verified/).waitFor();assert.equal(await password.inputValue(),"");
+ state.status=200;const writes=state.saves;await password.fill("a fictional password");await page.keyboard.press("Enter");await dialog.waitFor({state:"hidden"});assert.equal(await title.inputValue(),"Typed before the session ended");
+ await page.waitForTimeout(300);assert.equal(f.sent.filter(key=>key.startsWith("PATCH")).length,1,"the draft was saved by itself");assert.equal(state.saves,writes);await open.getByText("You were signed out, so this wasn’t saved. Save it again.").waitFor();
+ f.answers.delete("PATCH /api/envelopes/fixture-envelope");await open.getByRole("button",{name:"Save draft"}).click();await open.getByText("Draft saved to the database").waitFor();assert.equal(state.saves,writes+1);
+},{width});
+await check("ended session: another person gets a fresh app without the typed text",async f=>{
+ const {page,state}=f,asked=[];page.on("dialog",box=>{asked.push(box.type());void box.accept();});await signInAnswers(f,{person:"sam@accord.test"});await drawer(f);await page.locator(".envelope-drawer").getByLabel("Title",{exact:true}).fill("Private words");
+ state.status=401;await page.evaluate(()=>window.dispatchEvent(new Event("focus")));const dialog=page.getByRole("dialog",{name:"You were signed out"});await dialog.getByLabel("Email address").fill("sam@accord.test");await dialog.getByLabel("Password").fill("a fictional password");
+ state.status=200;state.user="fixture-second-person";const before=(await f.identity()).timeOrigin;await dialog.getByRole("button",{name:"Sign in"}).click();await page.waitForURL(`${origin}/`);await page.locator(".app-sidebar").waitFor();
+ assert.notEqual((await f.identity()).timeOrigin,before,"the page was not loaded again");assert.equal(await page.getByText("Private words").count(),0);assert.deepEqual(asked,[]);
+});
+await check("signing out in one tab clears the others",async f=>{
+ const {page,set,context,state}=f;await drawer(f);const second=await context.newPage();await second.goto(`${origin}/envelopes`);await second.locator(".document-link").first().waitFor();
+ set("DELETE /api/auth/managed",{});state.status=401;await second.getByRole("button",{name:"Sign out"}).click();await page.waitForURL("**/login*");assert.equal(await page.locator(".envelope-drawer").count(),0);await second.close();
 });
 }finally{await browser.close();}
 console.log(`${passed} passed, ${failed.length} failed`);

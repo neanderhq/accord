@@ -11,11 +11,12 @@ import { Textarea } from "./ui/textarea";
 import { Checkbox } from "./ui/checkbox";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "./ui/dialog";
-import { useSavingGuard } from "./navigation-guard";
+import { useUnsentGuard } from "./navigation-guard";
 import { PdfPage } from "./pdf-page";
 import { Downloads } from "./downloads";
 import { formatMinute } from "@/lib/dates";
 import { CONSENT_TEXT, SigningFieldError, validateValues, type Field } from "@/lib/model";
+import { displayedBox, tooLong } from "@/lib/field-text";
 import { DRAW_PREFIX } from "@/lib/drawing";
 import { parseDrawing } from "@/lib/drawing";
 import type { DocumentView, OutputView } from "@/lib/ui-types";
@@ -68,10 +69,11 @@ export function Signing({token}:{token:string}) {
    void load("", controller.signal);
    return () => controller.abort();
  }, [token]); // Tokens are route-local, never stored in localStorage.
- // The access check also sets busy, but only before there is a document to answer for.
- useSavingGuard(busy&&!!view);
  // The attempt whose answer is still missing. Until the server settles it, nothing it sent may change.
  const [unanswered,setUnanswered]=useState(""),[closed,setClosed]=useState(false);
+ // Answers live only on this page until they are submitted. The access check also sets busy, but before there is a document.
+ const typed=!done&&!closed&&(Object.values(values).some(Boolean)||declining&&!!reason.trim());
+ useUnsentGuard(!!view&&typed,busy&&!!view,"Leave without signing? What you filled in will be lost.");
  async function post(action:string,body:unknown){
    const again=unanswered===action;
    try{const answer=await api<{state:string;consented?:boolean}>(`${base}/${action}`,{method:"POST",headers:activeCode?{"x-access-code":activeCode}:{},body:JSON.stringify(body)});setUnanswered("");return answer;}
@@ -99,10 +101,11 @@ export function Signing({token}:{token:string}) {
    setValues(previous => ({ ...previous, [fieldId]: value }));
    setFieldError(previous => previous?.fieldId === fieldId ? null : previous);
  }
+ const rotation=(field:Field)=>view?.documents.find(d=>d.id===field.documentId)?.geometry[field.page]?.rotation??0;
  function review() {
    if (!view) return;
    try {
-     validateValues(view.fields, values);
+     validateValues(view.fields, values, rotation);
      setFieldError(null);
      setError(null);
      setConfirm(true);
@@ -127,8 +130,8 @@ export function Signing({token}:{token:string}) {
      <fieldset disabled={!consented||busy||unanswered==="submit"} className="form-stack">
        {view.fields.map(field => {
          const id = `value-${field.id}`;
-         const error = fieldError?.fieldId === field.id ? fieldError.message : null;
          const value = values[field.id];
+         const error = fieldError?.fieldId === field.id ? fieldError.message : field.type === "text" && typeof value === "string" ? tooLong(value, displayedBox(field, rotation(field))) : null;
          const drawing = typeof value === "string" && value.startsWith(DRAW_PREFIX) ? value : undefined;
          const attributes = { id, "aria-invalid": error ? true : undefined, "aria-describedby": error ? `${id}-error` : undefined, onFocus: () => selectField(field) };
          return <div key={field.id} className={selected === field.id ? "sign-field active" : "sign-field"}>

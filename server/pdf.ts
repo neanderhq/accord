@@ -2,6 +2,7 @@ import { PDFDocument, PDFName, PDFDict, PDFArray, StandardFonts, rgb, degrees } 
 import { isDrawing,parseDrawing } from "../lib/drawing";
 import { hash } from "./crypto";
 import { AppError } from "./errors";
+import { fitText } from "../lib/field-text";
 import type { Field, Geometry } from "../lib/model";
 export const MAX_BYTES = 8 * 1024 * 1024;
 export async function inspectPdf(bytes: Uint8Array) {
@@ -45,6 +46,12 @@ export async function flatten(bytes: Uint8Array, fields: Field[], values: Record
     const text=v === true ? "X" : String(v);
     const rotation=((page.getRotation().angle%360)+360)%360;
     const placement=textPlacement(f,rotation);
+    if(f.type==="text"||f.type==="name") {
+      const {size,lines,lead}=fitText(text,placement);
+      const last=Math.max(2,(placement.height-size-(lines.length-1)*lead)/2);
+      lines.forEach((line,i)=>page.drawText(line,{...placement.point(3,last+(lines.length-1-i)*lead),size,font,rotate:degrees(rotation),color:rgb(.08,.14,.23)}));
+      continue;
+    }
     const width=chosen.widthOfTextAtSize(text, 1);
     const size=Math.min(f.type === "signature" ? 22 : 12, placement.height-4, (placement.width-6)/Math.max(width,1));
     const baseline=Math.max(2,(placement.height-size)/2);

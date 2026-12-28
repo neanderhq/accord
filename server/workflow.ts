@@ -484,7 +484,9 @@ export async function submit(a:Access,input:unknown) {
   const digest=hash(JSON.stringify(Object.fromEntries(Object.entries(v.values).sort(([a],[b])=>a.localeCompare(b)))));
   return signing(a,async(c,e,r)=>{
     if(!r.consent_at) fail(409,"CONSENT_REQUIRED","Give explicit electronic consent before signing.");
-    const assigned=e.fields.filter(f=>f.recipientId===r.id);try {validateValues(assigned,v.values);}catch(err){fail(400,"FIELDS_REQUIRED",(err as Error).message);}
+    const assigned=e.fields.filter(f=>f.recipientId===r.id);
+    const geometry=new Map((await c.query<{id:string;geometry:Geometry[]}>("SELECT id,geometry FROM documents WHERE envelope_id=$1",[e.id])).rows.map(d=>[d.id,d.geometry]));
+    try {validateValues(assigned,v.values,f=>geometry.get(f.documentId)?.[f.page]?.rotation??0);}catch(err){fail(400,"FIELDS_REQUIRED",(err as Error).message);}
     await c.query("UPDATE recipients SET status='signed',signed_at=clock_timestamp(),values=$2,submission_key=$3,submission_hash=$4 WHERE id=$1",[r.id,JSON.stringify(v.values),v.idempotencyKey,digest]);
     const remaining=(await c.query("SELECT 1 FROM recipients WHERE envelope_id=$1 AND status<>'signed'",[e.id])).rowCount;
     // The final signature and completion commit together; keep both events but send completion mail only.
@@ -569,7 +571,7 @@ export async function changeMember(p:Principal,input:unknown) {const v=z.object(
     const moved=(await c.query("UPDATE envelopes SET owner_id=$3,version=version+1 WHERE company_id=$1 AND owner_id=$2 RETURNING id",[p.companyId,target.user_id,to.user_id])).rows;for(const e of moved) await audit(c,{company_id:p.companyId,id:e.id},p,"owner_reassigned",{from:target.user_id,to:to.user_id});}
   await c.query("UPDATE memberships SET active=$2,role=$3 WHERE id=$1",[target.id,v.active,v.role]);
   if(target.active!==v.active||target.role!==v.role){
-    await c.query(`UPDATE action_tokens AS t SET used_at=clock_timestamp() FROM "user" AS u
+    await c.query(`UPDATE action_tokens AS t SET used_at=clock_timestamp(),ended='access_changed' FROM "user" AS u
       WHERE t.company_id=$1 AND u.id=$2 AND t.email=lower(u.email)
         AND t.kind='invite' AND t.used_at IS NULL`,[p.companyId,target.user_id]);
   }

@@ -883,6 +883,41 @@ test("staff activity returns bounded pages in stable order and rechecks envelope
  assert.deepEqual(auditRows,[51,51,51,22,0],"Only the requested page and one lookahead reach the app");
 });
 
+test("waiting invitations are listed for administrators, and each can be copied, sent again or cancelled",async()=>{
+ const email=`waiting.${randomUUID()}@qa.test`,mine=async()=>(await f.invitationList(admin())).filter(i=>i.email===email);
+ const check=async(url:string)=>{const response=await redeemInvitationRoute(new Request(origin+"/api/account/invite-check",{method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({token:url.split("/invite/")[1]})}),{params:Promise.resolve({action:"invite-check"})});return {status:response.status,code:(await response.json()).code};};
+ const first=await f.inviteStaff(admin(),{email,role:"sender"}),[waiting]=await mine();
+ assert.equal(waiting.id,first.id);assert.equal(waiting.role,"sender");assert.equal(waiting.expired,false);assert.equal(waiting.invited_by,"Synthetic admin");
+ const {url}=await f.invitationLink(admin(),first.id);assert.equal(url,origin+first.path);assert.equal((await check(url)).status,200);
+ for(const key of ["a:sender","a:read-only"]){await denied(f.invitationList(users[key]),"ADMIN_REQUIRED");await denied(f.invitationLink(users[key],first.id),"ADMIN_REQUIRED");await denied(f.cancelInvitation(users[key],first.id),"ADMIN_REQUIRED");}
+ await denied(f.invitationLink(users["b:admin"],first.id),"INVITE_CLOSED");await denied(f.cancelInvitation(users["b:admin"],first.id),"INVITE_CLOSED");
+ const second=await f.inviteStaff(admin(),{email,role:"admin"});assert.deepEqual((await mine()).map(i=>[i.id,i.role]),[[second.id,"admin"]]);
+ assert.deepEqual(await check(url),{status:410,code:"INVITE_REPLACED"});await denied(f.invitationLink(admin(),first.id),"INVITE_CLOSED");
+ const latest=(await f.invitationLink(admin(),second.id)).url;
+ await getPool().query("UPDATE action_tokens SET expires_at=clock_timestamp()-interval '1 minute' WHERE id=$1",[second.id]);
+ assert.equal((await mine())[0].expired,true);assert.deepEqual(await check(latest),{status:410,code:"INVITE_EXPIRED"});await denied(f.invitationLink(admin(),second.id),"INVITE_EXPIRED");
+ await f.cancelInvitation(admin(),second.id);assert.deepEqual(await mine(),[]);assert.deepEqual(await check(latest),{status:410,code:"INVITE_CANCELLED"});
+ assert.deepEqual(await check(origin+"/invite/"+newToken()),{status:404,code:"TOKEN_INVALID"});
+ await denied(f.inviteStaff(admin(),{email:sender().email.toUpperCase(),role:"admin"}),"MEMBERSHIP_EXISTS");
+ const audit=JSON.stringify((await getPool().query("SELECT event,data FROM audit_events WHERE company_id=$1 AND data->>'email'=$2",[admin().companyId,email])).rows);
+ assert.match(audit,/staff_invite_link_copied/);assert.match(audit,/staff_invite_cancelled/);for(const link of [url,latest])assert.equal(audit.includes(link.split("/invite/")[1]),false,"the link stays out of the record");
+});
+test("while email is off, the people who manage an envelope can copy each recipient's current signing link",async()=>{
+ const draft=await makeDraft("parallel"),[avery,jordan]=draft.rs,{id}=draft.e,copy=(p:Principal,recipientId:string)=>f.signingLink(p,{envelopeId:id,recipientId});
+ await denied(copy(sender(),avery.id),"SIGNING_CLOSED");await workflow.sendEnvelope(sender(),id,{version:draft.e.version,confirmed:true,expiresInDays:7});
+ const {url}=await copy(sender(),avery.id),access={token:url.split("/sign/")[1]};
+ assert.equal((await workflow.signingView(access)).recipient.id,avery.id);assert.equal((await copy(admin(),avery.id)).url,url,"copying does not replace the link");
+ await workflow.shareEnvelope(sender(),id,users["a:read-only"].userId);
+ for(const key of ["a:read-only","a:other-sender","b:admin"])await assert.rejects(copy(users[key],avery.id),(error:unknown)=>[403,404].includes((error as {status:number}).status),key);
+ await f.rotateRecipient(sender(),{envelopeId:id,recipientId:avery.id,reason:"Fictional reason"});
+ const next=(await copy(sender(),avery.id)).url;assert.notEqual(next,url);assert.equal((await workflow.signingView({token:next.split("/sign/")[1]})).recipient.id,avery.id);
+ const events=JSON.stringify((await getPool().query("SELECT event,actor,data FROM audit_events WHERE envelope_id=$1",[id])).rows);
+ assert.equal((events.match(/signing_link_copied/g)??[]).length,3);for(const link of [url,next])assert.equal(events.includes(link.split("/sign/")[1]),false,"the link stays out of the activity record");
+ const settings={AWS_REGION:"ap-south-1",AWS_SES_CONFIGURATION_SET:"fixture",NEANDER_EMAIL_FROM:"signed@example.com"},before=Object.fromEntries(Object.keys(settings).map(key=>[key,process.env[key]]));
+ try{Object.assign(process.env,settings);await denied(copy(sender(),avery.id),"EMAIL_ON");}
+ finally{for(const [key,value] of Object.entries(before))if(value===undefined)delete process.env[key];else process.env[key]=value;}
+ await workflow.voidEnvelope(sender(),id,{version:(await workflow.getEnvelope(sender(),id)).version,reason:"Fictional reason"});await denied(copy(sender(),jordan.id),"SIGNING_CLOSED");
+});
 test("real role, owner/share, cross-company and removed-member denials cover records, private bytes, links, mutations and export scope",async()=>{
  const f=await makeDraft("parallel"),read=users["a:read-only"],other=users["a:other-sender"],cross=users["b:admin"];
  await denied(workflow.createEnvelope(read,"Denied draft"),"READ_ONLY");await denied(workflow.getEnvelope(read,f.e.id),"NOT_FOUND");await denied(workflow.getEnvelope(other,f.e.id),"NOT_FOUND");await denied(workflow.getEnvelope(cross,f.e.id),"NOT_FOUND");await denied(workflow.senderDocument(cross,f.e.id,f.e.documents[0].id),"NOT_FOUND");
@@ -913,16 +948,18 @@ test("staff invitations create first-time memberships and preserve changed acces
   assert.ok(initial);
   assert.deepEqual(initial,{id:initial.id,role:"sender",active:true});
 
-  const pending=await invite(secondAdmin,"admin");
+  // Members can no longer be invited, but one invitation may still be open from before they joined.
+  const token=newToken(),pending={token,name,idToken};
+  await pool.query("INSERT INTO action_tokens(company_id,kind,email,user_id,role,token_hash,expires_at) VALUES($1,'invite',$2,$3,'admin',$4,clock_timestamp()+interval '7 days')",[secondAdmin.companyId,email,secondAdmin.userId,hash(token)]);
   const otherWorkspace=await invite(otherWorkspaceAdmin,"read-only");
   await workflow.changeMember(admin(),{memberId:initial.id,...access});
   const rejected=await redeemInvitationRoute(new Request(origin+"/api/account/invite",{
    method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify(pending),
   }),{params:Promise.resolve({action:"invite"})});
   assert.equal(rejected.status,410);
-  assert.equal((await rejected.json()).code,"TOKEN_INVALID");
+  assert.equal((await rejected.json()).code,"INVITE_CANCELLED");
   assert.equal(rejected.headers.has("set-cookie"),false);
-  await denied(f.redeemInvitation(await invite(admin(),"admin")),"MEMBERSHIP_EXISTS");
+  await denied(f.inviteStaff(admin(),{email,role:"admin"}),"MEMBERSHIP_EXISTS");
   assert.deepEqual(await membership(admin().companyId),{id:initial.id,...access});
 
   assert.equal((await f.redeemInvitation(otherWorkspace)).user.id,user.id);
@@ -978,6 +1015,29 @@ test("webhook receiver accepts signed events, rejects tampering, and deduplicate
  const large="x".repeat(65537);
  await denied(receiveWebhook(secret,headers(large),large,now),"WEBHOOK_SIZE");
  await denied(receiveWebhook(secret,headers(changed),changed,now),"EVENT_CONFLICT");
+});
+test("submitting refuses a text answer that cannot be read in its field and accepts one that fits",async()=>{
+ const fresh=await workflow.createEnvelope(sender(),"Synthetic text length"),e=await workflow.uploadDocument(sender(),fresh.id,fresh.version,"Agreement.pdf",portrait);
+ const recipient={id:randomUUID(),name:"Avery Morgan",email:"avery@client.test",order:1};
+ const text:Field={id:randomUUID(),documentId:e.documents[0].id,recipientId:recipient.id,type:"text",page:0,x:60,y:100,width:160,height:36,required:true},signature:Field={...text,id:randomUUID(),type:"signature",y:200};
+ const ready=await workflow.saveDraft(sender(),e.id,{version:e.version,title:e.title,routing:"parallel",recipients:[recipient],fields:[text,signature]});
+ await workflow.sendEnvelope(sender(),e.id,{version:ready.version,confirmed:true,expiresInDays:7});
+ const access={token:(await workflow.verificationLinks(sender(),e.id)).links[0].path.split("/").at(-1)!};
+ await workflow.consent(access);
+ await assert.rejects(workflow.submit(access,{idempotencyKey:randomUUID(),values:{[signature.id]:"Avery Morgan",[text.id]:"word ".repeat(80).trim()}}),{code:"FIELDS_REQUIRED",message:/too long for its space/});
+ assert.equal((await workflow.submit(access,{idempotencyKey:randomUUID(),values:{[signature.id]:"Avery Morgan",[text.id]:"Unit 14, Harbour Business Park, 220 Old Quayside Road"}})).state,"completed");
+});
+test("restoring an envelope keeps a coming retention date and restarts one that has passed",async()=>{
+ const {e}=await sent("parallel"),current=()=>getPool().query("SELECT archived_at,retention_at FROM envelope_lifecycle WHERE envelope_id=$1",[e.id]).then(r=>r.rows[0]);
+ await workflow.voidEnvelope(sender(),e.id,{version:(await workflow.getEnvelope(sender(),e.id)).version,reason:"Fictional reason"});
+ await f.lifecycle(sender(),{envelopeId:e.id,action:"schedule",retentionDays:30});const before=(await current()).retention_at as Date;
+ await f.lifecycle(sender(),{envelopeId:e.id,action:"archive"});
+ const kept=await f.lifecycle(sender(),{envelopeId:e.id,action:"restore"});
+ assert.deepEqual(await current(),{archived_at:null,retention_at:before});assert.deepEqual(kept,{saved:true,retentionAt:before,restarted:false});
+ await getPool().query("UPDATE envelope_lifecycle SET retention_at=clock_timestamp()-interval '1 day',archived_at=clock_timestamp() WHERE envelope_id=$1",[e.id]);
+ const next=await f.lifecycle(sender(),{envelopeId:e.id,action:"restore"}),after=await current();
+ assert.equal(after.archived_at,null);assert.ok((after.retention_at as Date).getTime()>Date.now()+300*86400000);assert.equal("restarted" in next&&next.restarted,true);
+ await automation.runJobs();assert.equal((await current()).archived_at,null,"the scheduler leaves a restored envelope in the list");
 });
 test("durable scheduler expires envelopes and request limits and queues honest reminder mail",async()=>{
  const seed=await makeDraft("parallel");
