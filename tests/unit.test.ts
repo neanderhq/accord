@@ -52,7 +52,8 @@ import TemplatesSettingsPage from "../app/(workspace)/settings/templates/page";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import { envelopePermissions,envelopeStepError,opensEnvelopeDrawer,envelopeForStep,mergeSavedEnvelopeStep,envelopeDraftPayload,envelopeSections,envelopeSectionsFor } from "../lib/envelope-wizard";
 import type { EnvelopeView,RecipientView,WorkspaceView } from "../lib/ui-types";
-import { signingPdfFixture, assertPdfMatchesScreen, assertTypedPdfMatchesScreen, drawnValue } from "./helpers/signing-pdf";
+import { signingPdfFixture, assertPdfMatchesScreen, assertTypedPdfMatchesScreen, drawnValue, pdfTextItems } from "./helpers/signing-pdf";
+import { fitText, textRoom, textWidth, MIN_TEXT_SIZE } from "../lib/field-text";
 
 const router={bfcacheId:"fixture",back(){},forward(){},refresh(){},hmrRefresh(){},push(){},replace(){},prefetch(){}};
 const renderToStaticMarkup=(node:Parameters<typeof renderMarkup>[0])=>renderMarkup(createElement(AppRouterContext.Provider,{value:router},node));
@@ -609,6 +610,38 @@ test("typed signatures and initials stay upright and inside their fields at ever
  const fixture=await signingPdfFixture([0,90,180,270],"fictional-agreement",["avery","jordan"]);
  const values=Object.fromEntries(fixture.marks.map(mark=>[mark.field.id,mark.field.recipientId==="avery"?(mark.field.type==="signature"?"Avery Morgan":"AM"):(mark.field.type==="signature"?"Jordan Lee":"JL")]));
  await assertTypedPdfMatchesScreen(await flatten(fixture.bytes,fixture.fields,values),fixture.marks,values);
+});
+test("long typed answers wrap at a readable size inside their field at every rotation",async()=>{
+ const answer="Unit 14, Harbour Business Park, 220 Old Quayside Road, Northbridge - deliveries to the rear entrance only, please ring twice";
+ for(const rotation of [0,90,180,270]){
+  const fixture=await signingPdfFixture([rotation],"fictional-agreement",["avery"]),mark=fixture.marks[0],text={...mark.field,type:"text" as const};
+  const items=await pdfTextItems(await flatten(fixture.bytes,[text],{[text.id]:answer}));
+  assert.equal(items.map(item=>item.text.trim()).join(" "),answer,`every word is kept at ${rotation} degrees`);
+  assert.ok(items.length>1,"the answer uses more than one line");
+  for(const item of items){
+   assert.ok(item.size>=MIN_TEXT_SIZE-.01,`${item.size} pt is readable`);
+   assert.ok(item.x>=mark.rect.x&&item.x+item.width<=mark.rect.x+mark.rect.width+.5,"a line stays between the sides");
+   assert.ok(item.baseline-item.size*.75>=mark.rect.y&&item.baseline+item.size*.22<=mark.rect.y+mark.rect.height,"a line stays between top and bottom");
+  }
+ }
+});
+test("a typed answer must fit its field at a readable size before it is accepted",()=>{
+ const f=field({type:"text",width:160,height:36}),turned=()=>90,long="word ".repeat(60).trim();
+ const room=textRoom(long,f);assert.ok(room>60&&room<long.length);
+ assert.doesNotThrow(()=>validateValues([f],{[f.id]:long.slice(0,room)}));
+ assert.throws(()=>validateValues([f],{[f.id]:long}),/too long for its space/);
+ // The displayed width counts, so the same box on a turned page holds a different amount.
+ const narrow=field({type:"text",width:12,height:160});
+ assert.throws(()=>validateValues([narrow],{[narrow.id]:"Deliver to the rear entrance"}),/too long for its space/);
+ assert.doesNotThrow(()=>validateValues([narrow],{[narrow.id]:"Deliver to the rear entrance"},turned));
+ // A name or signature is never refused for its length; the person cannot shorten it.
+ for(const type of ["name","signature","initials"] as const){const own=field({type,width:12,height:12});assert.doesNotThrow(()=>validateValues([own],{[own.id]:"Wilhelmina Featherstonehaugh"}));}
+});
+test("text widths match the font of the signed PDF",async()=>{
+ const font=await (await PDFDocument.create()).embedFont("Helvetica");
+ for(let code=32;code<256;code++){if(code>126&&code<160)continue;const character=String.fromCharCode(code);assert.ok(Math.abs(textWidth(character)-font.widthOfTextAtSize(character,1))<.001,character);}
+ for(const character of "\u2018\u2019\u201c\u201d\u2013\u2014\u2026\u20ac")assert.ok(Math.abs(textWidth(character)-font.widthOfTextAtSize(character,1))<.001,character);
+ assert.deepEqual(fitText("Avery Morgan",{width:160,height:36}).lines,["Avery Morgan"]);
 });
 test("sign-in distinguishes incorrect credentials from service errors without exposing details",()=>{
  assert.match(signInMessage("INVALID_EMAIL_OR_PASSWORD"),/Email or password is incorrect/);

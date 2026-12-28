@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isDrawing,parseDrawing } from "./drawing";
+import { displayedBox,tooLong } from "./field-text";
 export const DOCX_NOTICE="DOCX is converted to A4 PDF pages. Kept: paragraphs, headings, bulleted and numbered lists, tables (borders, column widths, cells merged across columns), explicit page breaks and Western European characters. Not reproduced: images, headers, footers, footnotes, bold/italic/underline, fonts, sizes, colours, alignment, cells merged down rows (shown as separate cells), text boxes, shapes, charts, comments, multiple columns, clickable links (link text is kept) and exact Word pagination. Documents with other scripts (for example Greek, Cyrillic, Arabic or Asian) or unresolved tracked deletions are refused. Review every converted page before placing fields or sending; for an exact layout, upload a PDF exported from Word.";
 export const terminal = ["completed", "declined", "expired", "voided"];
 export const fieldTypes = ["signature", "initials", "name", "date", "text", "checkbox"] as const;
@@ -17,7 +18,7 @@ export class SigningFieldError extends Error {
   }
 }
 
-export function validateValues(fields: Field[], values: Record<string, string | boolean>) {
+export function validateValues(fields: Field[], values: Record<string, string | boolean>, rotation: (field: Field) => number = () => 0) {
   if (Object.keys(values).some(id => !fields.some(field => field.id === id))) {
     throw new Error("A field is not assigned to this recipient");
   }
@@ -46,6 +47,8 @@ export function validateValues(fields: Field[], values: Record<string, string | 
           Number.isNaN(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value))) {
       throw new SigningFieldError(field.id, "Complete all required fields with valid values");
     }
+    const problem = field.type === "text" && tooLong(value, displayedBox(field, rotation(field)));
+    if (problem) throw new SigningFieldError(field.id, problem);
   }
 }
 

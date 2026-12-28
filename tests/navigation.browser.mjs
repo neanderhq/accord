@@ -37,7 +37,7 @@ export async function navigationFixture(browser,origin,{role="admin",width=1440,
    if(path==="/api/team")return json(route,[]);
    if(path==="/api/manage/settings")return json(route,{brand_name:"Northstar Studio",brand_color:"#2563eb",logo:null,retention_days:365,webhook_url:null,webhook_configured:false,emailConfigured:false,emailDispatchEnabled:false,schedulerConfigured:false,webhookDispatchEnabled:false});
    if(path==="/api/manage/templates")return json(route,[{id:"fixture-template",name:"Fixture reusable agreement",owner_id:"fixture-owner",created_at:envelope.created_at,roles:[]}]);
-   if(["/api/manage/contacts","/api/manage/colleagues","/api/manage/bulk-send","/api/manage/signing-links"].includes(path))return json(route,[]);
+   if(["/api/manage/contacts","/api/manage/colleagues","/api/manage/bulk-send","/api/manage/signing-links","/api/manage/invites"].includes(path))return json(route,[]);
    const match=path.match(/^\/api\/envelopes\/([^/]+)(?:\/(.+))?$/),item=match&&state.envelopes.find(e=>e.id===match[1]);
    if(item){if(!match[2])return json(route,item);if(match[2]==="shares")return json(route,[]);if(match[2]==="completion-copy")return json(route,{version:item.version,copy:null});}
   }
@@ -57,7 +57,7 @@ export async function navigationFixture(browser,origin,{role="admin",width=1440,
     const {reminderDays,retentionDays}=request.postDataJSON();state.schedules=[...(state.schedules??[]),request.postDataJSON()];if(state.failSchedule)return json(route,{error:"Fictional schedule failure."},503);
     item.lifecycle={reminder_days:3,retention_at:null,...item.lifecycle,...(reminderDays===undefined?{}:{reminder_days:reminderDays}),...(retentionDays===undefined?{}:{retention_at:new Date(Date.now()+retentionDays*86400000).toISOString()})};return json(route,{saved:true});
    }
-   Object.assign(item,action==="archive"?{archived_at:now}:action==="restore"?{archived_at:null}:{deleted_at:now});return json(route,{});
+   const dates=action==="archive"?{archived_at:now}:action==="restore"?{archived_at:null,deleted_at:null}:{deleted_at:now};Object.assign(item,dates,{lifecycle:{reminder_days:3,retention_at:null,...item.lifecycle,...dates}});return json(route,{});
   }
   state.blocked.push(`${method} ${path}`);return json(route,{error:"Non-fixture request blocked."},418);
  });
@@ -83,6 +83,8 @@ function pass(name){checks.push(name);console.log(`PASS ${name}`);}
 try{
  const f=await fixture(),{page,state}=f;
  const boot=gate();state.gates.set("/api/workspace",boot);
+ // Held from the start, since a release build loads linked pages ahead of the click.
+ const slow=gate();state.gates.set("/api/team",slow);state.gates.set("route:/team",slow);
  await page.goto(`${origin}/envelopes`,{waitUntil:"domcontentloaded"});await page.locator(".workspace-loading").waitFor();
  // The logo stays until the workspace is known; the shell never shows placeholder names or counts.
  await page.waitForTimeout(500);assert.equal(await page.locator(".workspace-loading").count(),1);assert.equal(await page.locator(".app-sidebar").count(),0);
@@ -90,7 +92,6 @@ try{
  state.maxActive=0;boot.release();state.gates.delete("/api/workspace");await f.waitReady();
  pass("initial document load shows the Accord star until workspace bootstrap finishes");
  await f.remember();const initial=await f.identity(),documentCount=state.documents;
- const slow=gate();state.gates.set("/api/team",slow);state.gates.set("route:/team",slow);
  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("link",{name:"Team",exact:true}).click();
  // The highlight answers the click while the route itself is still held back.
  await page.locator('.app-sidebar nav a[aria-label="Team"][aria-current="page"]').waitFor();assert.equal(await page.locator('.app-sidebar [aria-current="page"]').count(),1);assert.ok(page.url().endsWith("/envelopes"));
@@ -134,8 +135,10 @@ try{
   const f=await fixture();await f.start();await f.page.goto(`${origin}/envelopes/fixture-envelope`);await f.page.getByLabel("Title",{exact:true}).waitFor();
   const held=gate();f.state.gates.set("/api/workspace",held);await f.page.evaluate(()=>window.dispatchEvent(new Event("focus")));await f.page.waitForFunction(()=>document.querySelector('main[aria-busy="true"]'));
   f.state.mutationStatus=status;await f.page.getByRole("button",{name:"Save draft",exact:true}).click();
-  if(status===401)await f.page.getByRole("heading",{name:"Welcome back",exact:true}).waitFor();else await f.page.getByText("Fictional editor access denied.",{exact:true}).waitFor();
-  assert.equal(await f.page.locator(".envelope-editor").count(),0);assert.equal(await f.page.getByLabel("Title",{exact:true}).count(),0);held.release();f.state.gates.clear();await f.page.waitForTimeout(80);assert.equal(await f.page.locator(".envelope-editor").count(),0);assert.equal(await f.page.locator(".workspace-loading").count(),0);await f.finish();
+  // An ended session keeps the page under a sign-in dialog; lost access removes it. Neither lets the older answer back in.
+  const kept=status===401?1:0,dialog=f.page.getByRole("dialog",{name:"You were signed out"});
+  if(status===401)await dialog.waitFor();else await f.page.getByText("Fictional editor access denied.",{exact:true}).waitFor();
+  assert.equal(await f.page.locator(".envelope-editor").count(),kept);assert.equal(await f.page.locator("#envelope-title,.envelope-editor input").first().isVisible().catch(()=>false),status===401);held.release();f.state.gates.clear();await f.page.waitForTimeout(80);assert.equal(await f.page.locator(".envelope-editor").count(),kept);assert.equal(await dialog.count(),kept);assert.equal(await f.page.locator(".workspace-loading").count(),0);await f.finish();
   pass(`${status} invalidates the editor and rejects an older successful workspace response`);
  }
 
@@ -196,7 +199,7 @@ try{
  const matches=async count=>{await counts.page.waitForFunction(value=>document.querySelector(".app-sidebar [data-count-badge]")?.textContent===value,String(count));assert.equal(await counts.page.locator(".document-link").count(),count);};
  await counts.start();await matches(2);await counts.page.locator('.document-link[href="/envelopes/fixture-second"]').click();const lifecycle=counts.page.locator(".envelope-drawer");await lifecycle.getByRole("button",{name:"Lifecycle & retention",exact:true}).click();
  await lifecycle.getByRole("button",{name:"Archive",exact:true}).click();await lifecycle.getByText("Envelope archived.",{exact:true}).waitFor();await matches(1);
- await lifecycle.getByRole("button",{name:"Restore",exact:true}).click();await lifecycle.getByText("Envelope restored.",{exact:true}).waitFor();await matches(2);
+ await lifecycle.getByRole("button",{name:"Restore",exact:true}).click();await lifecycle.getByText(/^Envelope restored\./).waitFor();await matches(2);
  await lifecycle.getByRole("button",{name:"Delete",exact:true}).click();await counts.page.getByLabel("Reason (minimum 3 characters)",{exact:true}).fill("Fictional reason");await counts.page.getByRole("button",{name:"Delete envelope",exact:true}).click();await lifecycle.getByText("Restricted deletion recorded.",{exact:true}).waitFor();await matches(1);await counts.finish();
  pass("the sidebar count matches the active list after archiving, restoring and deleting");
 

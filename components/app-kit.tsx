@@ -16,7 +16,7 @@ import { ThemeItem } from "./theme-item";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Tooltip,TooltipContent,TooltipProvider,TooltipTrigger } from "@/components/ui/tooltip";
 import { isActiveEnvelope,type WorkspaceView } from "@/lib/ui-types";
-import { api,ApiError } from "@/lib/client-api";
+import { announceSignOut,api,ApiError } from "@/lib/client-api";
 import { emptyWorkspace,useWorkspaceNavigation } from "./workspace-context";
 import { ContentLoader } from "./content-loader";
 import { PageEnter,SlideMark,useSlow } from "./motion";
@@ -57,7 +57,7 @@ export function Shell({children,workspace=emptyWorkspace,demo=false,loading=fals
  const signOutSent=useRef(false),signOutButton=useRef<HTMLButtonElement|null>(null),[signingOut,setSigningOut]=useState(false),[signOutFailed,setSignOutFailed]=useState(false),[signOutProblem,setSignOutProblem]=useState({title:"",text:""});
  async function signOut(){
    if(signOutSent.current)return;signOutSent.current=true;setSigningOut(true);
-   try{await api("/api/auth/managed",{method:"DELETE"});location.href="/login";}
+   try{await api("/api/auth/managed",{method:"DELETE"});announceSignOut();location.href="/login";}
    catch(error){
      signOutSent.current=false;setSigningOut(false);
      // Without an answer the server may have signed the person out already, so do not promise either.

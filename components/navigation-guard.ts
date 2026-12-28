@@ -30,10 +30,10 @@ function useTraversalGuard(allow:()=>boolean,enabled:boolean){
 export function useDrawerNavigationGuard(allow:()=>boolean){useTraversalGuard(allow,true);}
 
 // Standalone editors also need to protect client links.
-export function useStandaloneNavigationGuard(guard:EnvelopeGuard,enabled:boolean){
+export function useStandaloneNavigationGuard(guard:EnvelopeGuard,enabled:boolean,question="Discard unsaved changes? Your saved draft and uploaded documents will remain."){
  const latest=useRef(guard);
  useLayoutEffect(()=>{latest.current=guard;},[guard.dirty,guard.busy]);
- const allow=()=>!latest.current.busy&&(!latest.current.dirty||window.confirm("Discard unsaved changes? Your saved draft and uploaded documents will remain."));
+ const allow=()=>!latest.current.busy&&(!latest.current.dirty||window.confirm(question));
  useTraversalGuard(allow,enabled);
  useLayoutEffect(()=>{
   if(!enabled)return;
@@ -52,6 +52,11 @@ export function useStandaloneNavigationGuard(guard:EnvelopeGuard,enabled:boolean
 // Leaving a page would drop the answer to a save that is still running.
 export function useSavingGuard(saving:boolean){
  useStandaloneNavigationGuard({dirty:false,busy:saving},saving);useUnloadGuard(saving);
+}
+
+// A page whose answers exist only in this tab until they are sent.
+export function useUnsentGuard(dirty:boolean,busy:boolean,question:string){
+ useStandaloneNavigationGuard({dirty,busy},dirty||busy,question);useUnloadGuard(dirty||busy);
 }
 
 // Reload, closing the tab and leaving the app get the browser's own question.
