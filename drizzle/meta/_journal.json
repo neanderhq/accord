@@ -120,6 +120,27 @@
       "when": 1797370800006,
       "tag": "0016_draft_editing",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797370800007,
+      "tag": "0017_correct_recipient",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797370800008,
+      "tag": "0018_certificate",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797370800009,
+      "tag": "0019_copy_people",
+      "breakpoints": true
     }
   ]
 }

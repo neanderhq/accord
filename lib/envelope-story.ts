@@ -36,13 +36,15 @@ export function envelopeStory(envelope:EnvelopeView):string {
   return `Waiting for ${names(now)}.${next?` ${next.name} signs next.`:""}${one?` ${one.name} signed${one.signed_at?` on ${day(one.signed_at)}`:""}.`:signed.length?` ${signed.length} of ${recipients.length} people have signed.`:""}`;
 }
 
-export type EnvelopePart="share"|"template"|"schedule"|"copy"|"evidence"|"links"|"archive"|"restore"|"void"|"reissue"|"delete";
+/** People whose name and address can still be put right. Someone who started the envelope confirmed their own address. */
+export const canCorrect=(envelope:EnvelopeView,person:RecipientView)=>underWay(envelope)&&!answered(person)&&!envelope.started_by_signer;
+export type EnvelopePart="correct"|"share"|"template"|"schedule"|"copy"|"evidence"|"links"|"archive"|"restore"|"void"|"reissue"|"delete";
 /** What the menu of an envelope that was sent offers this person, in groups. */
 export function envelopeParts(workspace:WorkspaceView,envelope:EnvelopeView):EnvelopePart[][] {
   if(envelope.state==="draft")return [];
   const {canManage}=envelopePermissions(workspace,envelope),finished=finishedStates.includes(envelope.state),away=!!(envelope.lifecycle?.archived_at||envelope.lifecycle?.deleted_at);
   const open=underWay(envelope),groups:EnvelopePart[][]=[
-    canManage?["share","template","schedule",...(envelope.copy_email?["copy" as const]:[])]:[],
+    canManage?["share","template","schedule",...(envelope.copies?.length?["copy" as const]:[])]:[],
     ["evidence",...(canManage&&workspace.developmentLinks&&(open||envelope.state==="completed")?["links" as const]:[])],
     canManage?[...(finished?[away?"restore" as const:"archive" as const]:[]),...(open?["void" as const]:[]),...(finished&&workspace.role==="admin"&&!envelope.lifecycle?.deleted_at?["delete" as const]:[])]:[],
   ];

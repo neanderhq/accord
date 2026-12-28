@@ -1,8 +1,9 @@
 "use client";
 import { formatCalendarDay } from "@/lib/dates";
 import { isDrawing,parseDrawing } from "@/lib/drawing";
-import { fitText,SIDE,textWidth,type Box } from "@/lib/field-text";
-import type { Field } from "@/lib/model";
+import { displayedBox,fitText,SIDE,textWidth,type Box } from "@/lib/field-text";
+import type { Field,Geometry } from "@/lib/model";
+import { placeOnPage } from "@/lib/page-place";
 import { placeScript,scriptSize } from "@/lib/script-font";
 
 /** An answer the way server/pdf.ts writes it into the signed file: same box, same size, same place. */
@@ -24,4 +25,9 @@ export function AnswerInk({type,value,box}:{type:Field["type"];value:string|bool
   return <text x={SIDE} y={height-Math.max(2,(height-size)/2)} fontSize={size}>{text}</text>;
  };
  return <svg className="answer-ink" viewBox={`0 0 ${width} ${height}`} aria-hidden="true" preserveAspectRatio="none">{content()}</svg>;
+}
+/** Text that the sender filled in, where it is printed on the page. */
+export function SenderText({field,page}:{field:Field;page:Geometry}){
+ const {left,top,width,height}=placeOnPage(field,page);
+ return <div className="sender-text" role="img" aria-label={`${field.value}. Filled in by the sender`} title="Filled in by the sender" style={{left:`${left*100}%`,top:`${top*100}%`,width:`${width*100}%`,height:`${height*100}%`}}><AnswerInk type="text" value={field.value} box={displayedBox(field,page.rotation)}/></div>;
 }

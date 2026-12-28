@@ -11,6 +11,7 @@ import type { DocumentView,EnvelopeView,RecipientView,WorkspaceView } from "@/li
 import { uploadEach,type UploadResult } from "@/lib/uploads";
 import { counted } from "@/lib/utils";
 import { api,ApiError,ErrorNotice } from "./app-kit";
+import { bySender } from "@/lib/model";
 import { DocumentPreview,PageFields } from "./document-preview";
 import { DraftDetails } from "./draft-details";
 import { DraftFields,type Placing } from "./draft-fields";
@@ -113,10 +114,11 @@ export function DraftEditor({initial,workspace,onSent,onDeleted,...session}:{ini
   }
   function removePerson(person:RecipientView,index:number){
     const {recipients,fields}=live.current.draft,rest=recipients.filter(other=>other.id!==person.id);
-    change({recipients:rest,fields:fields.filter(field=>field.recipientId!==person.id)});setSaid(`${personLabel(person,index)} removed.`);
+    // Text that the sender filled in belongs to the document, so it stays.
+    change({recipients:rest,fields:fields.flatMap(field=>field.recipientId!==person.id?[field]:bySender(field)?[{...field,recipientId:rest[0].id}]:[])});setSaid(`${personLabel(person,index)} removed.`);
     requestAnimationFrame(()=>document.getElementById(`name-${rest[Math.min(index,rest.length-1)].id}`)?.focus());
   }
-  const fieldsOf=(what:Removal)=>draft.fields.filter(field=>"document" in what?field.documentId===what.document.id:field.recipientId===what.person.id).length;
+  const fieldsOf=(what:Removal)=>draft.fields.filter(field=>"document" in what?field.documentId===what.document.id:field.recipientId===what.person.id&&!bySender(field)).length;
   function remove(what:Removal){if("document" in what)void removeDocument(what.document);else removePerson(what.person,what.index);}
   // Fields take work to place, so what would take them along asks first.
   function askToRemove(what:Removal){if(!fieldsOf(what))return remove(what);asker.current=document.activeElement as HTMLElement;setRemoval(what);setAsking(true);}
@@ -138,9 +140,10 @@ export function DraftEditor({initial,workspace,onSent,onDeleted,...session}:{ini
     const wrong=detailsProblems(live.current.draft,workspace.developmentLinks);
     if(wrong.length){setMarked(wrong.map(([id])=>id));if(step!=="details")show("details");requestAnimationFrame(()=>{const target=document.getElementById(wrong[0][0]);target?.scrollIntoView({block:"center"});target?.focus({preventScroll:true});});return;}
     const missing=missingFields(live.current.draft);
-    if(next==="review"&&(missing.people.length||missing.documents.length)){
+    if(next==="review"&&(missing.people.length||missing.documents.length||missing.texts.length)){
       if(step!=="fields"){if(!begin("step"))return;const kept=await save();end();if(!kept)return;show("fields");}
       if(missing.people.length){const [person]=missing.people;setPlacing({person:person.id,tool:"signature",selected:""});setSaid(`${personLabel(person,live.current.draft.recipients.indexOf(person))} still needs a signature field.`);requestAnimationFrame(()=>body.current?.querySelector<HTMLElement>("[data-tool=signature]")?.focus({preventScroll:true}));}
+      else if(missing.texts.length){const [field]=missing.texts;setPlacing({person:field.recipientId,tool:null,selected:field.id});setSaid("Check the text you filled in.");requestAnimationFrame(()=>{body.current?.querySelector(`[data-field="${field.id}"]`)?.scrollIntoView({block:"center"});document.getElementById("field-value")?.focus({preventScroll:true});});}
       else{const [file]=missing.documents;setSaid(`${file.name} still needs a field.`);document.getElementById(`draft-document-${file.id}`)?.scrollIntoView({block:"start"});}
       return;
     }
@@ -172,7 +175,7 @@ export function DraftEditor({initial,workspace,onSent,onDeleted,...session}:{ini
   const position=draftStepNames.indexOf(step),problems=Object.fromEntries(detailsProblems(draft,workspace.developmentLinks).filter(([id])=>marked.includes(id)).reverse()),missing=missingFields(draft),undecided=!codesDecided(codesToDecide(draft),decision);
   const index=(person:RecipientView)=>draft.recipients.indexOf(person);
   const saying=busy==="step"||state==="saving"?"Saving…":state==="failed"?"Not saved yet.":state==="saved"&&!waiting?"Your draft is saved.":"Your draft is saved as you go.";
-  const message=step==="fields"?missing.people.length?`Still needs a signature field: ${missing.people.map(person=>personLabel(person,index(person))).join(", ")}`:missing.documents.length?`Still needs a field: ${missing.documents.map(file=>file.name).join(", ")}`:recipientsReady(draft):step==="review"&&undecided?"Decide about the access codes first.":saying;
+  const message=step==="fields"?missing.people.length?`Still needs a signature field: ${missing.people.map(person=>personLabel(person,index(person))).join(", ")}`:missing.texts.length?"Check the text you filled in.":missing.documents.length?`Still needs a field: ${missing.documents.map(file=>file.name).join(", ")}`:recipientsReady(draft):step==="review"&&undecided?"Decide about the access codes first.":saying;
   const drop=step==="details"?{onDragOver:(event:DragEvent)=>{if(!event.dataTransfer.types.includes("Files"))return;event.preventDefault();event.dataTransfer.dropEffect=busy?"none":"copy";setOver(!busy);},onDragLeave:(event:DragEvent)=>{if(!event.currentTarget.contains(event.relatedTarget as Node|null))setOver(false);},onDrop:(event:DragEvent)=>{if(!event.dataTransfer.types.includes("Files"))return;event.preventDefault();setOver(false);const files=Array.from(event.dataTransfer.files);if(files.length)void upload(files);}}:{};
   return <div className="draft-editor" data-draft="" aria-busy={!!busy}>
     <EnvelopeTopBar title={step==="details"||!draft.title.trim()?"Send for signature":draft.title} description={`Step ${position+1} of 3: ${draftSteps[step]}`} busy={!!busy} onDismiss={session.onDismiss} actions={draft.id&&<DraftMenu envelope={draft} busy={!!busy} save={save} onBusy={on=>{if(on)begin("menu");else end();}} onDeleted={()=>{leaving.current=true;session.onGuardChange?.({dirty:false,busy:false});onDeleted();}} onConfirmationPresence={session.onConfirmationPresence}/>}>

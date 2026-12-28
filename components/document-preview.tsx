@@ -1,20 +1,22 @@
 "use client";
 import { useRef,type CSSProperties,type ReactNode } from "react";
 import { personColor } from "@/lib/avatar";
-import type { Field } from "@/lib/model";
+import { displayedBox } from "@/lib/field-text";
+import { bySender,type Field } from "@/lib/model";
 import { placeOnPage } from "@/lib/page-place";
 import type { DocumentView,RecipientView } from "@/lib/ui-types";
 import { counted } from "@/lib/utils";
+import { AnswerInk } from "./answer-ink";
 import { DocumentPages } from "./document-pages";
-import { fieldKinds } from "./draft-fields";
+import { fieldKinds,fieldName } from "./draft-fields";
 import { useConfirmationPresence,type ConfirmationPresence } from "./envelope-frame";
 import { Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle } from "./ui/dialog";
 
 /** The fields on one page, to look at. */
 export function PageFields({file,page,fields,recipients}:{file:DocumentView;page:number;fields:Field[];recipients:RecipientView[]}) {
   return <>{fields.filter(field=>field.documentId===file.id&&field.page===page).map(field=>{
-    const index=recipients.findIndex(person=>person.id===field.recipientId),{background,foreground}=personColor(Math.max(0,index)),{label,icon:Icon}=fieldKinds[field.type],{left,top,width,height}=placeOnPage(field,file.geometry[page]);
-    return <div key={field.id} className="place-box place-shown" role="img" aria-label={`${label} for ${recipients[index]?.name.trim()||`Person ${index+1}`}`} style={{"--tint":background,"--ink":foreground,left:`${left*100}%`,top:`${top*100}%`,width:`${width*100}%`,height:`${height*100}%`} as CSSProperties}><Icon aria-hidden="true"/>{field.type!=="checkbox"&&<span>{label}</span>}</div>;
+    const index=recipients.findIndex(person=>person.id===field.recipientId),{background,foreground}=personColor(Math.max(0,index)),{icon:Icon}=fieldKinds[field.type],label=fieldName(field),mine=bySender(field),{left,top,width,height}=placeOnPage(field,file.geometry[page]);
+    return <div key={field.id} className="place-box place-shown" role="img" data-mine={mine||undefined} title={field.label||undefined} aria-label={mine?`Filled in before sending: ${field.value}`:`${label} for ${recipients[index]?.name.trim()||`Person ${index+1}`}`} style={{...(mine?{}:{"--tint":background,"--ink":foreground}),left:`${left*100}%`,top:`${top*100}%`,width:`${width*100}%`,height:`${height*100}%`} as CSSProperties}>{field.value?<AnswerInk type="text" value={field.value} box={displayedBox(field,file.geometry[page].rotation)}/>:<><Icon aria-hidden="true"/>{field.type!=="checkbox"&&<span>{label}</span>}</>}</div>;
   })}</>;
 }
 /** One document in a large window, with all its pages under each other. It is open while there is a `file`. `name` and `choice` are for a file with a signed version. */

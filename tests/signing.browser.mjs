@@ -92,6 +92,15 @@ for(const width of [1440,820,390,320])await check(`signing: one line says what i
  for(const [id,share] of [["f1",.5],["f2",1]]){await page.locator(`#field-${id}`).fill("Yes");await page.waitForTimeout(400);const line=await far();assert.ok(Math.abs(line.width-width*share)<=1&&Math.abs(line.y+line.height-bar.y-bar.height)<=2,`the line is ${line.width}px wide at ${line.y}px`);}
  await end.or(guide.getByRole("button",{name:"Show document"})).first().waitFor();assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"the page is wider than the window");
 },{width});
+for(const width of [1440,390])await check(`signing: a field is asked for by its name, and the sender's text is there to read (${width}px)`,async f=>{
+ const {page,set}=f,bodies=[];set(submit,request=>{bodies.push(request.postDataJSON());return {state:"completed"};});
+ const {guide,end}=await signingPage(f,{fields:[part("f1","text",{y:700,height:24,label:"Job title"}),part("f2","checkbox",{y:640,width:18,height:18,label:"I read the terms"}),part("price","text",{y:580,height:24,recipientId:"r2",value:"$5,000"})]});
+ await guide.getByText("0 of 2 done. Next: “Job title” on page 1").waitFor();const job=page.getByRole("textbox",{name:"Job title, page 1 of a.pdf, required"});assert.equal(await job.getAttribute("placeholder"),"Job title");
+ const price=page.getByRole("img",{name:"$5,000. Filled in by the sender"});await price.waitFor();assert.equal(await price.textContent(),"$5,000");
+ if(process.env.SHOTS)await page.screenshot({path:`${process.env.SHOTS}/named-sign-${width}.png`});
+ await job.fill("Łódź");await guide.getByText("Check “Job title” on page 1.",{exact:false}).waitFor();await job.fill("Head of Design");await guide.getByText("Next: “I read the terms” on page 1",{exact:false}).waitFor();
+ await page.getByRole("checkbox",{name:"I read the terms, page 1 of a.pdf, required"}).click();await end.click();await signed(page);assert.deepEqual(bodies[0].values,{f1:"Head of Design",f2:true});
+},{width});
 await check("signing: a drawn signature fits every field and keeps its shape",async f=>{
  const {page,set}=f,bodies=[];set(submit,request=>{bodies.push(request.postDataJSON());return {state:"completed"};});const {dialog,end,field}=await signingPage(f,{fields:[part("f1","signature",{y:300}),part("f2","signature",{width:60,height:50})]});
  await field.click();await dialog.getByRole("tab",{name:"Draw"}).click();await dialog.getByRole("button",{name:"Use this signature"}).click();await dialog.getByText("Draw your signature first.").waitFor();
@@ -220,6 +229,11 @@ await check("signing: a first refusal reads as before, and a lost decline explai
  await context.setOffline(true);await send.click();await page.waitForTimeout(200);await dialog.getByText(/your decline may have been recorded/).waitFor();await context.setOffline(false);set(decline,closedLink,{status:410});await send.click();await dialog.getByText(/Your decline may have been recorded\. Ask the sender/).waitFor();
 });
 // ---- Around the page
+for(const width of [1440,390])await check(`a copy without signing: says what it is and offers the documents (${width}px)`,async f=>{
+ const {page,set}=f;set(`GET /api/complete/${token}`,()=>({title:"Fictional agreement",sender:"Alex Rivera",asSent:true,outputs:[{id:"d1",name:"Agreement.pdf",kind:"sent_pdf",sha256:"0".repeat(64),size:1200}]}));
+ await page.goto(`${origin}/complete/${token}`);await page.getByText("Alex Rivera sent these documents to be signed. This is your copy, before anyone’s signature. You don’t have to do anything.",{exact:false}).waitFor();await page.getByText("Agreement.pdf",{exact:true}).waitFor();
+ if(process.env.SHOTS)await page.screenshot({path:`${process.env.SHOTS}/copy-page-${width}.png`});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+},{width});
 await check("public signing: the one-time email link waits for its answer",async f=>{
  const {page,set}=f,path="/start/verify/fictional-verify-token",hold=gate();await signingAnswers(f);set("POST /api/public-signing/verify/fictional-verify-token",{path:"/sign/fictional-signing-token"},{hold});const asked=[];page.on("dialog",box=>{asked.push(box.type());void box.accept();});
  await page.goto(origin+path);await page.getByRole("button",{name:"Continue to signing"}).click();await page.locator("[data-ui=auth-brand]").click();await page.waitForTimeout(500);assert.equal(new URL(page.url()).pathname,path,"the page left before its answer");

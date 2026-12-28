@@ -4,7 +4,7 @@ import { preload } from "react-dom";
 import Link from "next/link";
 import { ArrowRight, Check, PenLine, ShieldCheck, Signature } from "lucide-react";
 import { AccordBrand } from "./accord-brand";
-import { AnswerInk } from "./answer-ink";
+import { AnswerInk, SenderText } from "./answer-ink";
 import { api, ApiError, ErrorNotice } from "./app-kit";
 import { DocumentPages, type DocumentState } from "./document-pages";
 import { SignatureDialog } from "./signature-dialog";
@@ -19,7 +19,7 @@ import { useUnsentGuard } from "./navigation-guard";
 import { Downloads } from "./downloads";
 import { dayNow, formatMinute } from "@/lib/dates";
 import { displayedBox } from "@/lib/field-text";
-import { CONSENT_STATEMENT, CONSENT_TEXT, SigningFieldError, validateValues, type Field } from "@/lib/model";
+import { CONSENT_STATEMENT, CONSENT_TEXT, bySender, SigningFieldError, validateValues, type Field } from "@/lib/model";
 import { placeOnPage } from "@/lib/page-place";
 import { SCRIPT_FONT } from "@/lib/script-font";
 import { answerFrom, answerProblem, inReadingOrder, openFields, typable, type Answers, type Marks } from "@/lib/signing";
@@ -47,7 +47,8 @@ function goTo(element:HTMLElement|null|undefined,block:ScrollLogicalPosition="ce
  element.focus({preventScroll:true});
 }
 function SigningPage({view,setView,base,code,post,busy,run,error,setError,unanswered,closed,onDone}:{view:SigningView;setView:(view:SigningView)=>void;base:string;code:string;post:(action:string,body:unknown)=>Promise<{state:string}>;busy:boolean;run:(fn:()=>Promise<void>)=>Promise<void>;error:Error|null;setError:(error:Error|null)=>void;unanswered:string;closed:boolean;onDone:(state:string)=>void}){
- const fields=inReadingOrder(view.fields,view.documents),consented=view.recipient.consented;
+ // What the sender filled in is part of the document: every signer sees it and nobody can change it.
+ const fields=inReadingOrder(view.fields.filter(field=>!bySender(field)),view.documents),texts=view.fields.filter(bySender),consented=view.recipient.consented;
  const [accepted,setAccepted]=useState(false),[nudge,setNudge]=useState("");
  const [marks,setMarks]=useState<Marks>({}),[making,setMaking]=useState<Field|null>(null),[touched,setTouched]=useState(false);
  const [values,setValues]=useState<Answers>(()=>Object.fromEntries(view.fields.filter(field=>field.type==="name"&&typable(view.recipient.name)).map(field=>[field.id,view.recipient.name])));
@@ -103,7 +104,7 @@ function SigningPage({view,setView,base,code,post,busy,run,error,setError,unansw
  function closeDialog(){const field=making!;setMaking(null);setTimeout(()=>element(field)?.focus({preventScroll:true}));}
  const consent=()=>accepted?run(async()=>{await post("consent",{accepted:true,statement:CONSENT_STATEMENT});setView({...view,recipient:{...view.recipient,consented:true}});setTimeout(()=>guide.current?.querySelector<HTMLElement>("button")?.focus({preventScroll:true}));}):ask("Tick the box to agree.");
  const sign=()=>run(async()=>{
-  try{validateValues(view.fields,answers,rotation);}catch(problem){if(problem instanceof SigningFieldError)goTo(element(view.fields.find(field=>field.id===problem.fieldId)!));throw problem;}
+  try{validateValues(fields,answers,rotation);}catch(problem){if(problem instanceof SigningFieldError)goTo(element(view.fields.find(field=>field.id===problem.fieldId)!));throw problem;}
   key.current??=crypto.randomUUID();setSent(answers);
   try{onDone((await post("submit",{idempotencyKey:key.current,values:answers})).state);}
   catch(problem){
@@ -120,8 +121,8 @@ function SigningPage({view,setView,base,code,post,busy,run,error,setError,unansw
   if(closed)return {text:"This signing request is closed."};
   if(unanswered==="decline")return {text:"We don’t know yet whether your decline was recorded. Choose “Decline to sign” to check."};
   if(next){
-   const where=`${fieldNames[next.type]} on page ${next.page+1}${view.documents.length>1?` of ${nameOf(next)}`:""}`,stuck=locked(next)&&failed.includes(next.documentId);
-   return {line:!nextProblem&&!stuck,text:<><b>{done} of {required.length} done.</b> {nextProblem?`Check the ${where}. ${nextProblem}`:stuck?waitingText:`Next: ${where}`}</>,action:<Button size="lg" disabled={frozen} onClick={()=>goNext()}>Next field<ArrowRight/></Button>};
+   const where=`${next.label?`“${next.label}”`:fieldNames[next.type]} on page ${next.page+1}${view.documents.length>1?` of ${nameOf(next)}`:""}`,stuck=locked(next)&&failed.includes(next.documentId);
+   return {line:!nextProblem&&!stuck,text:<><b>{done} of {required.length} done.</b> {nextProblem?`Check ${next.label?"":"the "}${where}. ${nextProblem}`:stuck?waitingText:`Next: ${where}`}</>,action:<Button size="lg" disabled={frozen} onClick={()=>goNext()}>Next field<ArrowRight/></Button>};
   }
   if(waiting)return {text:failed.includes(waiting.id)?waitingText:`Look at “${waiting.name}” before you finish.`,action:<Button size="lg" disabled={frozen} onClick={()=>goNext()}>Show document<ArrowRight/></Button>};
   const left=fields.filter(field=>!answers[field.id]).length;
@@ -132,10 +133,10 @@ function SigningPage({view,setView,base,code,post,busy,run,error,setError,unansw
  const drawField=(field:Field)=>{
   const {left,top,width,height}=placeOnPage(field,page(field)),box=displayedBox(field,rotation(field)),value=answers[field.id],filled=typeof value==="string"?!!value.trim():!!value,problem=answerProblem(field,value,rotation(field));
   const typing=field.type==="text"||field.type==="name",shut=consented&&(frozen||locked(field)),marked=consented&&!shut&&next?.id===field.id;
-  const common={className:"sign-box","data-type":field.type,"data-filled":filled||undefined,"data-next":marked||undefined,"data-locked":!consented||shut||undefined,"data-problem":problem?"":undefined,"data-side":left>.5?"right":undefined,style:{left:`${left*100}%`,top:`${top*100}%`,width:`${width*100}%`,height:`${height*100}%`} as CSSProperties};
-  const label=`${fieldNames[field.type][0].toUpperCase()}${fieldNames[field.type].slice(1)}, page ${field.page+1} of ${nameOf(field)}, ${field.required?"required":"optional"}`,flag=marked&&<span className="sign-flag" aria-hidden="true">Next</span>;
+  const common={className:"sign-box",title:field.label,"data-type":field.type,"data-filled":filled||undefined,"data-next":marked||undefined,"data-locked":!consented||shut||undefined,"data-problem":problem?"":undefined,"data-side":left>.5?"right":undefined,style:{left:`${left*100}%`,top:`${top*100}%`,width:`${width*100}%`,height:`${height*100}%`} as CSSProperties};
+  const label=`${field.label??fieldNames[field.type][0].toUpperCase()+fieldNames[field.type].slice(1)}, page ${field.page+1} of ${nameOf(field)}, ${field.required?"required":"optional"}`,flag=marked&&<span className="sign-flag" aria-hidden="true">Next</span>;
   const ink=<AnswerInk type={field.type} value={problem&&!typable(String(value))?undefined:value} box={box}/>;
-  if(typing)return <div key={field.id} {...common}>{flag}{ink}<input id={`field-${field.id}`} type="text" autoComplete="off" maxLength={500} aria-label={label} aria-invalid={problem?true:undefined} aria-describedby={problem?`problem-${field.id}`:undefined} aria-disabled={shut||undefined} readOnly={!consented||shut} placeholder={field.type==="text"?"Type here":"Name"} value={typeof value==="string"?value:""} onClick={()=>{if(!consented)press(field);}} onKeyDown={event=>{if(event.key!=="Enter")return;event.preventDefault();if(consented&&!shut)goNext(answers,field.id);else press(field);}} onChange={event=>answer(field,event.target.value)}/>{problem&&<p id={`problem-${field.id}`} role="alert" className="sign-problem">{problem}</p>}</div>;
+  if(typing)return <div key={field.id} {...common}>{flag}{ink}<input id={`field-${field.id}`} type="text" autoComplete="off" maxLength={500} aria-label={label} aria-invalid={problem?true:undefined} aria-describedby={problem?`problem-${field.id}`:undefined} aria-disabled={shut||undefined} readOnly={!consented||shut} placeholder={field.label??(field.type==="text"?"Type here":"Name")} value={typeof value==="string"?value:""} onClick={()=>{if(!consented)press(field);}} onKeyDown={event=>{if(event.key!=="Enter")return;event.preventDefault();if(consented&&!shut)goNext(answers,field.id);else press(field);}} onChange={event=>answer(field,event.target.value)}/>{problem&&<p id={`problem-${field.id}`} role="alert" className="sign-problem">{problem}</p>}</div>;
   if(field.type==="date")return <div key={field.id} {...common} role="img" aria-label={`${label}. Filled in with today’s date: ${value}`}>{ink}</div>;
   return <button key={field.id} {...common} id={`field-${field.id}`} type="button" role={field.type==="checkbox"?"checkbox":undefined} aria-checked={field.type==="checkbox"?!!value:undefined} aria-disabled={shut||undefined} aria-label={field.type==="checkbox"?label:`${label}. ${filled?"Filled in. Press to change.":"Press to fill in."}`} onClick={()=>press(field)}>{flag}{filled?ink:field.type==="signature"?<span className="sign-hint"><Signature aria-hidden="true"/>Sign here</span>:field.type==="initials"?<span className="sign-hint"><PenLine aria-hidden="true"/>Initial</span>:null}</button>;
  };
@@ -151,7 +152,7 @@ function SigningPage({view,setView,base,code,post,busy,run,error,setError,unansw
     {consented&&!declining&&<ErrorNotice error={error}/>}
    </div></section>
   </div>
-  <main className="signing-documents">{view.note&&<section className="signing-note" aria-label="Note"><b>{view.sender?`Note from ${view.sender}`:"Note"}</b><p>{view.note}</p></section>}{view.documents.map(d=><DocumentPages key={d.id} id={`document-${d.id}`} name={d.name} url={`${base}/document?file=${d.id}`} code={code} geometry={d.geometry} onState={value=>state(d.id,value)}>{index=>fields.filter(field=>field.documentId===d.id&&field.page===index).map(drawField)}</DocumentPages>)}</main>
+  <main className="signing-documents">{view.note&&<section className="signing-note" aria-label="Note"><b>{view.sender?`Note from ${view.sender}`:"Note"}</b><p>{view.note}</p></section>}{view.documents.map(d=><DocumentPages key={d.id} id={`document-${d.id}`} name={d.name} url={`${base}/document?file=${d.id}`} code={code} geometry={d.geometry} onState={value=>state(d.id,value)}>{index=><>{texts.filter(field=>field.documentId===d.id&&field.page===index).map(field=><SenderText key={field.id} field={field} page={page(field)}/>)}{fields.filter(field=>field.documentId===d.id&&field.page===index).map(drawField)}</>}</DocumentPages>)}</main>
   {!consented&&<footer className="signing-consent" aria-label="Your consent"><div ref={consentBox}>
    <div className="signing-agree"><div className="flex items-start gap-3"><Checkbox id="electronic-consent" className="mt-0.5 size-5" checked={accepted} disabled={!shown.length||busy||unanswered==="decline"} aria-describedby={nudge?"consent-nudge":undefined} onCheckedChange={value=>{setAccepted(value===true);setNudge("");}}/><Label htmlFor="electronic-consent" className="leading-5">{CONSENT_STATEMENT}</Label></div>
     <details><summary>What this means</summary><p>{CONSENT_TEXT}</p></details>
@@ -222,7 +223,7 @@ export function Completion({token}:{token:string}) {
  return <CompletionAccess key={token} token={token}/>;
 }
 
-type CompletionView={title:string;outputs:OutputView[];pdfsOnly?:boolean};
+type CompletionView={title:string;outputs:OutputView[];pdfsOnly?:boolean;asSent?:boolean;sender?:string|null};
 function CompletionAccess({token}:{token:string}) {
  const [value,setValue]=useState<(CompletionView&{code:string})|null>(null);
  const [error,setError]=useState<Error|null>(null),[busy,setBusy]=useState(true);
@@ -245,8 +246,8 @@ function CompletionAccess({token}:{token:string}) {
  },[token]);
  const needsCode=error instanceof ApiError&&(error.code==="CODE_REQUIRED"||error.code==="CODE_INVALID");
  return <div className="signing-layout"><SigningHeader/><main className="signing-content max-w-3xl">
-   <p className="eyebrow">Completion record</p><h1>{value?.title??"Completed documents"}</h1>
-   <p className="my-4">{value?.pdfsOnly?"Read-only access to the signed PDFs.":"Read-only access to the flattened PDFs and evidence receipt."} Every download is checked against its SHA-256 digest.</p>
+   <p className="eyebrow">{value?.asSent?"Your copy":"Completion record"}</p><h1>{value?.title??"Completed documents"}</h1>
+   <p className="my-4">{value?.asSent?`${value.sender??"The sender"} sent these documents to be signed. This is your copy, before anyone’s signature. You don’t have to do anything.`:value?.pdfsOnly?"Read-only access to the signed PDFs.":"Read-only access to the flattened PDFs and evidence receipt."} Every download is checked against its SHA-256 digest.</p>
    <ErrorNotice error={error}/>
    {value?<Downloads outputs={value.outputs} url={o=>`${base}?file=${o.id}`} code={value.code}/>:needsCode?
      <form method="post" className="form-stack" onSubmit={event=>{event.preventDefault();if(!busy)void load(String(new FormData(event.currentTarget).get("code")??""));}}>

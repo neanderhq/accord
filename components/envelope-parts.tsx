@@ -1,11 +1,13 @@
 "use client";
 import { Fragment,useRef,useState,type ReactNode } from "react";
-import { Archive,Ban,CalendarClock,Ellipsis,FileCheck2,FlaskConical,Layers,RotateCcw,ShieldCheck,Trash2,Users,type LucideIcon } from "lucide-react";
+import { Archive,Ban,CalendarClock,Ellipsis,FileCheck2,FlaskConical,Layers,RotateCcw,ShieldCheck,Trash2,UserPen,Users,type LucideIcon } from "lucide-react";
 import type { EnvelopePart } from "@/lib/envelope-story";
 import { formatMinuteUtc } from "@/lib/dates";
-import type { EnvelopeView } from "@/lib/ui-types";
+import { signingTurn } from "@/lib/envelope-wizard";
+import type { EnvelopeView,RecipientView } from "@/lib/ui-types";
 import { api } from "./app-kit";
 import { CompletionCopy } from "./completion-copy";
+import { CorrectPerson } from "./correct-person";
 import { Downloads } from "./downloads";
 import { outputUrl } from "./envelope-files";
 import { useConfirmationPresence,type ConfirmationPresence } from "./envelope-frame";
@@ -21,10 +23,11 @@ import { Label } from "./ui/label";
 import { TaskAnswer,useTask } from "./use-task";
 
 const parts:Record<EnvelopePart,{icon:LucideIcon;item:string;title:string;text:string}>={
+  correct:{icon:UserPen,item:"Change name or email",title:"Change name or email",text:"Signatures that are already there stay. If someone else signs instead, enter that person here."},
   share:{icon:Users,item:"Share with a colleague",title:"Share with a colleague",text:"They can open this envelope in the workspace. Nothing changes for the people who sign."},
   template:{icon:Layers,item:"Save as a template",title:"Save as a template",text:"This envelope stays as it is."},
   schedule:{icon:CalendarClock,item:"Reminders and retention",title:"Reminders and retention",text:"These settings apply to this envelope only. Signed originals are always kept."},
-  copy:{icon:FileCheck2,item:"Copy of the signed files",title:"Copy of the signed files",text:"One person gets a link to the signed files after everyone has signed. The link lasts 30 days."},
+  copy:{icon:FileCheck2,item:"People who get a copy",title:"People who get a copy",text:"They open the documents with their own link and can’t sign or change anything. A link to the signed files lasts 30 days."},
   evidence:{icon:ShieldCheck,item:"Evidence details",title:"Evidence details",text:"Every file has a fingerprint, its SHA-256 digest. A changed file would no longer match it."},
   links:{icon:FlaskConical,item:"Test links",title:"Test links",text:"Only on a development computer. The links are shown once, and new ones stop the ones before. No email is sent."},
   archive:{icon:Archive,item:"Archive",title:"Archive this envelope?",text:"It leaves the active list and stays under Show: Archived envelopes. Nothing is deleted, and you can restore it."},
@@ -45,7 +48,7 @@ export function EnvelopeMenu({groups,busy,onChoose,triggerRef}:{groups:EnvelopeP
 type Changes={reread:(known?:Partial<EnvelopeView>)=>Promise<void>;onCopy:(id:string)=>ReactNode};
 type Link={name:string;email:string;path:string};
 /** One part of the menu, in a small dialog. What is typed there is never lost without a question. */
-export function EnvelopePartDialog({part,open,envelope,disabled,onClose,onClosed,onBusy,onDirty,onDone,onSaved,onVersion,onConfirmationPresence,reread,onCopy}:{part:EnvelopePart;open:boolean;envelope:EnvelopeView;disabled:boolean;onClose:()=>void;onClosed:()=>void;onBusy:(busy:boolean)=>void;onDirty:(dirty:boolean)=>void;onDone:(done:ReactNode)=>void;onSaved?:(saved:boolean)=>void;onVersion:(version:number)=>void;onConfirmationPresence?:ConfirmationPresence}&Changes) {
+export function EnvelopePartDialog({part,person,emailOff,open,envelope,disabled,onClose,onClosed,onBusy,onDirty,onDone,onSaved,onVersion,onConfirmationPresence,reread,onCopy}:{part:EnvelopePart;person?:RecipientView;emailOff:boolean;open:boolean;envelope:EnvelopeView;disabled:boolean;onClose:()=>void;onClosed:()=>void;onBusy:(busy:boolean)=>void;onDirty:(dirty:boolean)=>void;onDone:(done:ReactNode)=>void;onSaved?:(saved:boolean)=>void;onVersion:(version:number)=>void;onConfirmationPresence?:ConfirmationPresence}&Changes) {
   const [discard,setDiscard]=useState(false),[reason,setReason]=useState(""),[copyToo,setCopyToo]=useState(false),[links,setLinks]=useState<Link[]>([]),dirty=useRef(false),returnTo=useRef<HTMLElement|null>(null);
   const task=useTask({onBusy,onSaved}),busy=task.busy||disabled,{title,text}=parts[part],id=envelope.id;
   const mark=(value:boolean)=>{dirty.current=value;onDirty(value);};
@@ -73,8 +76,13 @@ export function EnvelopePartDialog({part,open,envelope,disabled,onClose,onClosed
     <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription>{text}</DialogDescription></DialogHeader>
     {part==="share"&&<div className="form-stack"><EnvelopeSharing id={id} busy={busy} run={work=>task.run("",work)} onError={task.fail}/></div>}
     {part==="template"&&<div className="form-stack"><EnvelopeTemplate envelope={envelope} busy={busy} run={work=>task.run("",work)} onDirty={mark}/></div>}
+    {part==="correct"&&person&&<CorrectPerson person={person} busy={busy} error={task.error} emailOff={emailOff} waitsFor={signingTurn(envelope,person)?.name} onDirty={mark} onCancel={()=>change(false)} onSave={next=>finish(async()=>{
+      const {emailed,newLink}=await api<{emailed:boolean;newLink:boolean}>("/api/manage/recipient-correct",{method:"POST",body:JSON.stringify({envelopeId:id,recipientId:person.id,...next})});await reread();
+      const waits=signingTurn(envelope,person);
+      return !newLink?`Saved. ${next.name} keeps the same link.`:!emailed?`Saved. There is a new link for ${next.name} to pass on. The one before no longer works.`:`Saved. ${next.name} gets an email at ${next.email}${waits?` when ${waits.name} has signed`:""}. The link sent before no longer works.`;
+    })}/>}
     {part==="schedule"&&<ScheduleFields lifecycle={envelope.lifecycle} busy={busy} error={task.error} onDirty={mark} onCancel={()=>change(false)} onSave={(next:ScheduleChange)=>finish(async()=>{await lifecycle({action:"schedule",...next});await reread();return "Reminder and retention saved.";})}/>}
-    {part==="copy"&&<CompletionCopy id={id} version={envelope.version} state={envelope.state} disabled={task.busy} onGuardChange={({busy})=>onBusy(busy)} onSaved={({version})=>{onVersion(version);onSaved?.(true);}}/>}
+    {part==="copy"&&<CompletionCopy id={id} state={envelope.state} disabled={task.busy} onGuardChange={({busy})=>onBusy(busy)} onSaved={({version})=>{onVersion(version);onSaved?.(true);}}/>}
     {part==="evidence"&&<div className="form-stack evidence">
       {envelope.outputs.length>0&&<><h3>Signed</h3><Downloads outputs={envelope.outputs} url={output=>outputUrl(envelope,output)}/></>}
       <h3>As sent</h3>{envelope.documents.map(file=><div className="download-row" key={file.id}><strong>{file.name}</strong><code>SHA-256: {file.sha256}</code><small>{file.size.toLocaleString()} bytes</small></div>)}
@@ -82,7 +90,7 @@ export function EnvelopePartDialog({part,open,envelope,disabled,onClose,onClosed
     {part==="links"&&<div className="form-stack"><Button type="button" variant="outline" disabled={busy} onClick={()=>task.run("",async()=>{const result=await api<{links:Link[];warning:string}>(`/api/envelopes/${id}/verification-links`,{method:"POST",body:JSON.stringify({kind:envelope.state==="completed"?"complete":"sign"})});setLinks(result.links);return result.warning;})}>Generate / replace {envelope.state==="completed"?"download":"signing"} links</Button>{links.map(link=><div key={link.path}><strong>{link.name} · {link.email}</strong><a className="break-all text-primary block" href={link.path} target="_blank" rel="noreferrer">{link.path}</a></div>)}</div>}
     {reasoned&&!voided&&<div className="draft-field"><Label htmlFor="part-reason">Reason</Label><Input id="part-reason" autoComplete="off" disabled={busy} value={reason} maxLength={500} aria-describedby="part-reason-help" onChange={event=>type(event.target.value)}/><p id="part-reason-help" className="field-help">At least 3 characters. It is kept in the activity.</p></div>}
     {part==="void"&&!voided&&<div className="draft-order"><Checkbox id="copy-too" disabled={busy} checked={copyToo} onCheckedChange={checked=>setCopyToo(checked===true)}/><Label htmlFor="copy-too">Make a corrected copy to send again</Label></div>}
-    {part!=="schedule"&&<TaskAnswer task={task}/>}
+    {part!=="schedule"&&part!=="correct"&&<TaskAnswer task={task}/>}
     {action&&<DialogFooter><Button type="button" variant="outline" disabled={busy} onClick={()=>change(false)}>{voided?"Close":"Cancel"}</Button>{!voided&&<Button type="button" variant={action.danger?"destructive":"default"} disabled={busy||(reasoned&&reason.trim().length<3)} onClick={()=>finish(action.work)}>{task.busy?action.working:action.label}</Button>}</DialogFooter>}
     <AlertDialog open={discard} onOpenChange={setDiscard}><AlertDialogContent onCloseAutoFocus={event=>{event.preventDefault();if(releaseDiscard())returnTo.current?.focus({preventScroll:true});}}><AlertDialogHeader><AlertDialogTitle>Discard unsaved changes?</AlertDialogTitle><AlertDialogDescription>What you typed here is not saved yet.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep editing</AlertDialogCancel><AlertDialogAction onClick={close}>Discard changes</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
   </DialogContent></Dialog>;

@@ -16,11 +16,12 @@ import * as f from "../server/features";
 import * as automation from "../server/automation";
 import { renderEmail } from "../server/email-template";
 import { bulkConfirm, bulkHistory, bulkPreview } from "../server/template-send";
-import { changeCompletionCopy, getCompletionCopy } from "../server/completion-copy";
+import { changeCompletionCopy, copyPersonLink, getCompletionCopies } from "../server/completion-copy";
 import { listPublications, managePublication, publicSigningPage, redeemSigningVerification, requestSigningVerification, signingVerificationStatus } from "../server/public-signing";
 import { backupExport } from "../server/recovery";
 import { receiveWebhook } from "../server/webhook-receiver";
 import type { Principal, Access } from "../server/workflow";
+import { formatSecondUtc } from "../lib/dates";
 import { CONSENT_STATEMENT,CONSENT_TEXT,type Field } from "../lib/model";
 import type { ActivityPage, EnvelopeView } from "../lib/ui-types";
 import { GET as workspaceRoute } from "../app/api/workspace/route";
@@ -32,7 +33,7 @@ import { GET as publicSigningRoute } from "../app/api/public-signing/[action]/[t
 import { POST as recipientAction } from "../app/api/sign/[token]/[action]/route";
 import { POST as publicSigningAction } from "../app/api/public-signing/[action]/[token]/route";
 import { GET as completionRoute } from "../app/api/complete/[token]/route";
-import { signingPdfFixture, assertPdfMatchesScreen } from "./helpers/signing-pdf";
+import { signingPdfFixture, assertPdfMatchesScreen, pdfTextItems } from "./helpers/signing-pdf";
 
 // No schema reset, truncation, fake database or network server. Fixtures remain synthetic
 // and auditable in the explicitly approved development database after the test run.
@@ -436,12 +437,13 @@ test("verification links never reopen terminal envelopes and persist newly expir
 const today=new Date().toISOString().slice(0,10);
 function payload(f:Awaited<ReturnType<typeof makeDraft>>,recipientId:string,key=randomUUID()){return {idempotencyKey:key,values:Object.fromEntries(f.fields.filter(v=>v.recipientId===recipientId).map(v=>[v.id,v.type==="date"?today:"Synthetic signature"]))};}
 async function assertComplete(f:Awaited<ReturnType<typeof sent>>) {
- const e=await workflow.getEnvelope(f.owner,f.e.id);assert.equal(e.state,"completed");assert.equal(e.outputs.length,3);assert.equal(e.recipients.filter(r=>r.status==="signed").length,2);
+ const e=await workflow.getEnvelope(f.owner,f.e.id);assert.equal(e.state,"completed");assert.equal(e.outputs.length,4);assert.equal(e.recipients.filter(r=>r.status==="signed").length,2);
  const originals=await getPool().query("SELECT original,signing,sha256 FROM documents WHERE envelope_id=$1 ORDER BY name",[e.id]);assert.equal(originals.rows.length,2);
  for(const d of originals.rows){assert.equal(hash(d.original),d.sha256);assert.deepEqual(d.original,d.signing);assert.ok([hash(portrait),hash(rotated)].includes(d.sha256));}
  const bytesByDocument=new Map<string,string>();let receipt:Record<string,any>|undefined;
  for(const o of e.outputs){const d=await workflow.senderDocument(f.owner,e.id,o.id,true);assert.equal(hash(d.bytes),o.sha256);assert.equal(d.bytes.length,o.size);
   if(o.kind==="receipt"){receipt=JSON.parse(d.bytes.toString());assert.equal(receipt!.recipients.length,2);assert.ok(receipt!.recipients.every((r:any)=>r.consent_at&&r.signed_at));assert.ok(receipt!.events.some((v:any)=>v.event==="completed"));}
+  else if(o.kind==="certificate"){assert.equal(o.document_id,null);assert.equal(o.pages,1);}
   else {const pdf=await PDFDocument.load(d.bytes);assert.equal(pdf.getForm().getFields().length,0);assert.ok(!pdf.getPage(0).node.has(PDFName.of("Annots")));assert.notEqual(o.sha256,originals.rows[0].sha256);const row=(await getPool().query("SELECT document_id FROM outputs WHERE id=$1",[o.id])).rows[0];bytesByDocument.set(row.document_id,o.sha256);}
  }
  assert.ok(receipt);assert.equal(receipt.documents.length,2);for(const d of receipt.documents){assert.equal(d.completedSha256,bytesByDocument.get(d.documentId));const original=await workflow.senderDocument(f.owner,e.id,d.documentId);assert.equal(d.originalSha256,hash(original.bytes));}
@@ -551,7 +553,7 @@ test("two PDFs / two recipients: sequential turn, codes, explicit consent, requi
  const events=(await getPool().query("SELECT count(*)::int n FROM audit_events WHERE envelope_id=$1 AND event='consent'",[e.id])).rows[0];assert.equal(events.n,2);
  const links=await workflow.verificationLinks(f.owner,e.id,"complete"),token=links.links.find(l=>l.email===f.rs[0].email)!.path.split("/").at(-1)!;const completeAccess={...f.access[0],token,ip:"127.0.0.1"};
  const result=await workflow.completionView(completeAccess) as {outputs:{id:string;kind:string;sha256:string;size:number}[]};
- assert.equal(result.outputs.length,3);
+ assert.equal(result.outputs.length,4);
  for(const entry of result.outputs)assert.deepEqual(Object.keys(entry).sort(),["id","kind","name","sha256","size"]);
  await denied(workflow.completionView(completeAccess,randomUUID()),"NOT_FOUND");await denied(workflow.signingView(completeAccess),"LINK_INVALID");
  const output=result.outputs.find(o=>o.kind==="receipt");assert.ok(output);
@@ -637,7 +639,7 @@ test("two sequential people retain distinct drawn signatures and initials in com
   if(person===0)assert.equal((await workflow.getEnvelope(owner,e.id)).outputs.length,0,"no completed PDF until both people sign");
  }
  e=await workflow.getEnvelope(owner,e.id);
- assert.equal(e.state,"completed");assert.equal(e.recipients.filter(recipient=>recipient.status==="signed").length,2);assert.equal(e.outputs.length,3);
+ assert.equal(e.state,"completed");assert.equal(e.recipients.filter(recipient=>recipient.status==="signed").length,2);assert.equal(e.outputs.length,4);
  const completedLinks=await workflow.verificationLinks(owner,e.id,"complete"),token=completedLinks.links[0].path.split("/").at(-1)!;
  for(const fixture of fixtures) {
   const output=(await getPool().query("SELECT id,sha256 FROM outputs WHERE envelope_id=$1 AND document_id=$2",[e.id,fixture.documentId])).rows[0];
@@ -1025,16 +1027,17 @@ const useOf=(draft:Awaited<ReturnType<typeof makeDraft>>,templateId:string)=>f.u
 test("a draft keeps what is typed so far, and nobody is asked to sign until each person can be reached",async()=>{
  const f=await makeDraft("sequential",true),[first,second]=f.rs,input={title:f.e.title,routing:"sequential",fields:f.fields};
  const codes=async()=>(await getPool().query("SELECT access_verifier FROM recipients WHERE envelope_id=$1 ORDER BY routing_order",[f.e.id])).rows.map(r=>r.access_verifier);
- const [kept]=await codes(),plain=(r:typeof first)=>({id:r.id,name:r.name,email:r.email,order:r.order});
- let e=await workflow.saveDraft(f.owner,f.e.id,{...input,version:f.e.version,recipients:[{...plain(first),name:""},{...plain(second),email:"jordan@"}],note:"  Please sign by Friday.\nThank you  ",reminderDays:7,copyEmail:"Records@Client.test"});
+ const [kept]=await codes(),copyId=randomUUID(),copy=(email:string)=>({id:copyId,name:"",email,gets:"signed"}),plain=(r:typeof first)=>({id:r.id,name:r.name,email:r.email,order:r.order});
+ let e=await workflow.saveDraft(f.owner,f.e.id,{...input,version:f.e.version,recipients:[{...plain(first),name:""},{...plain(second),email:"jordan@"}],note:"  Please sign by Friday.\nThank you  ",reminderDays:7,copies:[copy("Records@Client.test")]});
  assert.deepEqual(e.recipients.map((r:any)=>[r.name,r.email]),[["",first.email],[second.name,"jordan@"]]);
- assert.equal(e.note,"Please sign by Friday.\nThank you");assert.equal(e.lifecycle.reminder_days,7);assert.equal(e.copy_email,"records@client.test");assert.equal((await codes())[0],kept,"a code stays until it is replaced");
+ assert.equal(e.note,"Please sign by Friday.\nThank you");assert.equal(e.lifecycle.reminder_days,7);assert.deepEqual(e.copies,[copy("records@client.test")]);assert.equal((await codes())[0],kept,"a code stays until it is replaced");
  const send=(version:number)=>workflow.sendEnvelope(f.owner,f.e.id,{version,confirmed:true,expiresInDays:7});
  await denied(send(e.version),"RECIPIENT_INVALID");
- e=await workflow.saveDraft(f.owner,f.e.id,{...input,version:e.version,recipients:[{...plain(first),accessCode:null},plain(second)],copyEmail:"records@"});
+ e=await workflow.saveDraft(f.owner,f.e.id,{...input,version:e.version,recipients:[{...plain(first),accessCode:null},plain(second)],copies:[copy("records@")]});
  assert.equal(e.note,"Please sign by Friday.\nThank you","left out means unchanged");assert.equal(e.lifecycle.reminder_days,7);assert.equal((await codes())[0],null,"null takes the code away");
  await denied(send(e.version),"COPY_EMAIL_INVALID");
- e=await workflow.saveDraft(f.owner,f.e.id,{...input,version:e.version,recipients:f.rs.map(plain),copyEmail:null});assert.equal(e.copy_email,null);
+ e=await workflow.saveDraft(f.owner,f.e.id,{...input,version:e.version,recipients:f.rs.map(plain),copies:[copy("records@client.test"),{...copy("RECORDS@client.test"),id:randomUUID()}]});await denied(send(e.version),"COPY_EMAIL_TWICE");
+ e=await workflow.saveDraft(f.owner,f.e.id,{...input,version:e.version,recipients:f.rs.map(plain),copies:[]});assert.deepEqual(e.copies,[]);
  await denied(workflow.saveDraft(f.owner,f.e.id,{...input,version:e.version,recipients:f.rs.map(plain),note:"x".repeat(501)}).catch(error=>{throw Object.assign(error,{code:error.name});}),"ZodError");
  await send(e.version);
  const {url}=await linkOf(f,first.id),view=await workflow.signingView({token:url.split("/sign/")[1]});
@@ -1088,6 +1091,82 @@ test("a sender can delete an own draft, and only an administrator sees and resto
  const template=await templateOf(draft,id);assert.ok(template.id);await denied(remove(sender()),"DRAFT_IN_TEMPLATE");
  const active=await sent("parallel");await denied(remove(sender(),active.e.id,"Fictional reason"),"ADMIN_REQUIRED");await denied(remove(admin(),active.e.id,"Fictional reason"),"VOID_FIRST");
 });
+test("a signer who has not signed can be corrected: the old link ends, the next person starts afresh and signatures already given stay",async()=>{
+ const f1=await sent("parallel",true),[avery,jordan]=f1.rs,id=f1.e.id,change=(p:Principal,recipientId:string,to:object)=>f.correctRecipient(p,{envelopeId:id,recipientId,name:"Casey Stone",email:"casey@client.test",...to});
+ const row=async(recipientId:string)=>(await getPool().query("SELECT * FROM recipients WHERE id=$1",[recipientId])).rows[0];
+ const jobs=async(recipientId:string)=>(await getPool().query("SELECT * FROM delivery_jobs WHERE recipient_id=$1 ORDER BY created_at",[recipientId])).rows.map(job=>({...job,mail:automation.unseal(job.payload)}));
+ await workflow.consent(f1.access[0]);await workflow.submit(f1.access[0],payload(f1,avery.id));const signature=await row(avery.id);
+ await workflow.signingView(f1.access[1]);await workflow.signingDocument(f1.access[1],f1.e.documents[0].id);await workflow.consent(f1.access[1]);
+ for(const key of ["a:read-only","a:other-sender","b:admin"])await assert.rejects(change(users[key],jordan.id,{}),(error:unknown)=>[403,404].includes((error as {status:number}).status),key);
+ await denied(change(sender(),avery.id,{}),"RECIPIENT_UNAVAILABLE");await denied(change(sender(),jordan.id,{name:" Jordan Lee ",email:"JORDAN@client.test"}),"NOTHING_CHANGED");
+ for(const to of [{name:" "},{email:"casey"},{email:"casey@example.com"},{accessCode:"short"}])await assert.rejects(change(sender(),jordan.id,to),JSON.stringify(to));
+ assert.deepEqual((await jobs(jordan.id)).length,1);
+ const old=(await jobs(jordan.id))[0];
+ assert.deepEqual(await change(sender(),jordan.id,{email:"Casey@Client.test"}),{emailed:false,newLink:true});
+ const now=await row(jordan.id);assert.equal(now.email,"casey@client.test");assert.equal(now.name,"Casey Stone");assert.equal(now.status,"pending");assert.equal(now.consent_at,null);assert.ok(now.access_verifier,"the code is still asked for");
+ await denied(workflow.signingView(f1.access[1]),"LINK_INVALID");await denied(workflow.submit(f1.access[1],payload(f1,jordan.id)),"LINK_INVALID");
+ assert.deepEqual(await row(avery.id),signature,"a signature already given is untouched");
+ const [,mail]=await jobs(jordan.id);assert.equal(mail.kind,"link_reissue");assert.equal(mail.mail.email,"casey@client.test");
+ await transaction(async c=>assert.equal(await automation.deliveryEligibility(c,old,old.mail),"cancelled","an email to the old address is dropped"));
+ await f.manualReminder(sender(),{envelopeId:id,recipientId:jordan.id});assert.equal((await jobs(jordan.id)).at(-1)!.mail.email,"casey@client.test","reminders follow the new address");
+ const next={token:mail.mail.actionUrl.split("/sign/")[1],code:jordan.accessCode,ua:"Synthetic colleague"};
+ const view=await workflow.signingView(next);assert.deepEqual([view.recipient.name,view.recipient.email,view.recipient.consented],["Casey Stone","casey@client.test",false]);
+ await denied(workflow.submit(next,payload(f1,jordan.id)),"CONSENT_REQUIRED");
+ for(const d of f1.e.documents)await workflow.signingDocument(next,d.id);await workflow.consent(next);assert.equal((await workflow.submit(next,payload(f1,jordan.id))).state,"completed");
+ await denied(change(sender(),jordan.id,{name:"Somebody Else"}),"SIGNING_CLOSED");
+ const receipt=JSON.parse((await getPool().query("SELECT bytes FROM outputs WHERE envelope_id=$1 AND kind='receipt'",[id])).rows[0].bytes.toString());
+ assert.deepEqual(receipt.recipients.map((r:{name:string;email:string})=>[r.name,r.email]).sort(),[["Avery Morgan","avery@client.test"],["Casey Stone","casey@client.test"]]);
+ const changed=receipt.events.find((v:{event:string})=>v.event==="recipient_corrected");assert.deepEqual(changed.data,{recipientId:jordan.id,from:{name:"Jordan Lee",email:"jordan@client.test"},to:{name:"Casey Stone",email:"casey@client.test"},newAccessCode:false});
+ const theirs=receipt.events.filter((v:{actor:string})=>v.actor===`recipient:${jordan.id}`);
+ assert.deepEqual(theirs.map((v:{event:string})=>v.event).sort(),["completed","consent","document_accessed","document_accessed","signed","signing_accessed","viewed"]);
+ assert.ok(theirs.every((v:{created_at:string;ua:string})=>v.created_at>changed.created_at&&v.ua==="Synthetic colleague"),"nothing the earlier person did counts for the one who signed");
+ const text=JSON.stringify((await getPool().query("SELECT data FROM audit_events WHERE envelope_id=$1",[id])).rows);assert.equal(text.includes(next.token),false,"the link stays out of the activity record");
+});
+test("correcting only a name keeps the link; a locked code needs a new one; the order and closed envelopes hold",async()=>{
+ const f1=await sent("sequential",true),[avery,jordan]=f1.rs,id=f1.e.id,change=(recipientId:string,to:object)=>f.correctRecipient(sender(),{envelopeId:id,recipientId,...to});
+ const count=async(recipientId:string)=>(await getPool().query("SELECT 1 FROM delivery_jobs WHERE recipient_id=$1",[recipientId])).rowCount;
+ await workflow.signingView(f1.access[0]);await workflow.consent(f1.access[0]);
+ assert.deepEqual(await change(avery.id,{name:"Avery Moran",email:avery.email}),{emailed:false,newLink:false});assert.equal(await count(avery.id),1,"no second email for a spelling mistake");
+ const view=await workflow.signingView(f1.access[0]);assert.equal(view.recipient.name,"Avery Moran");assert.equal(view.recipient.consented,false,"consent is given under the name that is recorded");
+ for(let i=0;i<5;i++)await denied(workflow.signingView({...f1.access[0],code:"wrong-code"}),i===4?"CODE_LOCKED":"CODE_INVALID");
+ await denied(change(avery.id,{name:"Casey Stone",email:"casey@client.test"}),"CODE_LOCKED");await change(avery.id,{name:"Casey Stone",email:"casey@client.test",accessCode:"Casey-code-123"});
+ await change(jordan.id,{name:"Riley Park",email:"riley@client.test"});
+ const mail=async(recipientId:string)=>automation.unseal((await getPool().query("SELECT payload FROM delivery_jobs WHERE recipient_id=$1 ORDER BY created_at DESC LIMIT 1",[recipientId])).rows[0].payload);
+ const casey={token:(await mail(avery.id)).actionUrl.split("/sign/")[1]},riley=await mail(jordan.id);
+ await denied(workflow.signingView({...casey,code:"Avery-code-123"}),"CODE_INVALID");assert.equal((await workflow.signingView({...casey,code:"Casey-code-123"})).recipient.name,"Casey Stone");
+ await denied(workflow.signingView({token:riley.actionUrl.split("/sign/")[1],code:"Jordan-code-123"}),"WAITING_FOR_RECIPIENT");
+ await transaction(async c=>assert.equal(await automation.deliveryEligibility(c,{kind:"link_reissue",event_key:"",envelope_id:id,recipient_id:jordan.id},riley),"waiting","nobody is asked before their turn"));
+ for(const sql of ["UPDATE recipients SET email='other@qa.test' WHERE id=$1","UPDATE recipients SET name='Other',reassigned_at=clock_timestamp(),access_verifier=NULL,status='pending',consent_at=NULL WHERE id=$1","UPDATE recipients SET email='other@qa.test',reassigned_at=clock_timestamp(),status='pending',consent_at=NULL WHERE id=$1","UPDATE recipients SET routing_order=5 WHERE id=$1","UPDATE recipients SET reassigned_at=clock_timestamp() WHERE id=$1"])await assert.rejects(getPool().query(sql,[avery.id]),/frozen/,sql);
+ await workflow.voidEnvelope(sender(),id,{version:(await workflow.getEnvelope(sender(),id)).version,reason:"Fictional reason"});await denied(change(jordan.id,{name:"Late Change",email:"late@client.test"}),"SIGNING_CLOSED");
+});
+test("a signature and a correction at the same moment leave one clear result",async()=>{
+ for(let round=0;round<4;round++){
+  const f1=await sent("parallel"),jordan=f1.rs[1],id=f1.e.id;await workflow.consent(f1.access[1]);
+  const [signed,corrected]=await Promise.allSettled([workflow.submit(f1.access[1],payload(f1,jordan.id)),f.correctRecipient(sender(),{envelopeId:id,recipientId:jordan.id,name:"Casey Stone",email:round%2?jordan.email:"casey@client.test"})]);
+  assert.notEqual(signed.status,corrected.status);const r=(await getPool().query("SELECT * FROM recipients WHERE id=$1",[jordan.id])).rows[0];
+  assert.deepEqual([r.name,r.status,!!r.consent_at],signed.status==="fulfilled"?["Jordan Lee","signed",true]:["Casey Stone","pending",false]);
+ }
+});
+test("a finished envelope has a readable certificate for the sender and every signer, and an earlier one gets it later",async t=>{
+ const complete=async()=>{const f1=await sent("sequential",true);for(const [index,person] of f1.rs.entries()){await workflow.signingView(f1.access[index]);await workflow.consent(f1.access[index]);await workflow.submit(f1.access[index],payload(f1,person.id));}return f1;};
+ const f1=await complete(),e=await workflow.getEnvelope(f1.owner,f1.e.id),certificate=e.outputs.find(o=>o.kind==="certificate")!;
+ assert.deepEqual(e.outputs.map(o=>o.kind),["signed_pdf","signed_pdf","certificate","receipt"]);assert.equal(certificate.name,"certificate-of-completion.pdf");
+ const file=await workflow.senderDocument(f1.owner,e.id,certificate.id,true),text=(await pdfTextItems(file.bytes)).map(item=>item.text).join(" ");
+ for(const part of [e.id,e.title,"Synthetic sender","Avery Morgan","avery@client.test","Jordan Lee","jordan@client.test","One after another","Asked for and entered","Agreement.pdf","Rotated schedule.pdf",...e.documents.map(d=>d.sha256),...e.outputs.filter(o=>o.kind==="signed_pdf").map(o=>o.sha256)])assert.ok(text.includes(part),part);
+ for(const person of e.recipients)assert.ok(text.includes(`${formatSecondUtc(new Date(person.signed_at!).toISOString())} UTC`));
+ assert.equal(/127\.0\.0\.1|Synthetic signer/.test(text),false,"network and browser details stay with the sender");
+ const links=await workflow.verificationLinks(f1.owner,e.id,"complete"),access={token:links.links[1].path.split("/").at(-1)!,code:f1.rs[1].accessCode,ip:"127.0.0.1"};
+ const listed=(await workflow.completionView(access)).outputs.find((o:{kind:string})=>o.kind==="certificate");assert.equal(listed.id,certificate.id);assert.deepEqual((await workflow.completionView(access,certificate.id)).bytes,file.bytes);
+ await assert.rejects(getPool().query("UPDATE outputs SET name='x' WHERE id=$1",[certificate.id]));await assert.rejects(getPool().query("DELETE FROM outputs WHERE id=$1",[certificate.id]));
+ // A certificate that can't be made never stands in the way of a signature.
+ const broken=t.mock.method(PDFDocument,"create",async()=>{throw new Error("Fictional fault");}),silent=t.mock.method(console,"error",()=>{});
+ const f2=await complete();broken.mock.restore();
+ const without=await workflow.getEnvelope(f2.owner,f2.e.id);assert.equal(without.state,"completed");assert.deepEqual(without.outputs.map(o=>o.kind),["signed_pdf","signed_pdf","receipt"]);assert.equal(silent.mock.callCount(),1);
+ while(!(await workflow.getEnvelope(f2.owner,f2.e.id)).outputs.some(o=>o.kind==="certificate"))assert.ok(await workflow.addMissingCertificates(200)>0);
+ const later=await workflow.getEnvelope(f2.owner,f2.e.id),added=await workflow.senderDocument(f2.owner,later.id,later.outputs.find(o=>o.kind==="certificate")!.id,true);
+ const words=(await pdfTextItems(added.bytes)).map(item=>item.text).join(" ");for(const part of [later.id,"Avery Morgan","Asked for and entered"])assert.ok(words.includes(part),part);
+ await workflow.addMissingCertificates(200);assert.equal((await workflow.getEnvelope(f2.owner,f2.e.id)).outputs.length,4,"never a second one");
+});
 test("code failures are durable, fifth attempt locks; link rotation revokes old tokens and only hashes persist",async()=>{
  const f=await sent("parallel",true);for(let i=0;i<5;i++)await denied(workflow.signingView({...f.access[0],code:"wrong-code"}),i===4?"CODE_LOCKED":"CODE_INVALID");await denied(workflow.signingView(f.access[0]),"CODE_LOCKED");
  const r=(await getPool().query("SELECT token_hash,access_verifier,attempts FROM recipients WHERE id=$1",[f.rs[0].id])).rows[0];assert.equal(r.attempts,5);assert.equal(r.token_hash,hash(f.access[0].token));assert.ok(!r.access_verifier.includes(f.access[0].code!));
@@ -1139,6 +1218,31 @@ test("submitting refuses a text answer that cannot be read in its field and acce
  await workflow.consent(access);
  await assert.rejects(workflow.submit(access,{idempotencyKey:randomUUID(),values:{[signature.id]:"Avery Morgan",[text.id]:"word ".repeat(80).trim()}}),{code:"FIELDS_REQUIRED",message:/too long for its space/});
  assert.equal((await workflow.submit(access,{idempotencyKey:randomUUID(),values:{[signature.id]:"Avery Morgan",[text.id]:"Unit 14, Harbour Business Park, 220 Old Quayside Road"}})).state,"completed");
+});
+test("a named field asks by its name, and the sender's own text reaches every signer, the signed file and a template unchanged",async()=>{
+ const fresh=await workflow.createEnvelope(sender(),"Synthetic named fields"),e=await workflow.uploadDocument(sender(),fresh.id,fresh.version,"Agreement.pdf",portrait);
+ const people=["Avery Morgan","Jordan Lee"].map((name,index)=>({id:randomUUID(),name,email:`${name.split(" ")[0].toLowerCase()}@client.test`,order:index+1}));
+ const field=(at:number,type:Field["type"],y:number,more:Partial<Field>={}):Field=>({id:randomUUID(),documentId:e.documents[0].id,recipientId:people[at].id,type,page:0,x:60,y,width:160,height:24,required:true,...more});
+ const job=field(0,"text",300,{label:" Job title "}),price=field(0,"text",250,{value:""}),first=field(0,"signature",200),second=field(1,"signature",100);
+ const save=(version:number,fields:Field[])=>workflow.saveDraft(sender(),e.id,{version,title:e.title,routing:"parallel",recipients:people,fields}),send=(version:number)=>workflow.sendEnvelope(sender(),e.id,{version,confirmed:true,expiresInDays:7});
+ await assert.rejects(save(e.version,[{...first,value:"Avery"},second]),/Only a text field/);
+ // A draft keeps an unfinished text; sending asks for it.
+ let draft=await save(e.version,[job,price,first,second]);assert.deepEqual([draft.fields[0].label,draft.fields[1].value],["Job title",""]);
+ await assert.rejects(send(draft.version),{code:"FIELDS_REQUIRED",message:/Type the text that goes here/});
+ draft=await save(draft.version,[job,{...price,value:"word ".repeat(80).trim()},first,second]);await assert.rejects(send(draft.version),{code:"FIELDS_REQUIRED",message:/too long for its space/});
+ draft=await save(draft.version,[job,{...price,value:"$5,000"},first,second]);
+ const template=await f.saveTemplate(sender(),{envelopeId:e.id,name:"Named fields",roles:people.map(person=>({recipientId:person.id,name:person.name}))});
+ await send(draft.version);
+ const access=(await workflow.verificationLinks(sender(),e.id)).links.map(link=>({token:link.path.split("/").at(-1)!})),views=await Promise.all(access.map(one=>workflow.signingView(one))) as {recipient:{id:string};fields:Field[]}[];
+ for(const view of views)assert.deepEqual(view.fields.filter(one=>one.value!==undefined).map(one=>[one.id,one.value]),[[price.id,"$5,000"]],"every signer sees what the sender filled in");
+ const [a,b]=people.map(person=>access[views.findIndex(view=>view.recipient.id===person.id)]);for(const one of [a,b])await workflow.consent(one);
+ const values={[first.id]:"Avery Morgan",[job.id]:"Head of Design"};
+ for(const changed of ["$5","$5,000"])await assert.rejects(workflow.submit(a,{idempotencyKey:randomUUID(),values:{...values,[price.id]:changed}}),{code:"FIELDS_REQUIRED",message:/not assigned/});
+ await workflow.submit(a,{idempotencyKey:randomUUID(),values});assert.equal((await workflow.submit(b,{idempotencyKey:randomUUID(),values:{[second.id]:"Jordan Lee"}})).state,"completed");
+ const done=await workflow.getEnvelope(sender(),e.id),file=await workflow.senderDocument(sender(),e.id,done.outputs.find(one=>one.kind==="signed_pdf")!.id,true),text=(await pdfTextItems(file.bytes)).map(item=>item.text).join(" ");
+ for(const part of ["$5,000","Head of Design"])assert.ok(text.includes(part),part);assert.equal(text.includes("Job title"),false,"a name of a field is not printed");
+ const copy=await f.useTemplate(sender(),{templateId:template.id,title:"From the template",assignments:people.map(person=>({roleId:person.id,name:person.name,email:person.email}))});
+ assert.deepEqual(copy.fields.map(one=>[one.type,one.label,one.value]),[["text","Job title",undefined],["text",undefined,"$5,000"],["signature",undefined,undefined],["signature",undefined,undefined]]);
 });
 test("restoring an envelope keeps a coming retention date and restarts one that has passed",async()=>{
  const {e}=await sent("parallel"),current=()=>getPool().query("SELECT archived_at,retention_at FROM envelope_lifecycle WHERE envelope_id=$1",[e.id]).then(r=>r.rows[0]);
@@ -1293,7 +1397,7 @@ test("public signing and completion skip link queries once a fallback bucket is 
   assert.equal((await validSigning.json()).id,signing.e.id);
   const validCompletion=await requestLink("complete",completeToken);
   assert.equal(validCompletion.status,200);
-  assert.equal((await validCompletion.json()).outputs.length,3);
+  assert.equal((await validCompletion.json()).outputs.length,4);
  } finally {
   query.mock.restore();
   if(priorProxyTrust!==undefined) process.env.TRUST_PROXY_IP=priorProxyTrust;
@@ -1386,7 +1490,7 @@ test("STEP 2 features: contact import, reusable template, real DOCX conversion, 
  const assigned=fields.filter(v=>v.recipientId===rs[0].id);
  const view=await workflow.signingView(a);assert.equal(view.branding.name,"Synthetic integration a "+suffix);await workflow.consent(a);await workflow.submit(a,{idempotencyKey:randomUUID(),values:Object.fromEntries(assigned.map(v=>[v.id,v.type==="signature"?"drawn:v1:"+JSON.stringify([[[0.1,0.5],[0.3,0.4],[0.5,0.6]]]):v.type==="initials"?"AM":v.type==="name"?"Avery Morgan":v.type==="text"?"Synthetic typed text":v.type==="checkbox"?true:today] as [string,string|boolean]))});
  const bFields=fields.filter(v=>v.recipientId===rs[1].id);await workflow.consent(b);const result=await workflow.submit(b,{idempotencyKey:randomUUID(),values:Object.fromEntries(bFields.map(v=>[v.id,"Jordan Lee"] as [string,string]))});assert.equal(result.state,"completed");
- const completed=await workflow.getEnvelope(sender(),e.id);assert.equal(completed.outputs.length,3);
+ const completed=await workflow.getEnvelope(sender(),e.id);assert.equal(completed.outputs.length,4);
  const log=await f.deliveryLog(admin());const mailJob=log.mail.find(v=>v.envelope_id===e.id);assert.ok(mailJob);
  assert.equal(mailJob.status,"not_configured");assert.equal(mailJob.last_error,"Neander managed email is not provisioned");
  await denied(f.retryDelivery(admin(),{id:mailJob.id,kind:"mail"}),"RETRY_UNSAFE");
@@ -1483,21 +1587,23 @@ test("bulk history and confirmation replay honor current envelope read access",a
   await assertSenderEntries([retained.envelope_id]);
 });
 
+const copyPerson=(email:string,gets:"signed"|"sent"|"both"="signed",name="")=>({id:randomUUID(),name,email,gets});
+const saveCopies=(p:Principal,e:Awaited<ReturnType<typeof workflow.getEnvelope>>,copies:ReturnType<typeof copyPerson>[])=>workflow.saveDraft(p,e.id,{version:e.version,title:e.title,routing:e.routing,folder:e.folder,tags:e.tags,fields:e.fields,recipients:e.recipients.map(r=>({id:r.id,name:r.name,email:r.email,order:r.routing_order})),copies});
 test("one PDF-only completion copy is issued, checked, revoked and renewed without signing authority",async()=>{
   const fixture=await makeDraft("sequential",true);
   const {e,owner,rs}=fixture;
-  const configured=await changeCompletionCopy(owner,e.id,{action:"save",email:"Archive@client.test",version:e.version});
-  assert.equal(configured.copy?.email,"archive@client.test");
-  assert.equal((await getCompletionCopy(admin(),e.id)).copy?.state,"awaiting_completion");
-  await denied(getCompletionCopy(users["b:sender"],e.id),"NOT_FOUND");
-  await denied(getCompletionCopy(users["a:other-sender"],e.id),"NOT_FOUND");
-  await denied(changeCompletionCopy(users["b:read-only"],e.id,{action:"revoke"}),"READ_ONLY");
-  await assert.rejects(changeCompletionCopy(owner,e.id,{action:"save",email:"bad address",version:configured.version}));
-  await denied(changeCompletionCopy(owner,e.id,{action:"save",email:null,version:e.version}),"VERSION_CONFLICT");
+  const configured=await saveCopies(owner,e,[copyPerson("Archive@client.test")]),copyId=configured.copies[0].id;
+  assert.equal(configured.copies[0].email,"archive@client.test");
+  assert.deepEqual((await getCompletionCopies(admin(),e.id)).copies.map(one=>[one.state,one.has]),[["waiting",null]]);
+  await denied(getCompletionCopies(users["b:sender"],e.id),"NOT_FOUND");
+  await denied(getCompletionCopies(users["a:other-sender"],e.id),"NOT_FOUND");
+  await denied(changeCompletionCopy(users["b:read-only"],e.id,{action:"revoke",copyId}),"READ_ONLY");
+  await denied(changeCompletionCopy(owner,e.id,{action:"revoke",copyId}),"COPY_UNAVAILABLE");await denied(changeCompletionCopy(owner,e.id,{action:"revoke",copyId:randomUUID()}),"NOT_FOUND");
+  await denied(saveCopies(owner,e,[]),"VERSION_CONFLICT");
   const getJobs=async()=>(await getPool().query("SELECT * FROM delivery_jobs WHERE envelope_id=$1 AND kind='external_completion_copy' ORDER BY created_at",[e.id])).rows;
   assert.equal((await getJobs()).length,0);
   await workflow.sendEnvelope(owner,e.id,{version:configured.version,confirmed:true,expiresInDays:7});
-  await denied(changeCompletionCopy(owner,e.id,{action:"save",email:null,version:configured.version}),"FROZEN");
+  await denied(saveCopies(owner,{...configured,version:configured.version+1},[]),"FROZEN");
   const links=await workflow.verificationLinks(owner,e.id);
   const signingAccess=rs.map(r=>({token:links.links.find(link=>link.email===r.email)!.path.split("/").at(-1)!,code:r.accessCode}));
   const submissions=rs.map(r=>payload(fixture,r.id));
@@ -1550,7 +1656,7 @@ test("one PDF-only completion copy is issued, checked, revoked and renewed witho
   const listing=await requestCompletion(rs[1].accessCode);
   assert.equal(listing.status,200);
   const {outputs}=await listing.json() as {outputs:{id:string;kind:string;size:number;sha256:string}[]};
-  assert.equal(outputs.length,3);
+  assert.equal(outputs.length,4);
   for(const output of [pdf,receipt]){
     const metadata=outputs.find(entry=>entry.id===output.id);
     assert.ok(metadata);
@@ -1576,19 +1682,57 @@ test("one PDF-only completion copy is issued, checked, revoked and renewed witho
   await denied(workflow.completionView({token},receipt.id),"NOT_FOUND");
   await denied(workflow.completionView({token},complete.documents[0].id),"NOT_FOUND");
   await denied(workflow.signingView({token}),"LINK_INVALID");
-  await denied(changeCompletionCopy(admin(),e.id,{action:"renew"}),"COPY_STILL_ACTIVE");
+  await denied(changeCompletionCopy(admin(),e.id,{action:"renew",copyId}),"COPY_STILL_ACTIVE");
   await getPool().query("UPDATE completion_copies SET expires_at=clock_timestamp()-interval '1 second' WHERE envelope_id=$1",[e.id]);
-  assert.equal((await getCompletionCopy(admin(),e.id)).copy?.state,"expired");
+  assert.equal((await getCompletionCopies(admin(),e.id)).copies[0].state,"expired");
   await denied(workflow.completionView({token}),"COMPLETION_LINK_INVALID");
-  await changeCompletionCopy(admin(),e.id,{action:"renew"});
+  await changeCompletionCopy(admin(),e.id,{action:"renew",copyId});
   const jobs=await getJobs();
   assert.equal(jobs.length,2);
   const renewed=automation.unseal(jobs[1].payload).text.match(/\/complete\/([\w-]+)/)?.[1];
   assert.ok(renewed&&renewed!==token);
   assert.equal((await workflow.completionView({token:renewed})).outputs.length,2);
-  await changeCompletionCopy(owner,e.id,{action:"revoke"});
+  await changeCompletionCopy(owner,e.id,{action:"revoke",copyId});
   await denied(workflow.completionView({token:renewed}),"COMPLETION_LINK_INVALID");
   assert.equal((await workflow.getEnvelope(owner,e.id)).state,"completed");
+});
+
+test("people who only get a copy get it when it is sent, when everyone has signed, or both times",async()=>{
+  const fixture=await makeDraft("sequential"),{owner,rs}=fixture,people=[copyPerson("sent@client.test","sent","Rui Costa"),copyPerson("signed@client.test"),copyPerson("both@client.test","both")],[early,late,both]=people;
+  const own:Field={...fixture.fields.find(one=>one.type==="signature")!,id:randomUUID(),type:"text",x:60,y:40,width:160,height:24,value:"$5,000"};
+  const withText=await workflow.saveDraft(owner,fixture.e.id,{version:fixture.e.version,title:fixture.e.title,routing:"sequential",fields:[...fixture.fields,own],recipients:rs.map(r=>({id:r.id,name:r.name,email:r.email,order:r.order}))}),e=await saveCopies(owner,withText,people);
+  assert.deepEqual(e.copies.map(one=>[one.name,one.gets]),[["Rui Costa","sent"],["","signed"],["","both"]]);
+  const mail=async()=>(await getPool().query("SELECT kind,payload,status FROM delivery_jobs WHERE envelope_id=$1 AND kind IN ('sent_copy','external_completion_copy') ORDER BY created_at",[e.id])).rows.map(row=>({kind:row.kind,status:row.status,...automation.unseal(row.payload)}));
+  const states=async()=>(await getCompletionCopies(owner,e.id)).copies.map(one=>[one.state,one.has]),open=(url:string,file?:string)=>workflow.completionView({token:url.split("/complete/")[1]},file) as Promise<any>;
+  await workflow.sendEnvelope(owner,e.id,{version:e.version,confirmed:true,expiresInDays:7});
+  const first=await mail();assert.deepEqual(first.map(one=>one.email),["sent@client.test","both@client.test"]);assert.match(first[0].text,/^Synthetic sender sent “.*” to Avery Morgan and Jordan Lee to sign\. This is your copy\. You don’t have to do anything\.\n\nhttp/);assert.match(renderEmail(first[0]).text,/View documents: http/);
+  assert.deepEqual(await states(),[["active","sent"],["waiting",null],["active","sent"]]);
+  // As sent: with the sender's own text, without anybody's answers, and with checksums that hold for the download.
+  const view=await open(first[0].actionUrl);assert.deepEqual([view.asSent,view.sender,view.outputs.map((one:{name:string})=>one.name)],[true,"Synthetic sender",e.documents.map(one=>one.name)]);
+  const texts=[];for(const output of view.outputs){const file=await open(first[0].actionUrl,output.id);assert.equal(hash(file.bytes),output.sha256);assert.equal(file.bytes.length,output.size);texts.push((await pdfTextItems(file.bytes)).map(item=>item.text).join(" "));}
+  assert.ok(texts.join(" ").includes("$5,000"));await denied(open(first[0].actionUrl,rs[0].id),"NOT_FOUND");
+  for(const action of ["signingView","consent"] as const)await denied(workflow[action]({token:first[0].actionUrl.split("/complete/")[1]}),"LINK_INVALID");
+  // The sender passes the same link on when no email went out, and can stop it.
+  assert.equal((await copyPersonLink(owner,e.id,early.id)).url,first[0].actionUrl);await denied(copyPersonLink(owner,e.id,late.id),"COPY_UNAVAILABLE");await denied(copyPersonLink(users["b:sender"],e.id,early.id),"NOT_FOUND");
+  await changeCompletionCopy(owner,e.id,{action:"revoke",copyId:early.id});await denied(open(first[0].actionUrl),"COMPLETION_LINK_INVALID");await denied(copyPersonLink(owner,e.id,early.id),"COPY_UNAVAILABLE");
+  await changeCompletionCopy(owner,e.id,{action:"renew",copyId:early.id});const again=(await mail()).at(-1)!;assert.equal(again.kind,"sent_copy");await denied(open(first[0].actionUrl),"COMPLETION_LINK_INVALID");assert.equal((await open(again.actionUrl)).asSent,true);
+  const links=await workflow.verificationLinks(owner,e.id),answers=(id:string)=>{const {[own.id]:_,...values}=payload(fixture,id).values as Record<string,string|boolean>;return {...payload(fixture,id),values};};
+  for(const r of rs){const access={token:links.links.find(link=>link.email===r.email)!.path.split("/").at(-1)!};await workflow.consent(access);await workflow.submit(access,answers(r.id));}
+  const last=(await mail()).filter(one=>one.kind==="external_completion_copy");assert.deepEqual(last.map(one=>one.email),["signed@client.test","both@client.test"]);
+  assert.deepEqual(await states(),[["active","sent"],["active","signed"],["active","signed"]]);
+  // The first link of someone who gets both shows the signed files now; the others keep what they were promised.
+  for(const url of [last[1].actionUrl,first[1].actionUrl]){const signed=await open(url);assert.equal(signed.pdfsOnly,true);assert.ok(signed.outputs.every((one:{kind:string})=>one.kind==="signed_pdf"));}
+  assert.equal((await open(again.actionUrl)).asSent,true);
+  // Stopping covers both links, and a new one does not bring the old ones back.
+  await changeCompletionCopy(owner,e.id,{action:"revoke",copyId:both.id});await changeCompletionCopy(owner,e.id,{action:"renew",copyId:both.id});for(const url of [last[1].actionUrl,first[1].actionUrl])await denied(open(url),"COMPLETION_LINK_INVALID");assert.equal((await open((await mail()).at(-1)!.actionUrl)).pdfsOnly,true);
+});
+test("a copy that was stopped before the end is not sent, and a voided envelope shows its documents to nobody",async()=>{
+  const start=async()=>{const fixture=await makeDraft("parallel"),both=copyPerson("both@client.test","both"),e=await saveCopies(fixture.owner,fixture.e,[both]);await workflow.sendEnvelope(fixture.owner,e.id,{version:e.version,confirmed:true,expiresInDays:7});return {...fixture,e,both,url:(await copyPersonLink(fixture.owner,e.id,both.id)).url};};
+  const a=await start(),links=await workflow.verificationLinks(a.owner,a.e.id);await changeCompletionCopy(a.owner,a.e.id,{action:"revoke",copyId:a.both.id});
+  for(const r of a.rs){const access={token:links.links.find(link=>link.email===r.email)!.path.split("/").at(-1)!};await workflow.consent(access);await workflow.submit(access,payload(a,r.id));}
+  assert.equal((await getPool().query("SELECT 1 FROM delivery_jobs WHERE envelope_id=$1 AND kind='external_completion_copy'",[a.e.id])).rowCount,0);assert.deepEqual((await getCompletionCopies(a.owner,a.e.id)).copies.map(one=>one.state),["revoked"]);
+  const b=await start(),now=await workflow.getEnvelope(b.owner,b.e.id);await workflow.voidEnvelope(b.owner,b.e.id,{version:now.version,reason:"Wrong file"});
+  await denied(workflow.completionView({token:b.url.split("/complete/")[1]}),"COMPLETION_UNAVAILABLE");assert.deepEqual((await getCompletionCopies(b.owner,b.e.id)).copies.map(one=>one.state),["closed"]);await denied(copyPersonLink(b.owner,b.e.id,b.both.id),"COPY_UNAVAILABLE");
 });
 
 async function claimToken(receipt:string|undefined) {
@@ -1851,6 +1995,9 @@ test("public start verifies one private envelope per mailbox proof and respects 
   await denied(workflow.getEnvelope(sender(),view.id),"NOT_FOUND");
   await denied(workflow.getEnvelope(users["b:admin"],view.id),"NOT_FOUND");
   assert.equal((await workflow.getEnvelope(admin(),view.id)).owner_id,admin().userId);
+  // This person confirmed the address, so nobody else may put another one in its place.
+  const started=await workflow.getEnvelope(admin(),view.id);assert.equal(started.started_by_signer,true);
+  await denied(f.correctRecipient(admin(),{envelopeId:view.id,recipientId:started.recipients[0].id,name:"Casey Stone",email:"casey@client.test"}),"STARTED_BY_SIGNER");
   assert.equal((await getPool().query("SELECT count(*)::int AS n FROM delivery_jobs WHERE envelope_id=$1 AND kind='signing_request'",[view.id])).rows[0].n,0);
 
   const expired=await requestSigningVerification(link.id,{name:"Expired Lee",email:"expired@client.test"},{});
@@ -2097,7 +2244,7 @@ test("configured delivery attempts record acceptance, definite failure, and retr
     const queued=await claimToken(request.receipt);
     assert.equal((await signingVerificationStatus(request.receipt!,{})).status,"pending");
     const {e,owner,rs}=fixture;
-    const copy=await changeCompletionCopy(owner,e.id,{action:"save",email:"copy@example.com",version:e.version});
+    const copy=await saveCopies(owner,e,[copyPerson("copy@example.com")]);
     await workflow.sendEnvelope(owner,e.id,{version:copy.version,confirmed:true,expiresInDays:7});
     const signJobs=(await getPool().query("SELECT payload FROM delivery_jobs WHERE envelope_id=$1 AND kind='signing_request' ORDER BY created_at",[e.id])).rows;
     for(const r of rs){
@@ -2143,7 +2290,7 @@ test("configured delivery attempts record acceptance, definite failure, and retr
     await automation.runJobs(transport);
     assert.equal(seen.size,3);
     assert.equal((await signingVerificationStatus(request.receipt!,{})).status,"failed");
-    assert.equal((await getCompletionCopy(admin(),e.id)).copy?.delivery,"provider_accepted");
+    assert.equal((await getCompletionCopies(admin(),e.id)).copies[0].delivery,"provider_accepted");
     assert.equal((await bulkHistory(sender())).find(row=>row.id===batch.id)?.entries[0].delivery,"retry");
     const retried=await requestSigningVerification(link.id,{name:"Fictional",email:"fictional@example.com",retryReceipt:request.receipt},{});
     assert.ok(retried.receipt&&retried.receipt!==request.receipt);
@@ -2170,7 +2317,7 @@ test("signoff mail coalesces final status while preserving signer copies, eviden
    page:0,x:60+i*250,y:80+j*60,width:180,height:40,required:true,
   })));
   const e=await workflow.saveDraft(owner,fixture.e.id,{version:fixture.e.version,title:fixture.e.title,routing:"parallel",recipients:rs,fields});
-  const copy=await changeCompletionCopy(owner,e.id,{action:"save",email:"archive@client.test",version:e.version});
+  const copy=await saveCopies(owner,e,[copyPerson("archive@client.test")]);
   await workflow.sendEnvelope(owner,e.id,{version:copy.version,confirmed:true,expiresInDays:7});
   const links=await workflow.verificationLinks(owner,e.id);
   const access=rs.map(r=>({token:links.links.find(l=>l.email.toLowerCase()===r.email.toLowerCase())!.path.split("/").at(-1)!,code:r.accessCode}));

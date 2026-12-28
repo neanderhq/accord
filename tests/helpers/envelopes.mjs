@@ -16,7 +16,7 @@ export const file=(name,geometry=[page(),page()])=>({id:randomUUID(),name,size:b
 export const person=(name,order=1,values={})=>({id:randomUUID(),name,email:`${name.split(" ")[0].toLowerCase()}@client.test`,routing_order:order,status:"pending",...values});
 export const signature=(envelope,at=0,values={})=>({id:randomUUID(),documentId:envelope.documents[0].id,recipientId:envelope.recipients[at].id,type:"signature",page:0,x:60,y:500-at*80,width:180,height:40,required:true,...values});
 export function envelope(title,values={}){
- const made={id:randomUUID(),owner_id:owner,owner_name:"Alex Rivera",title,state:"draft",version:1,routing:"parallel",folder:"",tags:[],note:"",copy_email:null,created_at:"2026-11-27T00:00:00Z",documents:[file("Fixture agreement.pdf")],recipients:[person("Avery Morgan")],fields:[],events:[{id:"fixture-event",event:"envelope_created",actor:"Alex Rivera",created_at:"2026-11-27T00:15:00Z",data:{}}],outputs:[],deliveries:[],...values};
+ const made={id:randomUUID(),owner_id:owner,owner_name:"Alex Rivera",title,state:"draft",version:1,routing:"parallel",folder:"",tags:[],note:"",copies:[],created_at:"2026-11-27T00:00:00Z",documents:[file("Fixture agreement.pdf")],recipients:[person("Avery Morgan")],fields:[],events:[{id:"fixture-event",event:"envelope_created",actor:"Alex Rivera",created_at:"2026-11-27T00:15:00Z",data:{}}],outputs:[],deliveries:[],...values};
  if(!values.fields)made.fields=[signature(made)];
  return made;
 }
@@ -76,15 +76,15 @@ export async function envelopeChecks(origin,{only,part:share="1/1"}={}){
     if(key==="GET envelope")return json(route,e);
     if(key==="GET shares")return json(route,[]);
     if(key==="GET documents"){const shown=e.documents.find(one=>one.id===url.searchParams.get("file"));return route.fulfill({contentType:"application/pdf",body:shown?await paper(shown.geometry):bytes});}
-    if(key==="GET completion-copy")return json(route,{version:e.version,copy:e.copy_email?{email:e.copy_email,state:"awaiting_completion",expiresAt:null,delivery:null}:null});
+    if(key==="GET completion-copy")return json(route,{version:e.version,copies:(e.copies??[]).map(copy=>({...copy,has:null,state:"waiting",expiresAt:null,delivery:null}))});
     const fresh=version=>version===e.version;
     if(key==="POST documents"){if(!fresh(Number(request.headers()["x-envelope-version"])))return json(route,{error:"This envelope changed.",code:"VERSION_CONFLICT"},409);add(e);e.version++;return reply(e);}
     const body=write?request.postDataJSON():{};
     if(write&&!fresh(body.version))return json(route,{error:"This envelope changed in another tab.",code:"VERSION_CONFLICT"},409);
     if(key==="POST remove-document"){e.documents=e.documents.filter(one=>one.id!==body.documentId);e.fields=e.fields.filter(field=>field.documentId!==body.documentId);e.version++;return reply(e);}
     if(key==="PATCH envelope"){
-     state.saves++;state.patches.push(body);const {version:_,documentOrder,reminderDays,copyEmail,recipients,...rest}=body;
-     Object.assign(e,rest,{version:e.version+1,copy_email:copyEmail,lifecycle:{...e.lifecycle,reminder_days:reminderDays},recipients:recipients.map(r=>({id:r.id,name:r.name,email:r.email,routing_order:r.order,status:"pending",has_access_code:r.accessCode===null?false:!!r.accessCode||!!e.recipients.find(old=>old.id===r.id)?.has_access_code}))});
+     state.saves++;state.patches.push(body);const {version:_,documentOrder,reminderDays,recipients,...rest}=body;
+     Object.assign(e,rest,{version:e.version+1,lifecycle:{...e.lifecycle,reminder_days:reminderDays},recipients:recipients.map(r=>({id:r.id,name:r.name,email:r.email,routing_order:r.order,status:"pending",has_access_code:r.accessCode===null?false:!!r.accessCode||!!e.recipients.find(old=>old.id===r.id)?.has_access_code}))});
      if(documentOrder)e.documents=documentOrder.map(id=>e.documents.find(one=>one.id===id));
      return reply(e);
     }

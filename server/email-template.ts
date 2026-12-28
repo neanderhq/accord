@@ -9,6 +9,7 @@ const copy: Record<string, { heading: string; action: string }> = {
   link_reissue: { heading: "Your new signing link", action: "Review and sign" },
   reminder: { heading: "Reminder: your signature is still needed", action: "Review and sign" },
   signing_start_verification: { heading: "Confirm your email", action: "Continue to signing" },
+  sent_copy: { heading: "A copy for you", action: "View documents" },
   external_completion_copy: { heading: "Signed PDFs are ready", action: "Download PDFs" },
   completion_copy: { heading: "Your signed documents are ready", action: "Download documents" },
   sender_notification: { heading: "Envelope update", action: "View envelope" },
