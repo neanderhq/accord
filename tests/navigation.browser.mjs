@@ -196,7 +196,7 @@ try{
  const matches=async count=>{await counts.page.waitForFunction(value=>document.querySelector(".app-sidebar [data-count-badge]")?.textContent===value,String(count));assert.equal(await counts.page.locator(".document-link").count(),count);};
  await counts.start();await matches(2);await counts.page.locator('.document-link[href="/envelopes/fixture-second"]').click();const lifecycle=counts.page.locator(".envelope-drawer");await lifecycle.getByRole("button",{name:"Lifecycle & retention",exact:true}).click();
  await lifecycle.getByRole("button",{name:"Archive",exact:true}).click();await lifecycle.getByText("Envelope archived.",{exact:true}).waitFor();await matches(1);
- await lifecycle.getByRole("button",{name:"Restore",exact:true}).click();await lifecycle.getByText("Envelope restored.",{exact:true}).waitFor();await matches(2);
+ await lifecycle.getByRole("button",{name:"Restore",exact:true}).click();await lifecycle.getByText(/^Envelope restored\./).waitFor();await matches(2);
  await lifecycle.getByRole("button",{name:"Delete",exact:true}).click();await counts.page.getByLabel("Reason (minimum 3 characters)",{exact:true}).fill("Fictional reason");await counts.page.getByRole("button",{name:"Delete envelope",exact:true}).click();await lifecycle.getByText("Restricted deletion recorded.",{exact:true}).waitFor();await matches(1);await counts.finish();
  pass("the sidebar count matches the active list after archiving, restoring and deleting");
 

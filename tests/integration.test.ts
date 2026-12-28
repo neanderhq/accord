@@ -990,6 +990,18 @@ test("submitting refuses a text answer that cannot be read in its field and acce
  await assert.rejects(workflow.submit(access,{idempotencyKey:randomUUID(),values:{[signature.id]:"Avery Morgan",[text.id]:"word ".repeat(80).trim()}}),{code:"FIELDS_REQUIRED",message:/too long for its space/});
  assert.equal((await workflow.submit(access,{idempotencyKey:randomUUID(),values:{[signature.id]:"Avery Morgan",[text.id]:"Unit 14, Harbour Business Park, 220 Old Quayside Road"}})).state,"completed");
 });
+test("restoring an envelope keeps a coming retention date and restarts one that has passed",async()=>{
+ const {e}=await sent("parallel"),current=()=>getPool().query("SELECT archived_at,retention_at FROM envelope_lifecycle WHERE envelope_id=$1",[e.id]).then(r=>r.rows[0]);
+ await workflow.voidEnvelope(sender(),e.id,{version:(await workflow.getEnvelope(sender(),e.id)).version,reason:"Fictional reason"});
+ await f.lifecycle(sender(),{envelopeId:e.id,action:"schedule",retentionDays:30});const before=(await current()).retention_at as Date;
+ await f.lifecycle(sender(),{envelopeId:e.id,action:"archive"});
+ const kept=await f.lifecycle(sender(),{envelopeId:e.id,action:"restore"});
+ assert.deepEqual(await current(),{archived_at:null,retention_at:before});assert.deepEqual(kept,{saved:true,retentionAt:before,restarted:false});
+ await getPool().query("UPDATE envelope_lifecycle SET retention_at=clock_timestamp()-interval '1 day',archived_at=clock_timestamp() WHERE envelope_id=$1",[e.id]);
+ const next=await f.lifecycle(sender(),{envelopeId:e.id,action:"restore"}),after=await current();
+ assert.equal(after.archived_at,null);assert.ok((after.retention_at as Date).getTime()>Date.now()+300*86400000);assert.equal("restarted" in next&&next.restarted,true);
+ await automation.runJobs();assert.equal((await current()).archived_at,null,"the scheduler leaves a restored envelope in the list");
+});
 test("durable scheduler expires envelopes and request limits and queues honest reminder mail",async()=>{
  const seed=await makeDraft("parallel");
  await transaction(async c=>{
