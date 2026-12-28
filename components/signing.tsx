@@ -36,7 +36,7 @@ const closedAfter:Record<string,string>={
  decline:"This signing link is now closed. Your decline may have been recorded. Ask the sender to confirm.",
 };
 type Branding={name:string;color:string;logo:string|null};
-type SigningView={branding:Branding;id:string;title:string;state:string;now:string;expiresAt:string;recipient:{id:string;name:string;email:string;consented:boolean};fields:Field[];documents:DocumentView[]};
+type SigningView={branding:Branding;id:string;title:string;sender:string|null;note:string;state:string;now:string;expiresAt:string;recipient:{id:string;name:string;email:string;consented:boolean};fields:Field[];documents:DocumentView[]};
 function SigningHeader({branding}:{branding?:Branding}){return <header className="signing-header" style={branding?{borderTop:`4px solid ${branding.color ?? "var(--brand-accent)"}`}:undefined}><Link href="/" className="brand-link">{branding?.logo?<span className="brand"><img src={branding.logo} alt="" width="32" height="32"/><span>{branding.name}</span></span>:<AccordBrand name={branding?.name??"Neander E-Signatures"}/>}</Link><span className="text-sm text-muted-foreground">Review and sign on any device</span></header>;}
 const fieldNames:Record<Field["type"],string>={signature:"signature",initials:"initials",name:"name",date:"date",text:"text",checkbox:"checkbox"};
 const signingSteps=["Agree","Fill in","Finish"];
@@ -114,21 +114,21 @@ function SigningPage({view,setView,base,code,post,busy,run,error,setError,unansw
  });
  const waiting=unseen[0],waitingText=waiting&&(failed.includes(waiting.id)?`“${waiting.name}” couldn’t be shown, so you can’t sign yet.${touched?" What you filled in is still here.":""}`:`“${waiting.name}” is loading.`);
  const nextProblem=next&&answerProblem(next,answers[next.id],rotation(next));
- const guidance=():{text:ReactNode;action?:ReactNode}=>{
+ const guidance=():{text:ReactNode;action?:ReactNode;line?:boolean}=>{
   if(!consented)return {text:"Read the documents, then agree at the bottom of the page."};
   if(settling&&!closed)return {text:"Your answers are locked until we know whether your signature was recorded. Choose “Finish” to check.",action:finishButton};
   if(closed)return {text:"This signing request is closed."};
   if(unanswered==="decline")return {text:"We don’t know yet whether your decline was recorded. Choose “Decline to sign” to check."};
   if(next){
-   const where=`${fieldNames[next.type]} on page ${next.page+1}${view.documents.length>1?` of ${nameOf(next)}`:""}`;
-   return {text:<><b>{done} of {required.length} done.</b> {nextProblem?`Check the ${where}. ${nextProblem}`:locked(next)&&failed.includes(next.documentId)?waitingText:`Next: ${where}`}</>,action:<Button size="lg" disabled={frozen} onClick={()=>goNext()}>Next field<ArrowRight/></Button>};
+   const where=`${fieldNames[next.type]} on page ${next.page+1}${view.documents.length>1?` of ${nameOf(next)}`:""}`,stuck=locked(next)&&failed.includes(next.documentId);
+   return {line:!nextProblem&&!stuck,text:<><b>{done} of {required.length} done.</b> {nextProblem?`Check the ${where}. ${nextProblem}`:stuck?waitingText:`Next: ${where}`}</>,action:<Button size="lg" disabled={frozen} onClick={()=>goNext()}>Next field<ArrowRight/></Button>};
   }
   if(waiting)return {text:failed.includes(waiting.id)?waitingText:`Look at “${waiting.name}” before you finish.`,action:<Button size="lg" disabled={frozen} onClick={()=>goNext()}>Show document<ArrowRight/></Button>};
   const left=fields.filter(field=>!answers[field.id]).length;
   return {text:<><b>{left?"Everything required is filled in.":"Everything is filled in."}</b> By choosing Finish you sign {view.documents.length===1?"this document":"these documents"}.</>,action:finishButton};
  };
  const finishButton=<Button ref={finish} size="lg" disabled={busy||unanswered==="decline"} onClick={sign}>{busy?"Signing…":<><Check/>Finish</>}</Button>;
- const {text,action}=guidance();
+ const {text,action,line}=guidance();
  const drawField=(field:Field)=>{
   const {left,top,width,height}=placeOnPage(field,page(field)),box=displayedBox(field,rotation(field)),value=answers[field.id],filled=typeof value==="string"?!!value.trim():!!value,problem=answerProblem(field,value,rotation(field));
   const typing=field.type==="text"||field.type==="name",shut=consented&&(frozen||locked(field)),marked=consented&&!shut&&next?.id===field.id;
@@ -143,14 +143,15 @@ function SigningPage({view,setView,base,code,post,busy,run,error,setError,unansw
   <div className="signing-top">
    <header className="signing-bar" style={{borderTopColor:view.branding.color}}><Link href="/" className="signing-brand" aria-label={view.branding.name}>{view.branding.logo?<img src={view.branding.logo} alt="" width="32" height="32"/>:<AccordBrand markOnly/>}</Link>
     <div className="signing-title"><h1>{view.title}</h1><p><span>{view.branding.name} · </span>For {view.recipient.name}<span> · Expires {formatMinute(view.expiresAt)}</span></p></div>
-    <Button variant="ghost" className="min-h-11" disabled={busy||settling} onClick={()=>{setError(null);setDeclining(true);}}>Decline to sign</Button></header>
+    <Button variant="ghost" className="min-h-11" disabled={busy||settling} onClick={()=>{setError(null);setDeclining(true);}}>Decline to sign</Button>
+    {consented&&<div className="signing-progress" aria-hidden="true" style={{width:`${required.length?done/required.length*100:100}%`}}/>}</header>
    <section ref={guide} className="signing-guide" aria-label="What to do next"><div>
     <ol className="envelope-steps signing-steps">{signingSteps.map((name,index)=><li key={name} aria-current={index===step?"step":undefined} data-done={index<step||undefined}><span>{index<step?<Check aria-hidden="true"/>:index+1}</span><b>{name}</b></li>)}</ol>
-    <div className="signing-act"><div className="signing-say"><p aria-live="polite">{text}</p>{consented&&<div className="signing-progress" aria-hidden="true"><i style={{width:`${required.length?done/required.length*100:100}%`}}/></div>}</div>{consented&&action}</div>
+    <p className="signing-say" data-line={line||undefined} aria-live="polite">{text}</p>{consented&&action}
     {consented&&!declining&&<ErrorNotice error={error}/>}
    </div></section>
   </div>
-  <main className="signing-documents">{view.documents.map(d=><DocumentPages key={d.id} id={`document-${d.id}`} name={d.name} url={`${base}/document?file=${d.id}`} code={code} geometry={d.geometry} onState={value=>state(d.id,value)}>{index=>fields.filter(field=>field.documentId===d.id&&field.page===index).map(drawField)}</DocumentPages>)}</main>
+  <main className="signing-documents">{view.note&&<section className="signing-note" aria-label="Note"><b>{view.sender?`Note from ${view.sender}`:"Note"}</b><p>{view.note}</p></section>}{view.documents.map(d=><DocumentPages key={d.id} id={`document-${d.id}`} name={d.name} url={`${base}/document?file=${d.id}`} code={code} geometry={d.geometry} onState={value=>state(d.id,value)}>{index=>fields.filter(field=>field.documentId===d.id&&field.page===index).map(drawField)}</DocumentPages>)}</main>
   {!consented&&<footer className="signing-consent" aria-label="Your consent"><div ref={consentBox}>
    <div className="signing-agree"><div className="flex items-start gap-3"><Checkbox id="electronic-consent" className="mt-0.5 size-5" checked={accepted} disabled={!shown.length||busy||unanswered==="decline"} aria-describedby={nudge?"consent-nudge":undefined} onCheckedChange={value=>{setAccepted(value===true);setNudge("");}}/><Label htmlFor="electronic-consent" className="leading-5">{CONSENT_STATEMENT}</Label></div>
     <details><summary>What this means</summary><p>{CONSENT_TEXT}</p></details>

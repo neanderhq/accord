@@ -2,8 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFObject, PDFPage, PDFRawStream, PDFRef, PDFStream, PDFString, StandardFonts, decodePDFRawStream, degrees, rgb } from "pdf-lib";
 import { MAX_BYTES, flatten, inspectPdf, preparePdf, syntheticPdf } from "../server/pdf";
 import { hash } from "../server/crypto";
@@ -11,8 +9,7 @@ import { fromDocx, pdfNotice, type Field } from "../lib/model";
 import { MAX_FILE_NAME, checkFileName } from "../lib/file-name";
 import { file as fileResponse } from "../server/http";
 import { ApiError } from "../lib/client-api";
-import { MAX_UPLOAD, uploadEach, uploadNotice, type UploadResult } from "../lib/uploads";
-import { UploadResults } from "../components/upload-results";
+import { MAX_UPLOAD, uploadEach, type UploadResult } from "../lib/uploads";
 import { paintedPages } from "./helpers/signing-pdf";
 
 const fixture = (name: string) => readFileSync(new URL(`fixtures/pdf/${name}.pdf`, import.meta.url));
@@ -241,10 +238,6 @@ test("one refused file does not stop the files after it, and every file gets a r
   assert.deepEqual(sent, ["fake.pdf", "agreement.pdf"], "a file over the limit is not sent at all");
   assert.deepEqual(results, [{ name: "fake.pdf", state: "refused", problem: refusal.message }, { name: "big.pdf", state: "refused", problem: "“big.pdf” is larger than 8 MB. Make it smaller or split it." }, { name: "agreement.pdf", state: "added" }]);
   assert.deepEqual(seen[0].map(result => result.state), ["waiting", "waiting", "waiting"]); assert.equal(seen[1][0].state, "uploading");
-  assert.equal(uploadNotice(results), "1 of 3 files saved privately; review each page before placing fields.");
-  assert.match(uploadNotice(results.slice(2)), /^Documents saved privately/); assert.equal(uploadNotice(results.slice(0, 2)), "");
-  const markup = renderToStaticMarkup(createElement(UploadResults, { results }));
-  assert.match(markup, /role="status"/); assert.equal(markup.match(/<li /g)!.length, 3); assert.match(markup, /fake\.pdf<\/span> <strong>Not added<\/strong><p>“fake\.pdf” is damaged/); assert.match(markup, /agreement\.pdf<\/span> <strong>Added/);
 });
 test("a lost connection or a changed envelope stops the rest and says which files were not tried", async () => {
   for (const problem of [new ApiError("The connection was lost.", "NO_ANSWER", 0), new ApiError("This envelope changed.", "VERSION_CONFLICT", 409), new ApiError("You were signed out.", "SIGN_IN_REQUIRED", 401)]) {

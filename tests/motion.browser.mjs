@@ -19,7 +19,7 @@ const emptyPortals=page=>page.waitForFunction(()=>!document.querySelector('[data
 async function fixture({width=1440,reduced=false}={}){
  const context=await browser.newContext({viewport:{width,height:900},reducedMotion:reduced?"reduce":"no-preference",serviceWorkers:"block"});
  const envelope={id:"motion-envelope",owner_id:"motion-owner",owner_name:"Alex Rivera",title:"Motion fixture agreement",state:"draft",version:1,routing:"parallel",folder:"Fixture folder",tags:["fixture"],created_at:"2026-11-27T00:00:00Z",documents:[],recipients:[],fields:[],events:[],outputs:[],deliveries:[],document_count:0};
- const state={blocked:[],errors:[],reads:0,saves:0,hold:null};
+ const state={blocked:[],errors:[],reads:0,saves:0,hold:null,refuse:false};
  await context.route("**/*",async route=>{
   const request=route.request(),url=new URL(request.url()),method=request.method(),write=!["GET","HEAD"].includes(method);
   const json=(value,status=200)=>route.fulfill({status,contentType:"application/json",body:JSON.stringify(value)});
@@ -33,6 +33,7 @@ async function fixture({width=1440,reduced=false}={}){
   }
   if(method==="PATCH"&&url.pathname==="/api/envelopes/motion-envelope"){
    if(state.hold)await state.hold;
+   if(state.refuse)return json({error:"Fictional save failure."},503);
    const body=request.postDataJSON();assert.equal(body.version,envelope.version);assert.equal(body.title,"Saved motion fixture");
    state.saves++;Object.assign(envelope,{...body,version:envelope.version+1});return json(envelope);
   }
@@ -100,7 +101,7 @@ async function drawers(page,state,width,reduced){
   await click(trigger);const drawer=page.locator(selector);await drawer.waitFor();
   if(!reduced)await sample(drawer,{duration:300,panel:true});
   else assert.equal(await drawer.evaluate(el=>el.getAnimations().length),0);
-  await settle(drawer);const box=await drawer.boundingBox();assert.equal(Math.round(box.width),width>900?width*.9:width);assert.equal(Math.round(box.x),width>900?Math.round(width*.1):0);
+  await settle(drawer);const box=await drawer.boundingBox();assert.equal(Math.round(box.width),width>900?960:width);assert.equal(Math.round(box.x),width>900?width-960:0);
   await drawer.getByRole("button",{name:"Close",exact:true}).focus();await page.keyboard.press("Tab");
   assert.equal(await drawer.evaluate(el=>el.contains(document.activeElement)),true);
   assert.equal(await page.evaluate(()=>document.body.hasAttribute("data-scroll-locked")),true);
@@ -120,23 +121,22 @@ async function drawers(page,state,width,reduced){
 
 async function guards(page,state,reduced){
  await click(page.getByRole("link",{name:"Create envelope",exact:true}));const drawer=page.locator(".envelope-drawer");
- await drawer.getByLabel("Envelope title",{exact:true}).fill("Unsaved fictional title");await settle(drawer);await page.keyboard.press("Escape");
+ await drawer.locator("#envelope-title").fill("Unsaved fictional title");await settle(drawer);await page.keyboard.press("Escape");
  const alert=page.getByRole("alertdialog",{name:"Discard unsaved changes?"});await alert.waitFor();
  if(!reduced)await sample(alert);
  await click(alert.getByRole("button",{name:"Keep editing"}));if(!reduced)await sample(alert,{out:true});await alert.waitFor({state:"detached"});
- assert.equal(await drawer.getByLabel("Envelope title",{exact:true}).inputValue(),"Unsaved fictional title");
+ assert.equal(await drawer.locator("#envelope-title").inputValue(),"Unsaved fictional title");
  await page.waitForFunction(()=>document.querySelector(".envelope-drawer")?.contains(document.activeElement));
  await page.keyboard.press("Escape");await alert.waitFor();await settle(alert);await click(alert.getByRole("button",{name:"Discard changes"}));
  await drawer.waitFor({state:"detached"});await emptyPortals(page);
- await click(page.locator(".document-link"));await drawer.getByLabel("Title",{exact:true}).fill("Saved motion fixture");
- let release;state.hold=new Promise(resolve=>{release=resolve;});
- await drawer.getByRole("button",{name:"Save draft",exact:true}).click();await page.waitForFunction(()=>document.querySelector(".envelope-editor")?.getAttribute("aria-busy")==="true");
- await page.keyboard.press("Escape");assert.equal(await drawer.getAttribute("data-state"),"open");assert.equal(await drawer.getByRole("button",{name:"Close",exact:true}).isDisabled(),true);
- release();state.hold=null;await drawer.getByText("Draft saved to the database",{exact:true}).waitFor();
- await page.keyboard.press("Escape");await drawer.waitFor({state:"detached"});await emptyPortals(page);assert.equal(state.saves,1);
- await click(page.locator(".document-link"));await drawer.getByLabel("Title",{exact:true}).fill("Unsaved nested fixture");
- await drawer.getByRole("button",{name:"Review",exact:true}).click();
- const review=drawer.getByRole("button",{name:"Review & freeze for signing",exact:true}),confirmation=page.getByRole("dialog",{name:"Freeze this envelope for signing?",exact:true});
+ // A draft saves itself: Escape saves first, and the drawer waits for the answer.
+ const title=drawer.locator("#envelope-title");let release;state.hold=new Promise(resolve=>{release=resolve;});
+ await click(page.locator(".document-link"));await title.fill("Saved motion fixture");await settle(drawer);
+ await page.keyboard.press("Escape");await page.waitForTimeout(300);assert.equal(await drawer.getAttribute("data-state"),"open");assert.equal(await page.getByRole("alertdialog").count(),0);
+ release();state.hold=null;await drawer.waitFor({state:"detached"});await emptyPortals(page);assert.equal(state.saves,1);
+ // Text that can't be saved, under a dialog of the draft's own menu.
+ state.refuse=true;await click(page.locator(".document-link"));await title.fill("Unsaved nested fixture");
+ const menu=drawer.getByRole("button",{name:"More for this draft"}),confirmation=page.getByRole("dialog",{name:"Delete this draft?",exact:true}),ask=async()=>{await menu.focus();await page.keyboard.press("Enter");await page.getByRole("menuitem",{name:"Delete draft"}).focus();await page.keyboard.press("Enter");};
  // Dispatch at the first DOM appearance, before Radix's passive effects can
  // register the inner layer. Keep the trusted keyboard path below as well.
  await page.evaluate(()=>{
@@ -149,11 +149,11 @@ async function guards(page,state,reduced){
    observer.observe(document.body,{childList:true,subtree:true});
   });
  });
- await click(review);await page.evaluate(()=>window.immediateConfirmationEscape);await confirmation.waitFor({state:"detached"});
+ await ask();await page.evaluate(()=>window.immediateConfirmationEscape);await confirmation.waitFor({state:"detached"});
  assert.equal(await drawer.getAttribute("data-state"),"open");assert.equal(await page.getByRole("alertdialog").count(),0);
- await page.waitForFunction(()=>document.activeElement?.tagName==="BUTTON"&&document.activeElement.textContent?.includes("Review & freeze for signing"));
+ await page.waitForFunction(()=>document.activeElement?.getAttribute("aria-label")==="More for this draft");
  for(let attempt=0;attempt<2;attempt++){
-  await click(review);await confirmation.waitFor();await page.keyboard.press("Escape");
+  await ask();await confirmation.waitFor();await page.keyboard.press("Escape");
   if(!reduced){
    // Hold actual exit animations so a second Escape deterministically lands
    // while the inner layer is closing, without a sleep or a duration guess.
@@ -163,14 +163,14 @@ async function guards(page,state,reduced){
    await confirmation.evaluate(el=>el.getAnimations().forEach(animation=>animation.finish()));
   }
   await confirmation.waitFor({state:"detached"});
-  assert.equal(await drawer.locator("#envelope-title").inputValue(),"Unsaved nested fixture");
-  await page.waitForFunction(()=>document.activeElement?.tagName==="BUTTON"&&document.activeElement.textContent?.includes("Review & freeze for signing"));
+  assert.equal(await title.inputValue(),"Unsaved nested fixture");
+  await page.waitForFunction(()=>document.activeElement?.getAttribute("aria-label")==="More for this draft");
   await page.waitForFunction(()=>document.querySelectorAll('[data-slot="dialog-overlay"]').length===1);
   assert.equal(await page.locator('[data-slot="dialog-overlay"]').count(),1);
  }
  // The inner layer's guard must release so the parent's unsaved guard works.
  await page.keyboard.press("Escape");await alert.waitFor();await click(alert.getByRole("button",{name:"Discard changes"}));await drawer.waitFor({state:"detached"});await emptyPortals(page);assert.equal(state.saves,1);
- check(`guards: unsaved/busy dismissal, immediate nested Escape, exit ownership, reopen and retained draft (${reduced?"reduced":"normal"})`);
+ check(`guards: saving on the way out, unsaved dismissal, immediate nested Escape, exit ownership, reopen and retained draft (${reduced?"reduced":"normal"})`);
 }
 
 async function primitives(page,reduced){

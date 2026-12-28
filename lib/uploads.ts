@@ -25,8 +25,3 @@ export async function uploadEach(files:File[],send:(file:File)=>Promise<void>,re
   }
   return results;
 }
-export function uploadNotice(results:UploadResult[]){
-  const added=results.filter(result=>result.state==="added").length;
-  if(!added)return "";
-  return added===results.length?"Documents saved privately; DOCX files were converted to PDF; review each page before placing fields.":`${added} of ${results.length} files saved privately; review each page before placing fields.`;
-}

@@ -311,11 +311,13 @@ async function main() {
     assert.equal(pdf.status(), 200); const bytes = await pdf.body(); assert.ok(bytes.subarray(0, 5).toString() === '%PDF-');
     assert.equal(createHash('sha256').update(bytes).digest('hex'), document.sha256);
     await page.goto(`${origin.origin}/envelopes/${draft.id}`);
+    await page.getByRole('button', { name: 'Continue', exact: true }).click();
     await page.getByRole('heading', { name: 'Studio services agreement', exact: true }).waitFor();
-    await page.locator('canvas').first().waitFor();
-    await page.waitForFunction(() => { const canvas = document.querySelector('.pdf-frame canvas'); return canvas && canvas.width > 500 && canvas.height > 500 && !document.querySelector('.pdf-loading'); });
-    assert.equal(await page.locator('.pdf-frame [role=alert]').count(), 0);
-    assert.ok(await page.locator('.pdf-frame canvas').evaluate(canvas => {
+    const drawnPage = page.locator('.place-desk .document-page[data-drawn]').first();
+    await drawnPage.waitFor();
+    await page.waitForFunction(() => { const canvas = document.querySelector('.place-desk .document-page[data-drawn] canvas'); return canvas && canvas.width > 500 && canvas.height > 500; });
+    assert.equal(await page.locator('.place-desk .document [role=alert]').count(), 0);
+    assert.ok(await drawnPage.locator('canvas').evaluate(canvas => {
       const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
       let ink = 0; for (let index = 0; index < pixels.length; index += 16) if (pixels[index] < 230 && pixels[index + 1] < 230 && pixels[index + 2] < 230 && pixels[index + 3] > 0) ink++;
       return ink > 10;

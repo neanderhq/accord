@@ -14,7 +14,12 @@ export async function runSavingTests(options){
 const origin=process.env.ACCORD_SAVING_ORIGIN||"http://127.0.0.1:56327";
 const {check,finish}=await browserChecks(origin,options);
 async function contacts({page,set,start}){set("GET /api/manage/contacts",[contact]);await page.goto(`${origin}/team`);await page.getByText("Team members").waitFor();await page.locator(".settings-link").click();await page.getByRole("button",{name:"Add contact"}).waitFor();void start;}
-async function drawer({page,start}){await start();await page.locator('.document-link[href="/envelopes/fixture-envelope"]').click();const open=page.locator(".envelope-drawer");await open.getByLabel("Title",{exact:true}).waitFor();return open;}
+async function drawer({page,start}){await start();await page.locator('.document-link[href="/envelopes/fixture-envelope"]').click();const open=page.locator(".envelope-drawer");await open.locator("#envelope-title").waitFor();return open;}
+/** Makes the fixture a draft that only has to be sent, and opens its last step. */
+async function toSend(f){
+ const [draft]=f.state.envelopes;Object.assign(draft,{documents:[{id:"d1",name:"Agreement.pdf",size:1,geometry:[{x:0,y:0,width:600,height:800,rotation:0}]}],recipients:[{id:"r1",name:"Avery Morgan",email:"avery@client.test",routing_order:1,status:"pending"}],fields:[{id:"f1",documentId:"d1",recipientId:"r1",type:"signature",page:0,x:60,y:300,width:180,height:40,required:true}]});
+ f.set("GET /api/envelopes/fixture-envelope/documents",{},{file:await pdf()});const open=await drawer(f);for(let step=0;step<2;step++)await open.getByRole("button",{name:"Continue",exact:true}).click();await open.locator(".draft-summary").waitFor();return open;
+}
 try{
 // ---- Late answers
 await check("contact: locked while saving, then closes itself",async f=>{
@@ -37,7 +42,7 @@ await check("use template: locked until the new envelope opens",async f=>{
  await f.staysOpen(dialog);
  // Created, and the page is on its way: nothing else can be opened and then replaced.
  const slow=gate();state.gates.set("/api/workspace",slow);state.gates.set("route:/envelopes/fixture-envelope",slow);hold.release();await page.waitForTimeout(500);
- assert.equal(await dialog.count(),1,"the form closed before its envelope opened");slow.release();state.gates.clear();await page.waitForURL("**/envelopes/fixture-envelope");await page.getByLabel("Title",{exact:true}).waitFor();
+ assert.equal(await dialog.count(),1,"the form closed before its envelope opened");slow.release();state.gates.clear();await page.waitForURL("**/envelopes/fixture-envelope");await page.locator("#envelope-title").waitFor();
 });
 await check("branding: typing cannot be replaced by the answer",async f=>{
  const {page,set}=f;await page.goto(`${origin}/settings/branding`);const name=page.getByLabel("Brand name",{exact:true});await name.fill("First");const hold=gate();set("POST /api/manage/settings",{},{hold});
@@ -77,27 +82,29 @@ await check("an older list answer does not replace a newer one",async f=>{
  const dialog=page.getByRole("dialog");await dialog.getByLabel("Contact name").fill("Jo Park");await dialog.getByLabel("Contact email").fill("jo@client.test");set("POST /api/manage/contacts",{});set("GET /api/manage/contacts",[contact,{id:"c2",name:"Jo Park",email:"jo@client.test"}]);
  await dialog.getByRole("button",{name:"Add contact"}).click();await page.getByRole("cell",{name:"Jo Park"}).waitFor();old.release();await page.waitForTimeout(400);assert.equal(await page.getByRole("cell",{name:"Jo Park"}).count(),1,"an older answer removed the new contact");
 });
-await check("create envelope: locked while saving",async f=>{
- const {page,set,state}=f;await f.start();await page.getByRole("link",{name:"Create envelope"}).click();const open=page.locator(".envelope-drawer");await open.getByLabel("Envelope title").fill("Fictional held envelope");
- const hold=gate();set("POST /api/envelopes",()=>{const created={...structuredClone(state.envelopes[0]),id:"fixture-draft",title:"Fictional held envelope"};state.envelopes.push(created);return created;},{hold});await open.getByRole("button",{name:"Continue"}).click();
- await f.staysOpen(open);hold.release();await open.getByText("Documents & details").first().waitFor();
+await check("first file: the drawer stays while the draft is made, and typing goes on",async f=>{
+ const {page,set,state}=f;await f.start();await page.getByRole("link",{name:"Create envelope"}).click();const open=page.locator(".envelope-drawer"),hold=gate();
+ set("POST /api/envelopes",()=>{const created={...structuredClone(state.envelopes[0]),id:"fixture-draft",title:"held",documents:[{id:"d1",name:"held.pdf",size:1,geometry:[{x:0,y:0,width:600,height:800,rotation:0}]}]};state.envelopes.push(created);return created;},{hold});
+ await open.locator("#pdf-upload").setInputFiles({name:"held.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-1.4")});await f.staysOpen(open,{typing:true});await open.getByLabel("Name",{exact:true}).fill("Typed meanwhile");hold.release();
+ await open.getByRole("button",{name:"Remove held.pdf"}).waitFor();assert.equal(await open.getByLabel("Name",{exact:true}).inputValue(),"Typed meanwhile");assert.equal(await open.locator("#envelope-title").inputValue(),"held");await page.waitForURL("**/envelopes?envelope=fixture-draft");
+ set("PATCH /api/envelopes/fixture-draft",request=>({...structuredClone(state.envelopes[0]),id:"fixture-draft",...request.postDataJSON(),version:2}));await open.getByRole("button",{name:"Close",exact:true}).click();await open.waitFor({state:"detached"});
 });
-await check("envelope step: locked while saving",async f=>{
- const {page,set,state}=f;await f.start();await page.getByRole("link",{name:"Create envelope"}).click();const open=page.locator(".envelope-drawer");await open.getByLabel("Envelope title").fill("Fictional held envelope");await open.getByRole("button",{name:"Continue"}).click();await open.locator("#folder").waitFor();await open.getByRole("button",{name:"Back"}).click();await open.locator("#wizard-title").fill("Fictional held title");
- const hold=gate();set("PATCH /api/envelopes/fixture-draft",request=>({...structuredClone(state.envelopes[0]),id:"fixture-draft",...request.postDataJSON(),version:2}),{hold});await open.getByRole("button",{name:"Continue"}).click();
- await f.staysOpen(open);hold.release();await open.getByText("2 of 5").waitFor();
+await check("a step waits for its save",async f=>{
+ const {page,set,state}=f,open=await toSend(f);await open.getByRole("button",{name:"Change message"}).click();await open.locator("#envelope-title").fill("Fictional held title");const hold=gate();
+ set("PATCH /api/envelopes/fixture-envelope",request=>Object.assign(state.envelopes[0],request.postDataJSON(),{version:2}),{hold});await open.getByRole("button",{name:"Continue",exact:true}).click();await f.staysOpen(open,{typing:true});assert.equal(await open.locator(".place-desk").count(),0,"the step went on without its save");
+ hold.release();await open.locator(".place-desk").waitFor();assert.equal(state.envelopes[0].title,"Fictional held title");void page;
 });
-await check("upload: locked while sending",async f=>{
- const {page,set,state}=f,open=await drawer(f),hold=gate();set("POST /api/envelopes/fixture-envelope/documents",()=>({...structuredClone(state.envelopes[0]),version:2}),{hold});
- await open.locator("#pdf-upload").setInputFiles({name:"held.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-1.4")});await f.staysOpen(open);hold.release();await open.getByText("Documents saved privately",{exact:false}).waitFor();
+await check("upload: the drawer stays while a file is on its way",async f=>{
+ const {set,state}=f,open=await drawer(f),hold=gate();set("POST /api/envelopes/fixture-envelope/documents",()=>({...structuredClone(state.envelopes[0]),version:2,documents:[{id:"d1",name:"held.pdf",size:1,geometry:[{x:0,y:0,width:600,height:800,rotation:0}]}]}),{hold});
+ await open.locator("#pdf-upload").setInputFiles({name:"held.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-1.4")});await f.staysOpen(open,{typing:true});hold.release();await open.getByRole("button",{name:"Remove held.pdf"}).waitFor();
 });
 await check("reminder dialog: locked while saving",async f=>{
  const {page,set,state}=f;state.envelopes[0].state="completed";const open=await drawer(f);await open.getByRole("button",{name:/Lifecycle/}).click();await open.getByRole("button",{name:"Edit reminder and retention"}).click();const dialog=page.getByRole("dialog",{name:"Edit reminder and retention"});await dialog.getByLabel("Retention days").fill("90");
  const hold=gate();set("POST /api/manage/lifecycle",{saved:true},{hold});await dialog.getByRole("button",{name:"Save",exact:true}).click();await f.staysOpen(dialog);hold.release();await dialog.waitFor({state:"hidden"});assert.equal(await open.count(),1);
 });
 await check("sending: locked while saving",async f=>{
- const {page,set,state}=f,open=await drawer(f);await open.getByRole("button",{name:/Review/}).first().click();await open.getByRole("button",{name:"Review & freeze for signing"}).click();const dialog=page.getByRole("dialog",{name:"Freeze this envelope for signing?"});
- const hold=gate();set("POST /api/envelopes/fixture-envelope/send",()=>{state.envelopes[0].state="sent";return {};},{hold});await dialog.getByRole("button",{name:"Confirm & freeze"}).click();await f.staysOpen(dialog);hold.release();await dialog.waitFor({state:"hidden"});await open.getByText("Ready for signing.",{exact:false}).waitFor();
+ const {set,state}=f,open=await toSend(f),hold=gate();set("POST /api/envelopes/fixture-envelope/send",()=>{state.envelopes[0].state="sent";return {};},{hold});await open.getByRole("button",{name:"Send",exact:true}).click();
+ await f.staysOpen(open);hold.release();await open.getByRole("heading",{name:"Ready for signing"}).waitFor();
 });
 await check("delete envelope: locked while saving",async f=>{
  const {page,set,state}=f;state.envelopes[0].state="completed";const open=await drawer(f);await open.getByRole("button",{name:/Lifecycle/}).click();await open.getByRole("button",{name:"Delete",exact:true}).click();const dialog=page.getByRole("dialog",{name:"Delete this envelope?"});await dialog.getByLabel(/Reason/).fill("Fictional reason");
@@ -110,25 +117,31 @@ await check("bulk send: the page waits for the answer and keeps the batch",async
  await page.getByRole("link",{name:"Team",exact:true}).click();await page.waitForTimeout(400);assert.equal(page.url(),url,"the page was left while the batch was being sent");assert.equal(await page.getByLabel("Roster CSV",{exact:true}).isDisabled(),true);hold.release();await page.getByText("Batch saved.",{exact:false}).waitFor();
  history.release();await page.waitForTimeout(300);assert.equal(await page.getByLabel("Bulk send history").getByText("Jo Park").count(),1,"an older history answer dropped the new batch");
 });
-await check("copy recipient, sharing and template save: locked while saving",async f=>{
- const {page,set,answers}=f;set("GET /api/manage/colleagues",[{id:"u2",name:"Sam Okafor",email:"sam@accord.test",role:"sender"}]);const open=await drawer(f);
- for(const [step,act,key,value] of [
-  [/Review/,async()=>{await open.getByLabel("Completion copy email").fill("copy@client.test");await open.getByRole("button",{name:"Save copy recipient"}).click();},"POST /api/envelopes/fixture-envelope/completion-copy",{version:1,copy:{email:"copy@client.test",state:"awaiting_completion",expiresAt:null,delivery:null}}],
-  [/Sharing/,async()=>{await open.getByLabel("Share with colleague").click();await page.getByRole("option",{name:/Sam Okafor/}).click();},"POST /api/envelopes/fixture-envelope/share",{}],
-  [/Sharing/,async()=>{await open.getByLabel("Template name").fill("Fictional template");await open.getByLabel("Named roles").fill("Client");await open.getByRole("button",{name:"Save template"}).click();},"POST /api/manage/template-save",{}],
- ]){await open.getByRole("button",{name:step}).first().click();const hold=gate();set(key,value,{hold});await act();await page.waitForTimeout(200);await f.staysOpen(open);hold.release();await page.waitForFunction(()=>document.querySelector(".envelope-editor").getAttribute("aria-busy")==="false");answers.delete(key);}
+await check("sharing and template save: locked while saving, for a sent envelope and for a draft",async f=>{
+ const {page,set,state,answers}=f;set("GET /api/manage/colleagues",[{id:"u2",name:"Sam Okafor",email:"sam@accord.test",role:"sender"}]);
+ const acts=[
+  ["Share with a colleague",async where=>{await where.getByLabel("Share with colleague").click();await page.getByRole("option",{name:/Sam Okafor/}).click();},"POST /api/envelopes/fixture-envelope/share"],
+  ["Save as a template",async where=>{await where.getByLabel("Template name").fill("Fictional template");await where.getByLabel("Named roles").fill("Client");await where.getByRole("button",{name:"Save template"}).click();},"POST /api/manage/template-save"],
+ ];
+ let open=await drawer(f);
+ for(const [title,act,key] of acts){
+  await open.getByRole("button",{name:"More for this draft"}).click();await page.getByRole("menuitem",{name:title}).click();const dialog=page.getByRole("dialog",{name:title}),hold=gate();set(key,{},{hold});await act(dialog);await page.waitForTimeout(200);await f.staysOpen(dialog);
+  hold.release();await page.waitForFunction(()=>document.querySelector("[data-draft]").getAttribute("aria-busy")==="false");await page.keyboard.press("Escape");await dialog.waitFor({state:"detached"});answers.delete(key);
+ }
+ state.envelopes[0].state="sent";open=await drawer(f);
+ for(const [,act,key] of acts){await open.getByRole("button",{name:/Sharing/}).first().click();const hold=gate();set(key,{},{hold});await act(open);await page.waitForTimeout(200);await f.staysOpen(open);hold.release();await page.waitForFunction(()=>document.querySelector(".envelope-editor").getAttribute("aria-busy")==="false");answers.delete(key);}
 });
 await check("full-page envelope: links and Back wait for the answer",async f=>{
- const {page,set}=f;await f.start();await page.evaluate(()=>window.next.router.push("/envelopes/new"));await page.getByLabel("Envelope title").fill("Fictional full page");const hold=gate(),url=page.url();set("POST /api/envelopes",{error:"Fictional create failure."},{hold,status:503});await page.getByRole("button",{name:"Continue"}).click();
- await page.getByRole("link",{name:"Team",exact:true}).click();await f.back();await page.waitForTimeout(400);assert.equal(page.url(),url);hold.release();await page.getByText("Fictional create failure.").waitFor();assert.equal(await page.getByLabel("Envelope title").inputValue(),"Fictional full page");
+ const {page,set}=f;await f.start();await page.evaluate(()=>window.next.router.push("/envelopes/new"));await page.locator("#envelope-title").fill("Fictional full page");const hold=gate(),url=page.url();set("POST /api/envelopes",{error:"Fictional create failure."},{hold,status:503});await page.locator("#pdf-upload").setInputFiles({name:"held.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-1.4")});await page.locator("[data-draft][aria-busy=true]").waitFor();
+ await page.getByRole("link",{name:"Team",exact:true}).click();await f.back();await page.waitForTimeout(400);assert.equal(page.url(),url);hold.release();await page.getByText("Fictional create failure.").waitFor();assert.equal(await page.locator("#envelope-title").inputValue(),"Fictional full page");
 });
 // ---- A closing dialog
 for(const [name,prepare] of [
  ["schedule",async({page},open)=>{await open.getByRole("button",{name:/Lifecycle/}).click();await open.getByRole("button",{name:"Edit reminder and retention"}).click();const dialog=page.getByRole("dialog",{name:"Edit reminder and retention"});await dialog.getByLabel("Retention days").fill("90");return [dialog,"Save","POST /api/manage/lifecycle"];}],
  ["delete",async({page},open)=>{await open.getByRole("button",{name:/Lifecycle/}).click();await open.getByRole("button",{name:"Delete",exact:true}).click();const dialog=page.getByRole("dialog",{name:"Delete this envelope?"});await dialog.getByLabel(/Reason/).fill("Fictional reason");return [dialog,"Delete envelope","POST /api/manage/lifecycle"];}],
- ["freeze",async({page,set},open)=>{await open.getByRole("button",{name:/Review/}).first().click();await open.getByRole("button",{name:"Review & freeze for signing"}).click();set("POST /api/envelopes/fixture-envelope/send",{});return [page.getByRole("dialog",{name:"Freeze this envelope for signing?"}),"Confirm & freeze","POST /api/envelopes/fixture-envelope/send"];}],
+ ["deleting a draft",async({page},open)=>{await open.getByRole("button",{name:"More for this draft"}).click();await page.getByRole("menuitem",{name:"Delete draft"}).click();return [page.getByRole("dialog",{name:"Delete this draft?"}),"Delete draft","POST /api/manage/lifecycle"];}],
 ])await check(`closing dialog: a second click or Enter does not send ${name} again`,async f=>{
- const {page,state,sent}=f;if(name!=="freeze")state.envelopes[0].state="completed";const open=await drawer(f),[dialog,button,key]=await prepare(f,open);await page.waitForTimeout(400);
+ const {page,state,sent}=f;if(name!=="deleting a draft")state.envelopes[0].state="completed";const open=await drawer(f),[dialog,button,key]=await prepare(f,open);await page.waitForTimeout(400);
  // Press again on every frame while the dialog is on its way out.
  await dialog.evaluate((node,label)=>{const action=[...node.querySelectorAll("button")].find(item=>item.textContent===label);window.pressed=0;const again=()=>{if(!node.isConnected)return;if(node.dataset.state==="closed"&&!action.disabled){window.pressed++;action.click();action.form?.requestSubmit();}requestAnimationFrame(again);};requestAnimationFrame(again);},button);
  await dialog.getByRole("button",{name:button,exact:true}).click();await dialog.waitFor({state:"detached"});await page.waitForTimeout(300);assert.ok(await page.evaluate(()=>window.pressed)>0,"the dialog closed too fast to press again");
@@ -140,7 +153,7 @@ await check("search: typing filters at once, writes history once and survives a 
  await page.evaluate(()=>{window.writes=0;for(const kind of ["pushState","replaceState"]){const real=history[kind];history[kind]=function(...args){window.writes++;return real.apply(this,args);};}});
  await search.pressSequentially("Fictional navigation agreement",{delay:10});assert.equal(await page.locator(".document-link").count(),1);await page.waitForTimeout(500);assert.ok(await page.evaluate(()=>window.writes)<=2,`typing wrote history ${await page.evaluate(()=>window.writes)} times`);
  await search.fill("Other");await page.reload();await page.locator(".document-link").first().waitFor();assert.equal(await search.inputValue(),"Other");
- await search.fill("Fictional nav");await page.locator(".document-link").click();await page.locator(".envelope-drawer").getByLabel("Title",{exact:true}).waitFor();await page.goBack();await page.locator(".envelope-drawer").waitFor({state:"detached"});assert.equal(await search.inputValue(),"Fictional nav");
+ await search.fill("Fictional nav");await page.locator(".document-link").click();await page.locator(".envelope-drawer").locator("#envelope-title").waitFor();await page.goBack();await page.locator(".envelope-drawer").waitFor({state:"detached"});assert.equal(await search.inputValue(),"Fictional nav");
 });
 await check("search: a refused history write does not stop the page",async f=>{
  const {page,state,start}=f;state.envelopes.push({...structuredClone(state.envelopes[0]),id:"second",title:"Other fictional title"});await refusing(page);await start();const search=page.getByLabel("Search envelopes");
@@ -152,7 +165,7 @@ await check("history: filters, menu links and opening an envelope work while the
  const {page,state,start}=f;state.envelopes.push({...structuredClone(state.envelopes[0]),id:"second",title:"Other fictional title",state:"completed"});await refusing(page);await start();await page.evaluate(()=>{window.refuse=true;});
  await page.getByRole("combobox",{name:"Status"}).click();await page.getByRole("option",{name:"Completed"}).click();await page.waitForTimeout(500);assert.equal(await page.locator(".document-link").count(),1);
  await page.getByRole("link",{name:"Team",exact:true}).first().click();await page.getByRole("heading",{name:"Team",exact:true}).first().waitFor();
- await page.goto(`${origin}/envelopes`);await page.locator(".document-link").first().waitFor();await page.evaluate(()=>{window.refuse=true;});await page.locator(".document-link").first().click();await page.getByLabel("Title",{exact:true}).waitFor();
+ await page.goto(`${origin}/envelopes`);await page.locator(".document-link").first().waitFor();await page.evaluate(()=>{window.refuse=true;});await page.locator(".document-link").first().click();await page.locator("#envelope-title").waitFor();
 });
 await check("history: an older link with search text loads while the browser refuses writes",async f=>{
  const {page}=f;await refusing(page);
@@ -181,8 +194,8 @@ for(const [when,message] of [["before sending",offline],["after sending",lost]])
  await dialog.getByText(message).waitFor();await context.setOffline(false);assert.equal(await dialog.getByLabel("Contact name").inputValue(),"Jo Park");assert.equal(await page.getByText("Failed to fetch").count(),0);
 });
 for(const action of ["send","void"])await check(`connection lost after ${action}: says it may have happened`,async f=>{
- const {page,set,state}=f;if(action==="void")state.envelopes[0].state="sent";const open=await drawer(f);set(`POST /api/envelopes/fixture-envelope/${action}`,"offline");
- if(action==="send"){await open.getByRole("button",{name:/Review/}).first().click();await open.getByRole("button",{name:"Review & freeze for signing"}).click();const dialog=page.getByRole("dialog",{name:"Freeze this envelope for signing?"});await dialog.getByRole("button",{name:"Confirm & freeze"}).click();await page.getByText(lost).first().waitFor();}
+ const {page,set,state}=f;if(action==="void")state.envelopes[0].state="sent";const open=action==="send"?await toSend(f):await drawer(f);set(`POST /api/envelopes/fixture-envelope/${action}`,"offline");
+ if(action==="send"){await open.getByRole("button",{name:"Send",exact:true}).click();await open.getByText(lost).waitFor();assert.equal(await open.getByRole("button",{name:"Send",exact:true}).isEnabled(),true);}
  else{await open.getByRole("button",{name:/Signing/}).first().click();await open.getByLabel("Void / reissue").fill("Fictional reason");await open.getByRole("button",{name:"Void and reissue"}).click();await open.getByText(lost).waitFor();}
  assert.equal(await page.getByText(/Couldn’t save/).count(),0);
 });
@@ -201,10 +214,9 @@ await check("no connection: pages, downloads and previews say so plainly",async 
  await open.getByRole("button",{name:/Signing/}).first().click();await open.getByRole("button",{name:"Verify bytes & download"}).click();await open.locator(".composer-form").getByText("Couldn’t load this. Check your connection and try again.").waitFor();
 });
 await check("no answer: times out, says it may be saved and keeps the text",async f=>{
- const {page,set}=f;await page.clock.install();const open=await drawer(f),hold=gate();await open.getByLabel("Title",{exact:true}).fill("Fictional kept title");set("PATCH /api/envelopes/fixture-envelope",{},{hold});await open.getByRole("button",{name:"Save draft"}).click();
- await page.waitForTimeout(100);assert.equal(await open.getByRole("button",{name:"Close",exact:true}).isDisabled(),true);await page.clock.fastForward(61000);
- await open.getByText("The server took too long to answer. Your change may have been saved, so check before trying again.").waitFor();assert.equal(await open.getByLabel("Title",{exact:true}).inputValue(),"Fictional kept title");assert.equal(await open.getByLabel("Title",{exact:true}).isEnabled(),true);
- hold.release();await page.waitForTimeout(300);assert.equal(await open.getByLabel("Title",{exact:true}).inputValue(),"Fictional kept title");
+ const {page,set}=f;await page.clock.install();const open=await drawer(f),hold=gate(),title=open.locator("#envelope-title");await title.fill("Fictional kept title");set("PATCH /api/envelopes/fixture-envelope",{},{hold});await page.clock.runFor(1600);await open.getByText("Saving…").waitFor();
+ await page.clock.fastForward(61000);await open.getByText("The server took too long to answer. Your change may have been saved, so check before trying again.").waitFor();await open.getByText("Not saved yet.").waitFor();assert.equal(await title.inputValue(),"Fictional kept title");assert.equal(await title.isEnabled(),true);
+ hold.release();await page.waitForTimeout(300);assert.equal(await title.inputValue(),"Fictional kept title");await open.getByRole("button",{name:"Try again"}).waitFor();
 });
 await check("no answer: a large upload is given longer",async f=>{
  const {page,set}=f;await page.clock.install();const open=await drawer(f),hold=gate();set("POST /api/envelopes/fixture-envelope/documents",{},{hold});await open.locator("#pdf-upload").setInputFiles({name:"held.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-1.4")});await page.waitForTimeout(100);
@@ -212,7 +224,7 @@ await check("no answer: a large upload is given longer",async f=>{
 });
 // ---- Saved, but the refresh after it failed
 await check("saved, refresh failed: the drawer says it was saved",async f=>{
- const {page,set}=f,open=await drawer(f);await open.getByLabel("Title",{exact:true}).fill("Fictional saved title");set("GET /api/workspace","offline");await open.getByRole("button",{name:"Save draft"}).click();await open.getByText("Draft saved to the database").waitFor();await open.getByText(saved).waitFor();
+ const {set,state}=f;state.envelopes[0].state="completed";const open=await drawer(f);await open.getByRole("button",{name:/Lifecycle/}).click();set("GET /api/workspace","offline");await open.getByRole("button",{name:"Archive",exact:true}).click();await open.getByText("Envelope archived.").waitFor();await open.getByText(saved).waitFor();
  for(const text of [offline,lost])assert.equal(await open.getByText(text).count(),0);
  assert.equal(await open.locator(".envelope-feedback").evaluate(node=>{const boxes=[...node.children].filter(child=>child.offsetHeight).map(child=>child.getBoundingClientRect());return boxes[1].top-boxes[0].bottom;}),12);
 });
@@ -221,8 +233,8 @@ await check("saved, refresh failed: reminder settings close and say they were sa
  set("GET /api/envelopes/fixture-envelope","offline");await dialog.getByRole("button",{name:"Save",exact:true}).click();await dialog.waitFor({state:"hidden"});await open.getByText(saved).waitFor();await open.getByText("Reminder and retention saved.").waitFor();
 });
 await check("sent, refresh failed: the envelope is not offered for sending again",async f=>{
- const {page,set}=f,open=await drawer(f);await open.getByRole("button",{name:/Review/}).first().click();await open.getByRole("button",{name:"Review & freeze for signing"}).click();const dialog=page.getByRole("dialog",{name:"Freeze this envelope for signing?"});set("POST /api/envelopes/fixture-envelope/send",{});set("GET /api/envelopes/fixture-envelope","offline");
- await dialog.getByRole("button",{name:"Confirm & freeze"}).click();await dialog.waitFor({state:"hidden"});await open.getByText(saved).waitFor();assert.equal(await open.getByRole("button",{name:"Review & freeze for signing"}).count(),0);assert.equal(await open.getByRole("button",{name:"Save draft"}).count(),0);
+ const {set}=f,open=await toSend(f);set("POST /api/envelopes/fixture-envelope/send",{});set("GET /api/envelopes/fixture-envelope","offline");
+ await open.getByRole("button",{name:"Send",exact:true}).click();await open.getByRole("heading",{name:"Ready for signing"}).waitFor();await open.getByText(saved).waitFor();for(const name of ["Send","Back","Continue"])assert.equal(await open.getByRole("button",{name,exact:true}).count(),0);
 });
 await check("voided, replacement failed: says the envelope was voided",async f=>{
  const {page,set,state}=f;state.envelopes[0].state="sent";const open=await drawer(f);await open.getByRole("button",{name:/Signing/}).first().click();await open.getByLabel("Void / reissue").fill("Fictional reason");set("POST /api/envelopes/fixture-envelope/void",()=>{state.envelopes[0].state="voided";return {};});set("POST /api/manage/reissue",{error:"Fictional reissue failure."},{status:503});
@@ -257,7 +269,7 @@ const clipboard=page=>page.addInitScript(()=>{window.copied=[];const answer=asyn
 const fits=async(page,area)=>assert.deepEqual(await area.locator("button:visible,label:visible,input:visible").evaluateAll(all=>all.filter(e=>{const card=e.closest("[data-slot=card],section")?.getBoundingClientRect().right??innerWidth,box=e.getBoundingClientRect();return box.right>card+1||box.right>innerWidth;}).map(e=>e.textContent||e.value)),[],"something is cut off at the right edge");
 for(const width of [1440,390])await check(`signing link: copy it, or show it when the browser refuses (${width}px)`,async f=>{
  const {page,set,state}=f,link=`${origin}/sign/${"fictional-link-".repeat(4)}`;await clipboard(page);const envelope=structuredClone(state.envelopes.find(e=>e.id==="fixture-envelope"));set("GET /api/envelopes/fixture-envelope",{...envelope,state:"sent",recipients:[{id:"r1",name:"Avery Morgan",email:"avery@client.test",status:"pending",routing_order:1}]});set("POST /api/manage/copy-signing-link",{url:link});
- await page.goto(`${origin}/envelopes/fixture-envelope`);await page.locator(".envelope-steps").getByRole("button",{name:/Signing & evidence/}).click();const copy=page.getByRole("button",{name:/^Copy signing link for /}).first();await copy.click();await page.getByText(/^Link copied\. Send it only to /).waitFor();assert.deepEqual(await page.evaluate(()=>window.copied),[link]);
+ await page.goto(`${origin}/envelopes/fixture-envelope`);await page.locator(".envelope-steps").getByRole("button",{name:/Signing & evidence/}).click();const copy=page.getByRole("button",{name:/^Copy link for /}).first();await copy.click();await page.getByText(/^Link copied\. Send it only to /).waitFor();assert.deepEqual(await page.evaluate(()=>window.copied),[link]);
  await page.evaluate(()=>{window.refuseCopy=true;});await copy.click();const byHand=page.getByLabel(/didn’t allow copying/);await byHand.waitFor();assert.equal(await byHand.inputValue(),link);await fits(page,page.locator(".envelope-editor"));
 },{width});
 for(const width of [1440,390])await check(`undelivered email: shown by name, sent again or passed on, and only readable for viewers (${width}px)`,async f=>{
@@ -295,19 +307,21 @@ async function signInAnswers({page,set,context},{person="alex@accord.test"}={}){
  await context.route("**/identitytoolkit.googleapis.com/**",route=>{const password=route.request().postDataJSON()?.password;return route.fulfill(password==="wrong password"?{status:400,contentType:"application/json",body:JSON.stringify({error:{code:400,message:"INVALID_LOGIN_CREDENTIALS"}})}:{contentType:"application/json",body:JSON.stringify(route.request().url().includes("lookup")?{users:[{localId:"u1",email:person,emailVerified:true,tenantId:"fictional",providerUserInfo:[]}]}:{localId:"u1",email:person,idToken:token,refreshToken:"fictional-refresh",expiresIn:"3600",tenantId:"fictional"})});});
 }
 for(const width of [1440,390])await check(`ended session: the page and typed text stay until the same person signs in (${width}px)`,async f=>{
- const {page,set,state}=f;await signInAnswers(f);const open=await drawer(f),title=page.locator(".envelope-drawer").getByLabel("Title",{exact:true});await title.fill("Typed before the session ended");
- state.status=401;set("PATCH /api/envelopes/fixture-envelope",{error:"Sign in to your workspace.",code:"SIGN_IN_REQUIRED"},{status:401});await open.getByRole("button",{name:"Save draft"}).click();
+ const {page,set,state}=f;await signInAnswers(f);const open=await drawer(f),title=open.locator("#envelope-title");await title.fill("Typed before the session ended");
+ state.status=401;set("PATCH /api/envelopes/fixture-envelope",{error:"Sign in to your workspace.",code:"SIGN_IN_REQUIRED"},{status:401});
  const dialog=page.getByRole("dialog",{name:"You were signed out"}),password=dialog.getByLabel("Password");await dialog.getByText("Sign in to continue. Your work is still here.").waitFor();
  assert.equal(await dialog.getByLabel("Email address").inputValue(),"alex@accord.test");await page.waitForFunction(()=>document.activeElement?.id==="session-password");
  await page.keyboard.press("Escape");await page.mouse.click(4,4);await page.evaluate(()=>window.dispatchEvent(new Event("focus")));await page.waitForTimeout(400);assert.equal(await dialog.count(),1);assert.equal(await title.inputValue(),"Typed before the session ended");
  const box=await dialog.boundingBox();assert.ok(box.x>=0&&box.x+box.width<=width);
  await password.fill("wrong password");await page.keyboard.press("Enter");await dialog.getByText(/Email or password could not be verified/).waitFor();assert.equal(await password.inputValue(),"");
  state.status=200;const writes=state.saves;await password.fill("a fictional password");await page.keyboard.press("Enter");await dialog.waitFor({state:"hidden"});assert.equal(await title.inputValue(),"Typed before the session ended");
- await page.waitForTimeout(300);assert.equal(f.sent.filter(key=>key.startsWith("PATCH")).length,1,"the draft was saved by itself");assert.equal(state.saves,writes);await open.getByText("You were signed out, so this wasn’t saved. Save it again.").waitFor();
- f.answers.delete("PATCH /api/envelopes/fixture-envelope");await open.getByRole("button",{name:"Save draft"}).click();await open.getByText("Draft saved to the database").waitFor();assert.equal(state.saves,writes+1);
+ await page.waitForTimeout(300);assert.equal(f.sent.filter(key=>key.startsWith("PATCH")).length,1,"the draft was saved by itself");assert.equal(state.saves,writes);await open.getByText("You were signed out, so this wasn’t saved. Save it again.").waitFor();await open.getByText("Not saved yet.").waitFor();
+ f.answers.delete("PATCH /api/envelopes/fixture-envelope");await open.getByRole("button",{name:"Try again"}).click();await open.getByText("Your draft is saved.").waitFor();assert.equal(state.saves,writes+1);
 },{width});
 await check("ended session: another person gets a fresh app without the typed text",async f=>{
- const {page,state}=f,asked=[];page.on("dialog",box=>{asked.push(box.type());void box.accept();});await signInAnswers(f,{person:"sam@accord.test"});await drawer(f);await page.locator(".envelope-drawer").getByLabel("Title",{exact:true}).fill("Private words");
+ const {page,state}=f,asked=[];page.on("dialog",box=>{asked.push(box.type());void box.accept();});await signInAnswers(f,{person:"sam@accord.test"});const open=await drawer(f);
+ // Nothing typed reaches the list, so it can only be seen when the app keeps it.
+  f.set("PATCH /api/envelopes/fixture-envelope",{error:"Sign in to your workspace.",code:"SIGN_IN_REQUIRED"},{status:401});await open.locator("#envelope-title").fill("Private words");
  state.status=401;await page.evaluate(()=>window.dispatchEvent(new Event("focus")));const dialog=page.getByRole("dialog",{name:"You were signed out"});await dialog.getByLabel("Email address").fill("sam@accord.test");await dialog.getByLabel("Password").fill("a fictional password");
  state.status=200;state.user="fixture-second-person";const before=(await f.identity()).timeOrigin;await dialog.getByRole("button",{name:"Sign in"}).click();await page.waitForURL(`${origin}/`);await page.locator(".app-sidebar").waitFor();
  assert.notEqual((await f.identity()).timeOrigin,before,"the page was not loaded again");assert.equal(await page.getByText("Private words").count(),0);assert.deepEqual(asked,[]);

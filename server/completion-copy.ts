@@ -4,7 +4,7 @@ import { transaction } from "./db";
 import { fail } from "./errors";
 import { queueCompletionCopy } from "./automation";
 import { deliveryStatus, externalEmail } from "./template-send";
-import { audit, envelope, type Principal } from "./workflow";
+import { audit, envelope, saveCopyEmail, type Principal } from "./workflow";
 
 async function copyStatus(c: PoolClient, envelopeId: string) {
   const row = (await c.query<{
@@ -43,16 +43,11 @@ export async function changeCompletionCopy(p: Principal,id: string,input: unknow
     const deleted=(await c.query("SELECT 1 FROM envelope_lifecycle WHERE envelope_id=$1 AND deleted_at IS NOT NULL",[e.id])).rowCount;
     if(deleted)fail(409,"COPY_UNAVAILABLE","The envelope is deleted.");
     if(v.action==="save"){
-      if(e.state!=="draft")fail(409,"FROZEN","The copy address is frozen when the envelope is sent.");
+      if(e.state!=="draft")fail(409,"FROZEN","The copy address can’t change after sending.");
       if(e.version!==v.version)fail(409,"VERSION_CONFLICT","Reload the envelope before changing the copy address.");
-      if(v.email)await c.query(
-        "INSERT INTO completion_copies(envelope_id,email) VALUES($1,$2) ON CONFLICT (envelope_id) DO UPDATE SET email=excluded.email",
-        [e.id,v.email],
-      );
-      else await c.query("DELETE FROM completion_copies WHERE envelope_id=$1",[e.id]);
+      await saveCopyEmail(c,e,p,v.email);
       await c.query("UPDATE envelopes SET version=version+1 WHERE id=$1",[e.id]);
       e.version++;
-      await audit(c,e,p,v.email?"completion_copy_configured":"completion_copy_removed");
     }else{
       const copy=await copyStatus(c,e.id);
       if(e.state!=="completed"||!copy)fail(409,"COPY_UNAVAILABLE","A completed envelope with a configured copy is required.");

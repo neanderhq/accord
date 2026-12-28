@@ -13,8 +13,9 @@ export type DocumentState="loading"|"shown"|"failed";
 function useNear(target:{current:HTMLElement|null},margin:string,enabled=true){
  const [near,setNear]=useState(false);
  useEffect(()=>{
+  // Pages may scroll inside a panel, which has a margin of its own.
   if(!enabled||!target.current)return;
-  const observer=new IntersectionObserver(entries=>setNear(entries.at(-1)!.isIntersecting),{rootMargin:margin});
+  const observer=new IntersectionObserver(entries=>setNear(entries.at(-1)!.isIntersecting),{rootMargin:margin,...(margin.startsWith("-")?{}:{scrollMargin:margin})});
   observer.observe(target.current);return()=>observer.disconnect();
  },[target,margin,enabled]);
  return near;

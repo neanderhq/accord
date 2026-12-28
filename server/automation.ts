@@ -31,8 +31,9 @@ export async function queueSigning(c:PoolClient,e:any,r:any,kind='signing_reques
  const token=newToken(),digest=hash(token);
  await c.query("UPDATE recipients SET token_hash=$2 WHERE id=$1",[r.id,digest]);
  const actionUrl=`${publicOrigin()}/sign/${token}`;
+ const {name:sender}=(await c.query('SELECT name FROM "user" WHERE id=$1',[e.owner_id])).rows[0];
  await queueMail(c,{companyId:e.company_id,envelopeId:e.id,recipientId:r.id,kind,key:`${kind}:${e.id}:${r.id}:${suffix}`,
-   email:r.email,subject:`Signature requested: ${e.title}`,text:`Review and sign ${e.title}: ${actionUrl}`,actionUrl,tokenHash:digest});
+   email:r.email,subject:`Signature requested: ${e.title}`,text:`${sender} asks you to sign “${e.title}”.${e.note?`\n\nNote from ${sender}:\n${e.note}`:''}\n\n${actionUrl}`,actionUrl,tokenHash:digest});
 }
 export type MailProblem={id:string;recipient_id:string;envelope_id:string;status:'failed'|'uncertain'};
 // People still asked to sign whose newest signing email failed or may not have arrived. An email that is

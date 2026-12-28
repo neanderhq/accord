@@ -221,11 +221,12 @@ async function captureGallery(origin: string) {
     await capture("public-signing-document", consent);
 
     await open(agreementPath);
+    await page.getByRole("button", { name: "Remove Services agreement.pdf" }).waitFor();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
     const agreementHeading = page.getByRole("heading", { name: agreementTitle });
     await agreementHeading.waitFor();
-    await page.getByRole("button", { name: "Save draft" }).waitFor();
-    await page.getByRole("combobox", { name: "Preview document" }).getByText("Services agreement.pdf").waitFor();
-    await requirePdf(page);
+    await page.locator(".place-desk").getByRole("region", { name: "Services agreement.pdf" }).waitFor();
+    await requirePdf(page, ".document-page[data-drawn]");
     await capture("agreement", agreementHeading);
 
     await open("/");

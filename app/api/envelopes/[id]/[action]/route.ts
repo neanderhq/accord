@@ -1,14 +1,15 @@
 import { changeCompletionCopy, getCompletionCopy } from "@/server/completion-copy";
 import { revokeShare, shareList } from "@/server/features";
 import { z } from "zod";
-import { handled,json,principal,body,sameOrigin,boundedBody,file } from "@/server/http";
-import { sendEnvelope,voidEnvelope,uploadDocument,verificationLinks,senderDocument,shareEnvelope,getEnvelopeActivity } from "@/server/workflow";
+import { handled,json,principal,body,sameOrigin,uploadedFile,file } from "@/server/http";
+import { removeDocument,sendEnvelope,voidEnvelope,uploadDocument,verificationLinks,senderDocument,shareEnvelope,getEnvelopeActivity } from "@/server/workflow";
 export const dynamic="force-dynamic";
 type Context={params:Promise<{id:string;action:string}>};
 export async function POST(req:Request,ctx:Context){return handled(async()=>{
   sameOrigin(req);const p=await principal(req),{id,action}=await ctx.params;
-  if(action==="documents") {const version=z.coerce.number().int().positive().parse(req.headers.get("x-envelope-version"));let name="";try{name=decodeURIComponent(req.headers.get("x-file-name")??"upload.pdf");}catch{/* An unreadable name is refused like an empty one. */}const kind=req.headers.get("content-type")??"application/pdf";if(!/^application\/(pdf|vnd\.openxmlformats-officedocument\.wordprocessingml\.document)$/.test(kind)) return json({error:`“${name}” is not a PDF or DOCX file.`,code:"FILE_INVALID"},400);return json(await uploadDocument(p,id,version,name,await boundedBody(req,8*1024*1024)),201);}
+  if(action==="documents") {const version=z.coerce.number().int().positive().parse(req.headers.get("x-envelope-version"));const {name,bytes}=await uploadedFile(req);return json(await uploadDocument(p,id,version,name,bytes),201);}
   const v=await body(req);
+  if(action==="remove-document")return json(await removeDocument(p,id,v));
   if(action==="send")return json(await sendEnvelope(p,id,v));
   if(action==="completion-copy")return json(await changeCompletionCopy(p,id,v));
   if(action==="void")return json(await voidEnvelope(p,id,v));
