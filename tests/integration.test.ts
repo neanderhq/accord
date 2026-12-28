@@ -1,6 +1,6 @@
 import { before, after, test } from "node:test";
 import assert from "node:assert/strict";
-import { createHmac, randomUUID, randomBytes } from "node:crypto";
+import { randomUUID, randomBytes } from "node:crypto";
 import { PDFDocument, degrees, PDFName } from "pdf-lib";
 import { Client, type QueryResult } from "pg";
 import { getPool, transaction } from "../server/db";
@@ -9,6 +9,7 @@ import { nativeToken } from "../scripts/test-native-auth.mjs";
 import { POST as redeemInvitationRoute } from "../app/api/account/[action]/route";
 import { DELETE as signOutRoute, POST as staffSignInRoute } from "../app/api/auth/managed/route";
 import { hash,newToken } from "../server/crypto";
+import { allowUnknownRecipientLink } from "../server/public-link-admission";
 import { syntheticPdf } from "../server/pdf";
 import * as workflow from "../server/workflow";
 import * as f from "../server/features";
@@ -72,6 +73,82 @@ before(async()=>{
 after(async()=>{await getPool().end();});
 const sender=()=>users["a:sender"],admin=()=>users["a:admin"];
 async function denied(action:Promise<unknown>,code:string){await assert.rejects(action,(e:unknown)=>(e as {code?:string})?.code===code);}
+
+test("exhausted fallback buckets bound database work and preserve recipient authorization",async t=>{
+ const signing=await sent("parallel",true),completed=await sent("parallel",true);
+ for(const [index,access] of completed.access.entries()) {
+  await workflow.consent(access);
+  await workflow.submit(access,payload(completed,completed.rs[index].id));
+ }
+ const completionLinks=await workflow.verificationLinks(completed.owner,completed.e.id,"complete");
+ const newCompletion=completionLinks.links.find(link=>link.email===completed.rs[1].email)!.path.split("/").at(-1)!;
+ const legacySigning=newToken(),legacyCompletion=newToken();
+ const pool=getPool();
+ await pool.query("UPDATE recipients SET token_hash=$1 WHERE id=$2",[hash(legacySigning),signing.rs[0].id]);
+ await pool.query(
+  "INSERT INTO completion_links(recipient_id,token_hash,expires_at) VALUES($1,$2,clock_timestamp()+interval '1 day')",
+  [completed.rs[0].id,hash(legacyCompletion)],
+ );
+
+ const requestLink=(route:"sign"|"complete",token:string,code?:string)=>(route==="sign"?signerRoute:completionRoute)(
+  new Request(`${origin}/api/${route}/${token}`,{headers:code?{"x-access-code":code}:{}}),{params:Promise.resolve({token})},
+ );
+ const countTokenLimits=async()=>(await pool.query("SELECT count(*)::int AS count FROM request_limits WHERE key LIKE 'token:%'")).rows[0].count;
+ const tokenLimitsBefore=await countTokenLimits();
+ const priorProxyTrust=process.env.TRUST_PROXY_IP;
+ delete process.env.TRUST_PROXY_IP;
+ const query=t.mock.method(Client.prototype,"query");
+ const fixtureTime=Date.now()-120_000;
+ const now=t.mock.method(Date,"now",()=>fixtureTime);
+ try {
+  const unknownToken=newToken();
+  for(let index=0;index<118;index++) assert.equal(allowUnknownRecipientLink(unknownToken,process.env.BETTER_AUTH_SECRET!),true);
+
+  for(const [route,status,code] of [["sign",404,"LINK_INVALID"],["complete",410,"COMPLETION_LINK_INVALID"]] as const) {
+   const missing=await requestLink(route,unknownToken);
+   assert.equal(missing.status,status);
+   assert.equal((await missing.json()).code,code);
+  }
+  // Both routes share the single legacy snapshot, without a token-specific lookup.
+  assert.equal(query.mock.callCount(),1);
+  assert.match(String(query.mock.calls[0].arguments[0]),/UNION ALL/);
+
+  query.mock.resetCalls();
+  for(const route of ["sign","complete"] as const) {
+   const blocked=await requestLink(route,unknownToken);
+   assert.equal(blocked.status,429);
+   assert.equal((await blocked.json()).code,"RATE_LIMIT");
+  }
+  assert.equal(query.mock.callCount(),0);
+  assert.equal(await countTokenLimits(),tokenLimitsBefore);
+
+  for(const [route,token,code] of [
+   ["sign",legacySigning,signing.access[0].code],
+   ["sign",signing.access[1].token,signing.access[1].code],
+   ["complete",legacyCompletion,completed.access[0].code],
+   ["complete",newCompletion,completed.access[1].code],
+  ] as const) {
+   const denied=await requestLink(route,token);
+   assert.equal(denied.status,401);
+   assert.equal((await denied.json()).code,"CODE_REQUIRED");
+   const allowed=await requestLink(route,token,code);
+   assert.equal(allowed.status,200);
+   const body=await allowed.json();
+   if(route==="sign") assert.equal(body.id,signing.e.id);
+   else assert.equal(body.outputs.length,3);
+   assert.equal((await pool.query("SELECT count FROM request_limits WHERE key=$1",["token:"+hash(token)])).rows[0].count,2);
+  }
+
+  await pool.query("UPDATE completion_links SET expires_at=clock_timestamp()-interval '1 second' WHERE token_hash=$1",[hash(legacyCompletion)]);
+  const expired=await requestLink("complete",legacyCompletion,completed.access[0].code);
+  assert.equal(expired.status,410);
+  assert.equal((await expired.json()).code,"COMPLETION_LINK_INVALID");
+ } finally {
+  now.mock.restore();
+  query.mock.restore();
+  if(priorProxyTrust!==undefined) process.env.TRUST_PROXY_IP=priorProxyTrust;
+ }
+});
 
 test("backup route bounds reads and preserves the scoped content digest", async t => {
   const pool = getPool();
@@ -1079,82 +1156,6 @@ test("durable scheduler expires envelopes and request limits and queues honest r
 test("recipient document IDs and completion output IDs cannot cross envelopes; request limits enforced durably",async()=>{
  const f=await sent("parallel"),other=await sent("parallel");await denied(workflow.signingDocument(f.access[0],other.e.documents[0].id),"NOT_FOUND");
  const a:Access={...f.access[0],ip:"synthetic-rate-limit"},key="token:"+hash(a.token);await getPool().query("INSERT INTO request_limits(key,count) VALUES($1,120) ON CONFLICT(key) DO UPDATE SET count=120,window_start=now()",[key]);await denied(workflow.signingView(a),"RATE_LIMIT");assert.ok((await getPool().query("SELECT count FROM request_limits WHERE key=$1",[key])).rows[0].count>120);
-});
-test("exhausted fallback buckets preserve valid signing and completion authorization",async t=>{
- const signing=await sent("parallel",true),completed=await sent("parallel",true);
- for(const [index,access] of completed.access.entries()) {
-  await workflow.consent(access);
-  await workflow.submit(access,payload(completed,completed.rs[index].id));
- }
- const signToken=signing.access[0].token;
- const completionLinks=await workflow.verificationLinks(completed.owner,completed.e.id,"complete");
- const completeToken=completionLinks.links[0].path.split("/").at(-1)!;
- const fallbackKey=(token:string)=>"public-link-fallback:"+(createHmac("sha256",process.env.BETTER_AUTH_SECRET!)
-  .update("accord:public-link-lookup:"+token).digest().readUInt32BE(0)%10);
- const unknownToken=newToken();
- const exhaustedKey=fallbackKey(unknownToken);
- const exhaustedKeys=[...new Set([exhaustedKey,fallbackKey(signToken),fallbackKey(completeToken)])];
-
- const requestLink=(route:"sign"|"complete",token:string,code?:string)=>(route==="sign"?signerRoute:completionRoute)(
-  new Request(`${origin}/api/${route}/${token}`,{headers:code?{"x-access-code":code}:{}}),{params:Promise.resolve({token})},
- );
- const pool=getPool();
- const countTokenLimits=async()=>(await pool.query("SELECT count(*)::int AS count FROM request_limits WHERE key LIKE 'token:%'")).rows[0].count;
- const tokenLimitsBefore=await countTokenLimits();
- const priorProxyTrust=process.env.TRUST_PROXY_IP;
- delete process.env.TRUST_PROXY_IP;
- const query=t.mock.method(Client.prototype,"query");
- const linkQueries=()=>query.mock.calls.flatMap(({arguments:[input]})=>{
-  const statement:unknown=input;
-  const sql=typeof statement==="object"&&statement&&"text" in statement?statement.text:statement;
-  return typeof sql==="string"&&/\b(recipients|completion_links|completion_copies)\b/i.test(sql)?[sql]:[];
- });
- try {
-  await pool.query(`INSERT INTO request_limits(key,count) VALUES($1,118)
-    ON CONFLICT(key) DO UPDATE SET count=118,window_start=clock_timestamp()`,[exhaustedKey]);
-
-  const missingSigning=await requestLink("sign",unknownToken);
-  assert.equal(missingSigning.status,404);
-  assert.equal((await missingSigning.json()).code,"LINK_INVALID");
-  const missingCompletion=await requestLink("complete",unknownToken);
-  assert.equal(missingCompletion.status,410);
-  assert.equal((await missingCompletion.json()).code,"COMPLETION_LINK_INVALID");
-
-  query.mock.resetCalls();
-  for(const route of ["sign","complete"] as const) {
-   const blocked=await requestLink(route,unknownToken);
-   assert.equal(blocked.status,429);
-   assert.equal((await blocked.json()).code,"RATE_LIMIT");
-  }
-  const blockedQueries=linkQueries();
-  assert.equal(blockedQueries.length,2);
-  for(const sql of blockedQueries) assert.match(sql,/AS recognized$/);
-  assert.equal((await pool.query("SELECT count FROM request_limits WHERE key=$1",[exhaustedKey])).rows[0].count,122);
-  assert.equal(await countTokenLimits(),tokenLimitsBefore);
-
-  await pool.query(`INSERT INTO request_limits(key,count)
-    SELECT key,122 FROM unnest($1::text[]) AS keys(key)
-    ON CONFLICT(key) DO UPDATE SET count=122,window_start=clock_timestamp()`,[exhaustedKeys]);
-  for(const [route,token] of [["sign",signToken],["complete",completeToken]] as const) {
-   const denied=await requestLink(route,token);
-   assert.equal(denied.status,401);
-   assert.equal((await denied.json()).code,"CODE_REQUIRED");
-  }
-
-  const validSigning=await requestLink("sign",signToken,signing.access[0].code);
-  assert.equal(validSigning.status,200);
-  assert.equal((await validSigning.json()).id,signing.e.id);
-  const validCompletion=await requestLink("complete",completeToken,completed.access[0].code);
-  assert.equal(validCompletion.status,200);
-  assert.equal((await validCompletion.json()).outputs.length,3);
-  const fallbackCounts=await pool.query("SELECT count FROM request_limits WHERE key=ANY($1)",[exhaustedKeys]);
-  assert.deepEqual(fallbackCounts.rows.map(row=>row.count),exhaustedKeys.map(()=>122));
-  assert.equal((await pool.query("SELECT count FROM request_limits WHERE key=$1",["token:"+hash(completeToken)])).rows[0].count,2);
- } finally {
-  query.mock.restore();
-  if(priorProxyTrust!==undefined) process.env.TRUST_PROXY_IP=priorProxyTrust;
-  await pool.query("DELETE FROM request_limits WHERE key=ANY($1)",[exhaustedKeys]);
- }
 });
 test("unknown public links share the trusted source budget without allocating per-token counters",async()=>{
  const pool=getPool();

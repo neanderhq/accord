@@ -4,7 +4,7 @@ import { request } from "node:https";
 import ipaddr from "ipaddr.js";
 import type { PoolClient } from "pg";
 import { transaction } from "./db";
-import { hash,newToken } from "./crypto";
+import { hash,newRecipientLink } from "./crypto";
 import { fail } from "./errors";
 import { renderEmail } from "./email-template";
 import { authConfiguration } from "./auth";
@@ -28,14 +28,14 @@ export async function queueMail(c:PoolClient,v:{companyId:string;envelopeId?:str
  return ((await c.query("INSERT INTO delivery_jobs(company_id,envelope_id,recipient_id,kind,event_key,payload,created_at) VALUES($1,$2,$3,$4,$5,$6,clock_timestamp()) ON CONFLICT(event_key) DO NOTHING",[v.companyId,v.envelopeId??null,v.recipientId??null,v.kind,v.key,seal(v)])).rowCount??0)>0;
 }
 export async function queueSigning(c:PoolClient,e:any,r:any,kind='signing_request',suffix='initial') {
- const token=newToken(),digest=hash(token);
+ const token=newRecipientLink("sign"),digest=hash(token);
  await c.query("UPDATE recipients SET token_hash=$2 WHERE id=$1",[r.id,digest]);
  const actionUrl=`${publicOrigin()}/sign/${token}`;
  await queueMail(c,{companyId:e.company_id,envelopeId:e.id,recipientId:r.id,kind,key:`${kind}:${e.id}:${r.id}:${suffix}`,
    email:r.email,subject:`Signature requested: ${e.title}`,text:`Review and sign ${e.title}: ${actionUrl}`,actionUrl,tokenHash:digest});
 }
 export async function queueCompletionCopy(c:PoolClient,e:{id:string;company_id:string;title:string},initial:boolean) {
- const token=newToken(),digest=hash(token);
+ const token=newRecipientLink("complete"),digest=hash(token);
  const copy=(await c.query(
    `UPDATE completion_copies SET generation=generation+1,token_hash=$2,
       expires_at=clock_timestamp()+interval '30 days',revoked_at=NULL
@@ -70,7 +70,7 @@ export async function queueStatus(c:PoolClient,e:any,event:string,eventId:string
   }
  }
  if(event==='completed')for(const r of recipients){
-  const token=newToken(),actionUrl=`${publicOrigin()}/complete/${token}`;
+  const token=newRecipientLink("complete"),actionUrl=`${publicOrigin()}/complete/${token}`;
   const queued=await queueMail(c,{companyId:e.company_id,envelopeId:e.id,recipientId:r.id,kind:'completion_copy',key:`copy:${e.id}:${r.id}`,email:r.email,
     subject:`Completed documents: ${e.title}`,text:`Download your completed PDFs and receipt: ${actionUrl}`,actionUrl});
   if(queued)await c.query("INSERT INTO completion_links(recipient_id,token_hash,expires_at) VALUES($1,$2,clock_timestamp()+interval '30 days')",[r.id,hash(token)]);

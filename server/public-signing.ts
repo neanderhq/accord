@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { mailConfigured, publicOrigin, queueMail } from "./automation";
-import { hash, newToken } from "./crypto";
+import { hash, newRecipientLink, newToken } from "./crypto";
 import { getPool, transaction } from "./db";
 import { AppError, fail } from "./errors";
 import { consumeLimit, copyTemplateDraft } from "./features";
@@ -392,7 +392,7 @@ export async function redeemSigningVerification(input:string,visitor:Visitor,lim
     const e=await copyTemplateDraft(c,p,template.sourceEnvelopeId,link.title,template.snapshot,[{
       roleId:template.role.recipientId,order:template.role.order,name:claim.name,email:claim.email,
     }]);
-    const token=newToken();
+    const token=newRecipientLink("sign");
     await freezeDraft(c,p,e,7,{verifiedSignerToken:token});
     await c.query("UPDATE signing_link_claims SET used_at=clock_timestamp(),envelope_id=$2 WHERE id=$1",[claim.id,e.id]);
     await audit(c,e,{...visitor,userId:"self-service-signer"},"signing_link_verified",{linkId:link.id});

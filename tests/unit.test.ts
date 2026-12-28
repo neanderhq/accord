@@ -15,7 +15,7 @@ import { XMLParser } from "fast-xml-parser";
 import { PDFDocument, PDFName, PDFString, degrees, PDFArray, PDFRawStream, decodePDFRawStream } from "pdf-lib";
 import { fieldInput, recipientInput, draftInput, fieldInside, validateValues, valuesInput, type Field } from "../lib/model";
 import { DRAW_PREFIX, parseDrawing } from "../lib/drawing";
-import { hash, verifier, verifyCode, newToken } from "../server/crypto";
+import { hash, verifier, verifyCode, newToken, newRecipientLink, hasRecipientLinkTag } from "../server/crypto";
 import { inspectPdf, flatten, syntheticPdf, textPlacement, MAX_BYTES } from "../server/pdf";
 import { boundedBody, body, sameOrigin, file, handled } from "../server/http";
 import { AppError } from "../server/errors";
@@ -32,6 +32,8 @@ import { AVATAR_PALETTE,avatarColor,avatarInitials } from "../lib/avatar";
 import { InitialsAvatar } from "../components/initials-avatar";
 import { DocumentCover,EnvelopeRecipients,statusFilterOptions } from "../components/dashboard";
 import { RecipientPill,RecipientOverflowList } from "../components/envelope-recipients";
+
+
 import { recipientDisplay,packRecipientRows } from "../lib/recipient-layout";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { Shell,ApiError } from "../components/app-kit";
@@ -63,6 +65,25 @@ function markupText(markup:string){
  const text=(children:MarkupNode[]):string=>children.map(node=>Object.entries(node).map(([name,value])=>name==="#text"?String(value):Array.isArray(value)?text(value):"").join("")).join("");
  return text(nodes);
 }
+
+test("recipient admission tags preserve the URL format and are scoped to the route", t => {
+  const secret = "fictional-recipient-link-fixture-secret";
+  const prior = process.env.BETTER_AUTH_SECRET;
+  process.env.BETTER_AUTH_SECRET = secret;
+  t.after(() => {
+    if (prior === undefined) delete process.env.BETTER_AUTH_SECRET;
+    else process.env.BETTER_AUTH_SECRET = prior;
+  });
+  for (const [kind, other] of [["sign", "complete"], ["complete", "sign"]] as const) {
+    const token = newRecipientLink(kind);
+    assert.match(token, /^[A-Za-z0-9_-]{43}$/);
+    assert.equal(hasRecipientLinkTag(kind, token, secret), true);
+    assert.equal(hasRecipientLinkTag(other, token, secret), false);
+    const modified = Buffer.from(token, "base64url");
+    modified[0] ^= 1;
+    assert.equal(hasRecipientLinkTag(kind, modified.toString("base64url"), secret), false);
+  }
+});
 
 test("markup text inspection follows nested nodes without treating attribute values as text",()=>{
  assert.equal(markupText('<div title="not > visible">Before <span>Northstar <strong>Studio</strong></span> after<img alt="not text"/></div>'),"Before Northstar Studio after");

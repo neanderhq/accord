@@ -1,4 +1,30 @@
-import { randomBytes, createHash, scryptSync, timingSafeEqual } from "node:crypto";
+import { randomBytes, createHash, createHmac, scryptSync, timingSafeEqual } from "node:crypto";
+import { fail } from "./errors";
+
+export type RecipientLinkKind = "sign" | "complete";
+
+export function recipientLinkSecret() {
+  const secret = process.env.BETTER_AUTH_SECRET;
+  if (!secret || secret.length < 32) fail(503, "SECRET_REQUIRED", "Configure the stable authentication secret before opening private links.");
+  return secret;
+}
+
+function recipientLinkTag(kind: RecipientLinkKind, nonce: Buffer, secret: string) {
+  return createHmac("sha256", secret).update(`accord:recipient-link:v1:${kind}:`).update(nonce).digest().subarray(0, 16);
+}
+
+// Keep the existing 43-character URL format. The tag admits the request to
+// lookup only; the stored credential and all authorization checks still apply.
+export function newRecipientLink(kind: RecipientLinkKind) {
+  const nonce = randomBytes(16);
+  return Buffer.concat([nonce, recipientLinkTag(kind, nonce, recipientLinkSecret())]).toString("base64url");
+}
+
+export function hasRecipientLinkTag(kind: RecipientLinkKind, token: string, secret: string) {
+  const bytes = Buffer.from(token, "base64url");
+  return bytes.length === 32 && bytes.toString("base64url") === token &&
+    timingSafeEqual(bytes.subarray(16), recipientLinkTag(kind, bytes.subarray(0, 16), secret));
+}
 export const hash = (v: string | Uint8Array) => createHash("sha256").update(v).digest("hex");
 export const newToken = () => randomBytes(32).toString("base64url");
 export function verifier(code: string) { const salt = randomBytes(16).toString("hex"); return salt + ":" + scryptSync(code, salt, 32).toString("hex"); }
