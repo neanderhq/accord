@@ -65,7 +65,8 @@ async function withApp<T>(render: (origin: string) => Promise<T>) {
   }
 }
 
-async function requirePdf(page: Page, shown = '.pdf-frame[aria-busy="false"]') {
+async function requirePdf(page: Page) {
+  const shown = ".document-page[data-drawn]";
   // Match the production verifier's canvas and visible document-content checks.
   await page.waitForFunction(shown => {
     const frame = document.querySelector(shown);
@@ -217,7 +218,7 @@ async function captureGallery(origin: string) {
     await page.getByRole("heading", { name: equipmentTitle }).waitFor();
     const consent = page.getByRole("checkbox", { name: "I agree to use electronic records and signatures" });
     await consent.waitFor();
-    await requirePdf(page, ".document-page[data-drawn]");
+    await requirePdf(page);
     await capture("public-signing-document", consent);
 
     await open(agreementPath);
@@ -226,7 +227,7 @@ async function captureGallery(origin: string) {
     const agreementHeading = page.getByRole("heading", { name: agreementTitle });
     await agreementHeading.waitFor();
     await page.locator(".place-desk").getByRole("region", { name: "Services agreement.pdf" }).waitFor();
-    await requirePdf(page, ".document-page[data-drawn]");
+    await requirePdf(page);
     await capture("agreement", agreementHeading);
 
     await open("/");

@@ -11,7 +11,7 @@ import { Dialog,DialogContent,DialogDescription,DialogFooter,DialogHeader,Dialog
 import { DropdownMenu,DropdownMenuContent,DropdownMenuItem,DropdownMenuSeparator,DropdownMenuTrigger } from "./ui/dropdown-menu";
 
 type Part="share"|"template"|"activity"|"delete";
-const titles:Record<Part,[string,string]>={share:["Share with a colleague","They can open this draft in the workspace."],template:["Save as a template","The draft itself stays as it is."],activity:["Activity","What happened to this draft, in UTC."],delete:["Delete this draft?","Nobody was asked to sign it. An administrator can restore it later."]};
+const titles:Record<Part,[string,string]>={share:["Share with a colleague","They can open this draft in the workspace. Nothing changes for the people who sign."],template:["Save as a template","The draft itself stays as it is."],activity:["Activity","What happened to this draft, in UTC."],delete:["Delete this draft?","Nobody was asked to sign it. An administrator can restore it later."]};
 /** What a sender needs now and then for a draft, out of the way of the three steps. */
 export function DraftMenu({envelope,busy,save,onBusy,onDeleted,onConfirmationPresence}:{envelope:EnvelopeView;busy:boolean;save:()=>Promise<boolean>;onBusy:(busy:boolean)=>void;onDeleted:()=>void;onConfirmationPresence?:ConfirmationPresence}) {
   const [part,setPart]=useState<Part>("share"),[open,setOpen]=useState(false),[working,setWorking]=useState(false),[error,setError]=useState<Error|null>(null),[notice,setNotice]=useState(""),[activity,setActivity]=useState<EnvelopeView|null>(null),trigger=useRef<HTMLButtonElement>(null),running=useRef(false),gone=useRef(false);

@@ -3,8 +3,8 @@ import { parseCalendarDay } from "./dates";
 import { refusedWrites } from "./history-guard";
 import { envelopeStates } from "./ui-types";
 
-// An envelope opened over a list is ?envelope=<id> on that list. Its Activity tab
-// adds &tab=activity and its open step &step=<name>, on the full page too.
+// An envelope opened over a list is ?envelope=<id> on that list. All of its activity
+// adds &tab=activity and the open step of a draft &step=<name>, on the full page too.
 // The list keeps its status, visibility and dates beside them, named as in the CSV
 // export. Search text, recipient, folder and tag can name a client, so they stay out
 // of the address, which links, browser history and server logs keep. They live in the
@@ -29,7 +29,6 @@ export function openEnvelope(query:Query):string|null{
  const id=query?.get("envelope");
  return id&&/^[\w-]+$/.test(id)?id:null;
 }
-export function envelopeTab(query:Query):"details"|"activity"{return query?.get("tab")==="activity"?"activity":"details";}
 
 export function withEnvelope(href:string,id:string|null):string{
  const url=new URL(href);url.searchParams.delete("tab");url.searchParams.delete("step");
@@ -43,7 +42,7 @@ export function withEnvelopeTab(href:string,tab:string):string{
 }
 export function envelopeStep(query:Query):EnvelopeSection{
  const step=query?.get("step");
- return step&&Object.hasOwn(envelopeSections,step)?step as EnvelopeSection:"details";
+ return envelopeSections.find(name=>name===step)??"details";
 }
 export function withEnvelopeStep(href:string,step:EnvelopeSection):string{
  const url=new URL(href);
