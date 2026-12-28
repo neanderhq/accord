@@ -1018,8 +1018,8 @@ test("recipient document IDs and completion output IDs cannot cross envelopes; r
  const f=await sent("parallel"),other=await sent("parallel");await denied(workflow.signingDocument(f.access[0],other.e.documents[0].id),"NOT_FOUND");
  const a:Access={...f.access[0],ip:"synthetic-rate-limit"},key="token:"+hash(a.token);await getPool().query("INSERT INTO request_limits(key,count) VALUES($1,120) ON CONFLICT(key) DO UPDATE SET count=120,window_start=now()",[key]);await denied(workflow.signingView(a),"RATE_LIMIT");assert.ok((await getPool().query("SELECT count FROM request_limits WHERE key=$1",[key])).rows[0].count>120);
 });
-test("public signing and completion skip link queries once a fallback bucket is full",async t=>{
- const signing=await sent("parallel"),completed=await sent("parallel");
+test("exhausted fallback buckets preserve valid signing and completion authorization",async t=>{
+ const signing=await sent("parallel",true),completed=await sent("parallel",true);
  for(const [index,access] of completed.access.entries()) {
   await workflow.consent(access);
   await workflow.submit(access,payload(completed,completed.rs[index].id));
@@ -1029,13 +1029,12 @@ test("public signing and completion skip link queries once a fallback bucket is 
  const completeToken=completionLinks.links[0].path.split("/").at(-1)!;
  const fallbackKey=(token:string)=>"public-link-fallback:"+(createHmac("sha256",process.env.BETTER_AUTH_SECRET!)
   .update("accord:public-link-lookup:"+token).digest().readUInt32BE(0)%10);
- const validBuckets=new Set([fallbackKey(signToken),fallbackKey(completeToken)]);
- let unknownToken=newToken();
- while(validBuckets.has(fallbackKey(unknownToken))) unknownToken=newToken();
+ const unknownToken=newToken();
  const exhaustedKey=fallbackKey(unknownToken);
+ const exhaustedKeys=[...new Set([exhaustedKey,fallbackKey(signToken),fallbackKey(completeToken)])];
 
- const requestLink=(route:"sign"|"complete",token:string)=>(route==="sign"?signerRoute:completionRoute)(
-  new Request(`${origin}/api/${route}/${token}`),{params:Promise.resolve({token})},
+ const requestLink=(route:"sign"|"complete",token:string,code?:string)=>(route==="sign"?signerRoute:completionRoute)(
+  new Request(`${origin}/api/${route}/${token}`,{headers:code?{"x-access-code":code}:{}}),{params:Promise.resolve({token})},
  );
  const pool=getPool();
  const countTokenLimits=async()=>(await pool.query("SELECT count(*)::int AS count FROM request_limits WHERE key LIKE 'token:%'")).rows[0].count;
@@ -1043,13 +1042,10 @@ test("public signing and completion skip link queries once a fallback bucket is 
  const priorProxyTrust=process.env.TRUST_PROXY_IP;
  delete process.env.TRUST_PROXY_IP;
  const query=t.mock.method(Client.prototype,"query");
- const queriedLinkTables=()=>["recipients","completion_links","completion_copies"].filter(table=>{
-  const tableName=new RegExp(`\\b${table}\\b`,"i");
-  return query.mock.calls.some(({arguments:[input]})=>{
-   const statement:unknown=input;
-   const sql=typeof statement==="object"&&statement&&"text" in statement?statement.text:statement;
-   return typeof sql==="string"&&tableName.test(sql);
-  });
+ const linkQueries=()=>query.mock.calls.flatMap(({arguments:[input]})=>{
+  const statement:unknown=input;
+  const sql=typeof statement==="object"&&statement&&"text" in statement?statement.text:statement;
+  return typeof sql==="string"&&/\b(recipients|completion_links|completion_copies)\b/i.test(sql)?[sql]:[];
  });
  try {
   await pool.query(`INSERT INTO request_limits(key,count) VALUES($1,118)
@@ -1061,7 +1057,6 @@ test("public signing and completion skip link queries once a fallback bucket is 
   const missingCompletion=await requestLink("complete",unknownToken);
   assert.equal(missingCompletion.status,410);
   assert.equal((await missingCompletion.json()).code,"COMPLETION_LINK_INVALID");
-  assert.deepEqual(queriedLinkTables(),["recipients","completion_links","completion_copies"]);
 
   query.mock.resetCalls();
   for(const route of ["sign","complete"] as const) {
@@ -1069,20 +1064,34 @@ test("public signing and completion skip link queries once a fallback bucket is 
    assert.equal(blocked.status,429);
    assert.equal((await blocked.json()).code,"RATE_LIMIT");
   }
-  assert.deepEqual(queriedLinkTables(),[]);
+  const blockedQueries=linkQueries();
+  assert.equal(blockedQueries.length,2);
+  for(const sql of blockedQueries) assert.match(sql,/AS recognized$/);
   assert.equal((await pool.query("SELECT count FROM request_limits WHERE key=$1",[exhaustedKey])).rows[0].count,122);
   assert.equal(await countTokenLimits(),tokenLimitsBefore);
 
-  const validSigning=await requestLink("sign",signToken);
+  await pool.query(`INSERT INTO request_limits(key,count)
+    SELECT key,122 FROM unnest($1::text[]) AS keys(key)
+    ON CONFLICT(key) DO UPDATE SET count=122,window_start=clock_timestamp()`,[exhaustedKeys]);
+  for(const [route,token] of [["sign",signToken],["complete",completeToken]] as const) {
+   const denied=await requestLink(route,token);
+   assert.equal(denied.status,401);
+   assert.equal((await denied.json()).code,"CODE_REQUIRED");
+  }
+
+  const validSigning=await requestLink("sign",signToken,signing.access[0].code);
   assert.equal(validSigning.status,200);
   assert.equal((await validSigning.json()).id,signing.e.id);
-  const validCompletion=await requestLink("complete",completeToken);
+  const validCompletion=await requestLink("complete",completeToken,completed.access[0].code);
   assert.equal(validCompletion.status,200);
   assert.equal((await validCompletion.json()).outputs.length,3);
+  const fallbackCounts=await pool.query("SELECT count FROM request_limits WHERE key=ANY($1)",[exhaustedKeys]);
+  assert.deepEqual(fallbackCounts.rows.map(row=>row.count),exhaustedKeys.map(()=>122));
+  assert.equal((await pool.query("SELECT count FROM request_limits WHERE key=$1",["token:"+hash(completeToken)])).rows[0].count,2);
  } finally {
   query.mock.restore();
   if(priorProxyTrust!==undefined) process.env.TRUST_PROXY_IP=priorProxyTrust;
-  await pool.query("DELETE FROM request_limits WHERE key=$1",[exhaustedKey]);
+  await pool.query("DELETE FROM request_limits WHERE key=ANY($1)",[exhaustedKeys]);
  }
 });
 test("unknown public links share the trusted source budget without allocating per-token counters",async()=>{

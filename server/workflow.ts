@@ -249,12 +249,11 @@ export async function verificationLinks(p:Principal,envelopeId:string,kind:"sign
 }
 const publicLinkLimit=120;
 const publicLinkFallbackBuckets=10;
-function publicLinkSourceKey(a:Access):string {
-  if(a.ip) return "public-link-source:"+hash(a.ip).slice(0,3);
+function publicLinkFallbackKey(token:string):string {
   const secret=process.env.BETTER_AUTH_SECRET;
   if(!secret||secret.length<32) fail(503,"SECRET_REQUIRED","Configure the stable authentication secret before opening private links.");
-  // Keep the aggregate fallback budget at 1,200 lookups per minute over a fixed set of buckets.
-  const bucket=createHmac("sha256",secret).update("accord:public-link-lookup:"+a.token).digest().readUInt32BE(0)%publicLinkFallbackBuckets;
+  // Bound unknown-link admission with a fixed set of buckets.
+  const bucket=createHmac("sha256",secret).update("accord:public-link-lookup:"+token).digest().readUInt32BE(0)%publicLinkFallbackBuckets;
   return "public-link-fallback:"+bucket;
 }
 async function incrementLinkLimit(c:PoolClient,key:string):Promise<number> {
@@ -265,13 +264,19 @@ async function incrementLinkLimit(c:PoolClient,key:string):Promise<number> {
     RETURNING count`,[key]);
   return rows[0].count;
 }
-// Resolve the link under a bounded lookup budget and commit counters before running signing actions.
-async function resolvePublicLink<T>(a:Access,lookup:(c:PoolClient,digest:string)=>Promise<T|undefined>) {
+// Without a trusted source, allow only indexed existence checks before admission.
+// Recognized links use their existing per-token limit. Misses use fixed fallback buckets.
+async function resolvePublicLink<T>(a:Access,recognize:string,lookup:(c:PoolClient,digest:string)=>Promise<T|undefined>) {
   if(!/^[A-Za-z0-9_-]{43}$/.test(a.token)) fail(404,"LINK_INVALID","This link is invalid or unavailable.");
   const digest=hash(a.token);
-  const sourceKey=publicLinkSourceKey(a);
+  const sourceKey=a.ip?"public-link-source:"+hash(a.ip).slice(0,3):publicLinkFallbackKey(a.token);
   const result=await transaction(async c=>{
-    if(await incrementLinkLimit(c,sourceKey)>publicLinkLimit) return {blocked:true};
+    if(a.ip) {
+      if(await incrementLinkLimit(c,sourceKey)>publicLinkLimit) return {blocked:true};
+    } else {
+      const {rows:[{recognized}]}=await c.query<{recognized:boolean}>(recognize,[digest]);
+      if(!recognized) return {blocked:await incrementLinkLimit(c,sourceKey)>publicLinkLimit};
+    }
     const record=await lookup(c,digest);
     if(record===undefined) return {blocked:false};
     const blocked=await incrementLinkLimit(c,"token:"+digest)>publicLinkLimit;
@@ -300,7 +305,8 @@ async function checkRecipientCode(c:PoolClient,e:Envelope,r:Pick<Recipient,"id"|
     :new AppError(401,"CODE_INVALID","Access code incorrect. Five failed attempts lock this link.");
 }
 async function signing<T>(a:Access,fn:(c:PoolClient,e:Envelope,r:Recipient)=>Promise<T>,duplicate?:{key:string;digest:string}) {
-  const {digest,record:found}=await resolvePublicLink(a,async(c,digest)=>
+  const {digest,record:found}=await resolvePublicLink(a,
+    "SELECT EXISTS (SELECT 1 FROM recipients WHERE token_hash=$1) AS recognized",async(c,digest)=>
     (await c.query<{envelope_id:string}>("SELECT envelope_id FROM recipients WHERE token_hash=$1",[digest])).rows[0]);
   if(!found) fail(404,"LINK_INVALID","This link is invalid or unavailable.");
   const result=await transaction(async c=>{
@@ -493,7 +499,10 @@ export async function senderDocument(p:Principal,envelopeId:string,documentId:st
   if(!d) fail(404,"NOT_FOUND","File not found.");if(hash(d.bytes)!==d.sha256) fail(500,"INTEGRITY_FAILED","Stored file hash verification failed.");await audit(c,e,p,"sender_downloaded",{documentId,sha256:d.sha256,kind:d.kind});return d;
 });}
 export async function completionView(a:Access,outputId?:string) {
-  const {digest,record}=await resolvePublicLink(a,async(c,digest)=>{
+  const {digest,record}=await resolvePublicLink(a,`SELECT (
+    EXISTS (SELECT 1 FROM completion_links WHERE token_hash=$1 AND expires_at>clock_timestamp()) OR
+    EXISTS (SELECT 1 FROM completion_copies WHERE token_hash=$1)
+  ) AS recognized`,async(c,digest)=>{
     const signer=(await c.query<{envelope_id:string}>(`SELECT r.envelope_id FROM completion_links l JOIN recipients r ON r.id=l.recipient_id
       WHERE l.token_hash=$1 AND l.expires_at>clock_timestamp()`,[digest])).rows[0];
     if(signer) return {envelopeId:signer.envelope_id,copy:false};
