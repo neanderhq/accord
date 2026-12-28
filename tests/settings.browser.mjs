@@ -63,6 +63,18 @@ for(const width of [1440,320])await check(`a logo is made small, shown, saved an
   await page.getByRole("button",{name:"Save workspace branding"}).click();await page.getByText("Branding saved.").waitFor();const {logo}=bodies.pop();assert.match(logo,/^data:image\/png;base64,/);assert.ok(logo.length<180_000);
   set("GET /api/manage/settings",{brand_name:"Northstar Studio",brand_color:"#2563eb",logo,retention_days:365,webhook_url:null});await go("branding");await shown.waitFor();await page.getByRole("button",{name:"Remove logo"}).click();await shown.waitFor({state:"detached"});await page.getByRole("button",{name:"Save workspace branding"}).click();await page.getByText("Branding saved.").waitFor();assert.equal(bodies.pop().logo,null);
 },{width});
+for(const width of [1440,390])await check(`a CSV file is chosen with a button that is whole, and its name stands beside it (${width}px)`,async f=>{
+  const {page,set,go}=f,rows="name,email\nJo Park,jo@client.test";set("GET /api/manage/templates",[theirs]);set("GET /api/manage/contacts",contacts);set("POST /api/manage/contact-import",{imported:1,errors:[]});
+  const row=async(where,label)=>{
+    const field=where.getByRole("group",{name:label}),button=field.getByRole("button",{name:"Choose a CSV file"});await button.scrollIntoViewIfNeeded();
+    // Every corner of the button can be pressed, so nothing around it cuts it off.
+    assert.deepEqual(await button.evaluate(node=>{const {left,right,top,bottom}=node.getBoundingClientRect();return [[left+6,top+2],[right-6,top+2],[left+6,bottom-2],[right-6,bottom-2]].map(([x,y])=>node.contains(document.elementFromPoint(x,y)));}),[true,true,true,true],`${label} is cut off`);
+    await field.getByText("No file chosen",{exact:true}).waitFor();const chooser=page.waitForEvent("filechooser");await button.click();await (await chooser).setFiles({name:"roster 2027.csv",mimeType:"text/csv",buffer:Buffer.from(rows)});await field.getByText("roster 2027.csv",{exact:true}).waitFor();return field;
+  };
+  await go("templates");const field=await row(page,"Upload roster CSV");await page.waitForFunction(rows=>document.querySelector("#bulk-roster").value===rows,rows);await look(f,`roster-${width}`);
+  await page.getByRole("button",{name:"Start another batch"}).click();await field.getByText("No file chosen",{exact:true}).waitFor();assert.equal(await page.locator("#bulk-roster").inputValue(),"");
+  await go("contacts");await page.getByRole("button",{name:"Import contacts"}).click();const dialog=page.getByRole("dialog",{name:"Import contacts"});await row(dialog,"CSV file");await dialog.getByText("Imported 1").waitFor();await look(f,`import-${width}`);
+},{width});
 for(const width of [1440,390,320])await check(`the delivery log says who, which envelope and what now, in plain words (${width}px)`,async f=>{
   const {page,set,go}=f;set("GET /api/manage/deliveries",{mail:[mail("m1",{status:"not_configured",last_error:"Neander managed email is not provisioned"}),mail("m2",{kind:"reminder",status:"waiting",last_error:"Waiting for earlier recipient"}),mail("m3",{kind:"completion_copy",status:"failed",attempts:3,last_error:"SES throttled the request"})],mailAttempts:[],webhooks:[],webhookAttempts:[]});set("POST /api/manage/retry",{});
   await go("delivery-log");const table=page.locator(".delivery-table").first(),rows=table.locator("tbody tr");await rows.first().waitFor();await look(f,`delivery-log-${width}`);

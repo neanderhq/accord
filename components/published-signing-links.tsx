@@ -35,7 +35,7 @@ export function PublishedSigningLinks({templates,emailOff}:{templates:Template[]
         event.preventDefault();void change({action:"publish",templateId,title},"Signing link published.");
       }}>
         <Label htmlFor="public-template">Signing link template</Label>
-        <select id="public-template" className="min-h-10 w-full rounded-md border bg-background px-3" required disabled={busy} value={templateId} onChange={event=>setTemplateId(event.target.value)}>
+        <select id="public-template" className="h-(--control) w-full rounded-md border bg-background px-3" required disabled={busy} value={templateId} onChange={event=>setTemplateId(event.target.value)}>
           <option value="">Choose a template</option>
           {choices.map(template=><option key={template.id} value={template.id}>{template.name}</option>)}
         </select>

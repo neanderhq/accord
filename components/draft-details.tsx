@@ -54,12 +54,12 @@ export function DraftDetails({draft,mine,problems,busy,uploads,fileProblems,emai
   const shown=documents.length+uploads.length,choose=()=>input.current?.click(),days=String(reminderDays(draft));
   // The cards have one size, so what went wrong is said in full under them.
   const wrong=[...documents.flatMap(file=>fileProblems[file.id]?[{id:file.id,name:file.name,problem:fileProblems[file.id]}]:[]),...uploads.flatMap((file,index)=>file.state==="waiting"||file.state==="uploading"?[]:[{id:`upload-${index}`,name:file.name,problem:file.problem??uploadStates[file.state]}])];
-  const add=(label:string,className:string,children?:ReactNode)=><Button type="button" id="choose-files" variant={children?"outline":"default"} className={className} disabled={busy} onClick={choose} {...problem("choose-files")}>{children}{label}</Button>;
+  const add=(label:string,className?:string,children?:ReactNode)=><Button type="button" id="choose-files" variant={children?"outline":"default"} className={className} disabled={busy} onClick={choose} {...problem("choose-files")}>{children}{label}</Button>;
   return <div className="draft-form">
     <section aria-labelledby="draft-documents"><h2 id="draft-documents">Documents</h2>
       <input ref={input} id="pdf-upload" className="upload-input" tabIndex={-1} aria-hidden="true" type="file" accept="application/pdf,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.docx" multiple disabled={busy} onChange={event=>{const chosen=Array.from(event.target.files??[]);event.target.value="";if(chosen.length)onFiles(chosen);}}/>
       {!shown?<div className="file-drop" data-problem={problems["choose-files"]?"":undefined} onClick={event=>{if(!(event.target as Element).closest("button")&&!busy)choose();}}>
-        <Upload aria-hidden="true"/><strong>Drop your files here</strong><p>PDF or Word, up to 8 MB each</p>{add("Choose files","min-h-11")}
+        <Upload aria-hidden="true"/><strong>Drop your files here</strong><p>PDF or Word, up to 8 MB each</p>{add("Choose files")}
       </div>:<ul className="file-tiles" data-sort-list="">
         {documents.map(file=><li key={file.id} data-sort={file.id}>
           {documents.length>1?<button type="button" className="file-grip" disabled={busy} aria-label={`Move ${file.name}. Use the arrow keys.`} {...files.grip(file.id)}><MiniPage/><GripVertical aria-hidden="true"/></button>:<MiniPage/>}
