@@ -223,6 +223,14 @@ await check("public signing: consent waits while a decline is unanswered",async 
  await page.getByRole("button",{name:"Decline to sign"}).click();await dialog.getByLabel("Reason").fill("Fictional reason");set(`POST /api/sign/${token}/decline`,"offline");await dialog.getByRole("button",{name:"Confirm decline"}).click();await dialog.getByText(/your decline may have been recorded/).waitFor();
  await page.keyboard.press("Escape");await dialog.waitFor({state:"hidden"});assert.equal(await confirm.isDisabled(),true);assert.equal(await agree.isDisabled(),true);
 });
+await check("public signing: leaving asks once something is filled in, and not after signing",async f=>{
+ const {page,set}=f,token=await signingPage(f),field=page.locator("#value-f1"),asked=[];page.on("dialog",box=>{asked.push([box.type(),box.message()]);void box.dismiss();});
+ await page.reload();await field.waitFor();assert.deepEqual(asked,[],"an untouched page asked");
+ await field.fill("Avery Morgan");await page.reload({timeout:1500}).catch(()=>{});assert.deepEqual(asked.map(([type])=>type),["beforeunload"]);
+ await page.locator(".signing-header a").click();await page.waitForTimeout(400);assert.deepEqual(asked[1],["confirm","Leave without signing? What you filled in will be lost."]);assert.ok(page.url().endsWith(token));assert.equal(await field.inputValue(),"Avery Morgan");
+ await field.fill("");await page.reload();await field.waitFor();assert.equal(asked.length,2,"an emptied page asked");
+ await field.fill("Avery Morgan");set(`POST /api/sign/${token}/submit`,{state:"completed"});await page.getByRole("button",{name:"Review & submit signature"}).click();await page.getByRole("dialog").getByRole("button",{name:"Confirm & sign"}).click();await page.getByText("Your signature is recorded").waitFor();await page.reload();assert.equal(asked.length,2,"a signed page asked");
+});
 for(const width of [1440,390])await check(`public signing: an answer that is too long for its field says so while typing (${width}px)`,async f=>{
  const {page,set}=f,token=await signingAnswers(f),field={id:"f1",documentId:"d1",recipientId:"r1",type:"text",page:0,x:60,y:100,width:160,height:36,required:true};
  set(`GET /api/sign/${token}`,{branding:{name:"Northstar Studio",color:"#2563eb",logo:null},id:"e1",title:"Fictional agreement",state:"sent",expiresAt:"2026-12-31T00:00:00Z",recipient:{id:"r1",name:"Avery Morgan",email:"avery@client.test",consented:true},fields:[field],documents:[{id:"d1",name:"agreement.pdf",size:10,sha256:"0",geometry:[{x:0,y:0,width:600,height:800,rotation:0}]}]});

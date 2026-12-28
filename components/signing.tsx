@@ -11,7 +11,7 @@ import { Textarea } from "./ui/textarea";
 import { Checkbox } from "./ui/checkbox";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "./ui/dialog";
-import { useSavingGuard } from "./navigation-guard";
+import { useUnsentGuard } from "./navigation-guard";
 import { PdfPage } from "./pdf-page";
 import { Downloads } from "./downloads";
 import { formatMinute } from "@/lib/dates";
@@ -69,10 +69,11 @@ export function Signing({token}:{token:string}) {
    void load("", controller.signal);
    return () => controller.abort();
  }, [token]); // Tokens are route-local, never stored in localStorage.
- // The access check also sets busy, but only before there is a document to answer for.
- useSavingGuard(busy&&!!view);
  // The attempt whose answer is still missing. Until the server settles it, nothing it sent may change.
  const [unanswered,setUnanswered]=useState(""),[closed,setClosed]=useState(false);
+ // Answers live only on this page until they are submitted. The access check also sets busy, but before there is a document.
+ const typed=!done&&!closed&&(Object.values(values).some(Boolean)||declining&&!!reason.trim());
+ useUnsentGuard(!!view&&typed,busy&&!!view,"Leave without signing? What you filled in will be lost.");
  async function post(action:string,body:unknown){
    const again=unanswered===action;
    try{const answer=await api<{state:string;consented?:boolean}>(`${base}/${action}`,{method:"POST",headers:activeCode?{"x-access-code":activeCode}:{},body:JSON.stringify(body)});setUnanswered("");return answer;}
@@ -129,10 +130,9 @@ export function Signing({token}:{token:string}) {
      <fieldset disabled={!consented||busy||unanswered==="submit"} className="form-stack">
        {view.fields.map(field => {
          const id = `value-${field.id}`;
-         const error = fieldError?.fieldId === field.id ? fieldError.message : null;
          const value = values[field.id];
-         const drawing = typeof value === "string" && value.startsWith(DRAW_PREFIX) ? value : undefined;
          const error = fieldError?.fieldId === field.id ? fieldError.message : field.type === "text" && typeof value === "string" ? tooLong(value, displayedBox(field, rotation(field))) : null;
+         const drawing = typeof value === "string" && value.startsWith(DRAW_PREFIX) ? value : undefined;
          const attributes = { id, "aria-invalid": error ? true : undefined, "aria-describedby": error ? `${id}-error` : undefined, onFocus: () => selectField(field) };
          return <div key={field.id} className={selected === field.id ? "sign-field active" : "sign-field"}>
            <Label htmlFor={id}>{field.type}{field.required ? " *" : ""} · {view.documents.find(document => document.id === field.documentId)?.name} · page {field.page + 1}</Label>
