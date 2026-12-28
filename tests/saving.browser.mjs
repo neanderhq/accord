@@ -24,13 +24,14 @@ async function check(name,run,options){
  const f=await navigationFixture(browser,origin,options),{page,context}=f;page.setDefaultTimeout(6000);
  // `answers` maps "METHOD /path" to a function, "offline", or a held answer.
  const answers=new Map(),sent=[];
- const set=(key,value,{status=200,hold}={})=>answers.set(key,{value,status,hold});
+ const set=(key,value,{status=200,hold,file}={})=>answers.set(key,{value,status,hold,file});
  await context.route("**/api/**",async route=>{
   const request=route.request(),key=`${request.method()} ${new URL(request.url()).pathname}`,answer=answers.get(key);
   if(!answer)return route.fallback();
   sent.push(key);
   if(answer.hold)await answer.hold.promise;
   if(answer.value==="offline")return route.abort("internetdisconnected").catch(()=>{});
+  if(answer.file)return route.fulfill({status:200,contentType:"application/pdf",body:Buffer.from(answer.file)}).catch(()=>{});
   await route.fulfill({status:answer.status,contentType:"application/json",body:JSON.stringify(typeof answer.value==="function"?answer.value(request):answer.value)}).catch(()=>{});
  });
  const back=()=>page.evaluate(()=>history.back());
@@ -48,7 +49,7 @@ async function contacts({page,set,start}){set("GET /api/manage/contacts",[contac
 async function drawer({page,start}){await start();await page.locator('.document-link[href="/envelopes/fixture-envelope"]').click();const open=page.locator(".envelope-drawer");await open.getByLabel("Title",{exact:true}).waitFor();return open;}
 async function signingAnswers({set},{consented=true}={}){
  const token="fictional-signing-token";set(`GET /api/sign/${token}`,{branding:{name:"Northstar Studio",color:"#2563eb",logo:null},id:"e1",title:"Fictional agreement",state:"sent",expiresAt:"2026-12-31T00:00:00Z",recipient:{id:"r1",name:"Avery Morgan",email:"avery@client.test",consented},fields:[{id:"f1",documentId:"d1",recipientId:"r1",type:"text",page:0,x:10,y:10,width:100,height:20,required:false}],documents:[{id:"d1",name:"a.pdf",sha256:"0",size:1,geometry:[{x:0,y:0,width:600,height:800}]}]});
- set(`GET /api/sign/${token}/document`,{error:"Fictional document."},{status:503});return token;
+ set(`GET /api/sign/${token}/document`,null,{file:await pdf()});return token;
 }
 async function signingPage(f,options){const token=await signingAnswers(f,options);await f.page.goto(`${origin}/sign/${token}`);await f.page.getByRole("heading",{name:"Fictional agreement"}).waitFor();return token;}
 try{
@@ -222,6 +223,37 @@ await check("public signing: consent waits while a decline is unanswered",async 
  const {page,set}=f,token=await signingPage(f,{consented:false}),dialog=page.getByRole("dialog"),agree=page.getByRole("checkbox").first(),confirm=page.getByRole("button",{name:"Confirm consent"});await agree.click();assert.equal(await confirm.isEnabled(),true);
  await page.getByRole("button",{name:"Decline to sign"}).click();await dialog.getByLabel("Reason").fill("Fictional reason");set(`POST /api/sign/${token}/decline`,"offline");await dialog.getByRole("button",{name:"Confirm decline"}).click();await dialog.getByText(/your decline may have been recorded/).waitFor();
  await page.keyboard.press("Escape");await dialog.waitFor({state:"hidden"});assert.equal(await confirm.isDisabled(),true);assert.equal(await agree.isDisabled(),true);
+});
+// ---- Nobody signs a document that was never on their screen
+const documentPath=token=>`GET /api/sign/${token}/document`,signButton=page=>page.getByRole("button",{name:"Review & submit signature"});
+for(const width of [1440,390])await check(`public signing: opens once the document is on screen, and Decline is always there (${width}px)`,async f=>{
+ const {page,set}=f,token=await signingAnswers(f,{consented:false}),hold=gate(),agree=page.getByRole("checkbox").first(),field=page.locator("#value-f1");set(documentPath(token),null,{file:await pdf(),hold});set(`POST /api/sign/${token}/consent`,{consented:true});
+ await page.goto(`${origin}/sign/${token}`);await page.getByRole("heading",{name:"Fictional agreement"}).waitFor();await page.waitForTimeout(500);
+ for(const part of [agree,page.getByRole("button",{name:"Confirm consent"}),field,signButton(page)])assert.equal(await part.isDisabled(),true,"signing was open before the document");
+ await page.getByText("“a.pdf” is loading. You can continue once it is on screen.").waitFor();await page.getByText("Loading the document…").waitFor();
+ await page.getByRole("button",{name:"Decline to sign"}).click();await page.getByRole("dialog").getByRole("button",{name:"Keep reviewing"}).click();
+ hold.release();await agree.click();await page.getByRole("button",{name:"Confirm consent"}).click();await field.fill("Avery Morgan");assert.equal(await page.getByText(/is loading/).count(),0);
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await signButton(page).click();await page.getByRole("dialog",{name:"Submit your signature?"}).waitFor();
+},{width});
+await check("public signing: a document that can’t load says so and can be tried again",async f=>{
+ const {page,set}=f,token=await signingAnswers(f);set(documentPath(token),"offline");await page.goto(`${origin}/sign/${token}`);const again=page.getByRole("button",{name:"Try again"});
+ await page.getByText("“a.pdf” couldn’t be shown, so you can’t sign yet.").waitFor();assert.equal(await signButton(page).isDisabled(),true);
+ set(documentPath(token),null,{file:Buffer.from("not a document")});await again.click();await page.getByText("This document couldn’t be shown.",{exact:true}).waitFor();assert.equal(await signButton(page).isDisabled(),true);
+ set(documentPath(token),null,{file:await pdf()});await again.click();await page.locator("#value-f1:enabled").waitFor();assert.equal(await again.count(),0);assert.equal(await signButton(page).isEnabled(),true);
+});
+await check("public signing: with several documents every one has to be on screen first, and nothing typed is lost",async f=>{
+ const {page,set}=f,token=await signingAnswers(f),view=[...f.answers.get(`GET /api/sign/${token}`).value.fields],text=(id,documentId,at)=>({...view[0],id,documentId,page:at});
+ const base=f.answers.get(`GET /api/sign/${token}`).value,name=page.locator("#value-f1"),place=page.locator("#value-f2"),pages=await PDFDocument.create();pages.addPage([600,800]);pages.addPage([600,800]);const file=await pages.save();
+ set(`GET /api/sign/${token}`,{...base,fields:[text("f1","d1",0),text("f2","d2",1)],documents:[base.documents[0],{...base.documents[0],id:"d2",name:"annex.pdf",geometry:[...base.documents[0].geometry,...base.documents[0].geometry]}]});
+ let annex="held",release;const answer=new Promise(resolve=>{release=resolve;});await f.context.route(`**/api/sign/${token}/document?file=d2`,async route=>{if(annex==="held")await answer;if(annex==="failing")return route.fulfill({status:503,json:{error:"Fictional busy server."}});await route.fulfill({contentType:"application/pdf",body:Buffer.from(file)});});
+ await page.goto(`${origin}/sign/${token}`);await name.fill("Avery Morgan");assert.equal(await place.isDisabled(),true);assert.equal(await signButton(page).isDisabled(),true);await page.getByText("Open every document before you sign. Still to open:").waitFor();
+ await page.getByRole("button",{name:"Open the document to fill this in"}).click();await page.getByText("“annex.pdf” is loading. You can continue once it is on screen.").waitFor();assert.equal(await page.getByLabel("PDF page 2").count(),1);assert.equal(await place.isDisabled(),true);assert.equal(await signButton(page).isDisabled(),true);
+ annex="failing";release();await page.getByText("“annex.pdf” couldn’t be shown, so you can’t sign yet. What you filled in is still here.").waitFor();assert.equal(await page.locator(".pdf-canvas").isVisible(),false,"another document stays on screen under this name");assert.equal(await name.inputValue(),"Avery Morgan");assert.equal(await name.isEnabled(),true);
+ annex="ready";await page.getByRole("button",{name:"Try again"}).click();await place.fill("Harbour");assert.equal(await signButton(page).isEnabled(),true);
+ // Once shown, another page that is slow or fails no longer closes anything.
+ annex="failing";await page.getByRole("combobox",{name:"Review page"}).click();await page.getByRole("option",{name:"Page 1"}).click();await page.getByText("Fictional busy server.").waitFor();
+ for(const part of [name,place,signButton(page)])assert.equal(await part.isEnabled(),true,"a document that was shown locked the page again");assert.equal(await place.inputValue(),"Harbour");
+ await signButton(page).click();await page.getByRole("dialog",{name:"Submit your signature?"}).waitFor();
 });
 await check("public signing: leaving asks once something is filled in, and not after signing",async f=>{
  const {page,set}=f,token=await signingPage(f),field=page.locator("#value-f1"),asked=[];page.on("dialog",box=>{asked.push([box.type(),box.message()]);void box.dismiss();});
