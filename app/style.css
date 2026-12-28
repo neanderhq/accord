@@ -761,7 +761,9 @@ input[type=file]::file-selector-button:hover{background:var(--muted)}
 .team-invitations-notice:has(p,label,button,[role=alert]){padding:12px 24px;border-bottom:1px solid var(--shell-border)}
 .team-invitations-notice .copied-link{width:100%}
 .copied-link:empty{display:none}
-.copied-link{display:grid;gap:8px;font-size:14px}
+.copied-link{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0;font-size:14px}
+.copied-link label{white-space:normal;line-height:1.4}
+.form-stack>:has(>.copied-link){grid-template-columns:minmax(0,1fr)}
 @media(max-width:720px){.team-toolbar{flex-direction:column;align-items:stretch}.team-toolbar-actions{justify-content:space-between}.team-table{display:block;overflow-x:auto}}
 
 /* Email delivery banner across the top of the workspace */

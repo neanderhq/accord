@@ -57,7 +57,7 @@ export async function navigationFixture(browser,origin,{role="admin",width=1440,
     const {reminderDays,retentionDays}=request.postDataJSON();state.schedules=[...(state.schedules??[]),request.postDataJSON()];if(state.failSchedule)return json(route,{error:"Fictional schedule failure."},503);
     item.lifecycle={reminder_days:3,retention_at:null,...item.lifecycle,...(reminderDays===undefined?{}:{reminder_days:reminderDays}),...(retentionDays===undefined?{}:{retention_at:new Date(Date.now()+retentionDays*86400000).toISOString()})};return json(route,{saved:true});
    }
-   Object.assign(item,action==="archive"?{archived_at:now}:action==="restore"?{archived_at:null}:{deleted_at:now});return json(route,{});
+   const dates=action==="archive"?{archived_at:now}:action==="restore"?{archived_at:null,deleted_at:null}:{deleted_at:now};Object.assign(item,dates,{lifecycle:{reminder_days:3,retention_at:null,...item.lifecycle,...dates}});return json(route,{});
   }
   state.blocked.push(`${method} ${path}`);return json(route,{error:"Non-fixture request blocked."},418);
  });
@@ -83,6 +83,8 @@ function pass(name){checks.push(name);console.log(`PASS ${name}`);}
 try{
  const f=await fixture(),{page,state}=f;
  const boot=gate();state.gates.set("/api/workspace",boot);
+ // Held from the start, since a release build loads linked pages ahead of the click.
+ const slow=gate();state.gates.set("/api/team",slow);state.gates.set("route:/team",slow);
  await page.goto(`${origin}/envelopes`,{waitUntil:"domcontentloaded"});await page.locator(".workspace-loading").waitFor();
  // The logo stays until the workspace is known; the shell never shows placeholder names or counts.
  await page.waitForTimeout(500);assert.equal(await page.locator(".workspace-loading").count(),1);assert.equal(await page.locator(".app-sidebar").count(),0);
@@ -90,7 +92,6 @@ try{
  state.maxActive=0;boot.release();state.gates.delete("/api/workspace");await f.waitReady();
  pass("initial document load shows the Accord star until workspace bootstrap finishes");
  await f.remember();const initial=await f.identity(),documentCount=state.documents;
- const slow=gate();state.gates.set("/api/team",slow);state.gates.set("route:/team",slow);
  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("link",{name:"Team",exact:true}).click();
  // The highlight answers the click while the route itself is still held back.
  await page.locator('.app-sidebar nav a[aria-label="Team"][aria-current="page"]').waitFor();assert.equal(await page.locator('.app-sidebar [aria-current="page"]').count(),1);assert.ok(page.url().endsWith("/envelopes"));
