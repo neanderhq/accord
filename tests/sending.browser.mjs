@@ -20,7 +20,37 @@ const at=(box,x,y)=>[box.x+box.width*x,box.y+box.height*y];
 const two=(values={})=>envelope("Fixture agreement",{recipients:[person("Avery Morgan"),person("Jordan Lee",2)],fields:[],...values});
 const toFields=async({show})=>{const drawer=await show();await cont(drawer);await drawn(drawer);return drawer;};
 
+/** Nothing sticks out of its card or the window. A shortened name keeps its full text at hand. */
+const fits=async(page,where)=>assert.deepEqual(await page.evaluate(()=>{
+ const wrong=[],top=[...document.querySelectorAll("[role=dialog],[role=alertdialog]")].at(-1)??document.body;
+ for(const el of top.querySelectorAll("*")){
+  const box=el.getBoundingClientRect(),css=getComputedStyle(el);if(box.width<2||box.height<2||css.visibility==="hidden"||el.closest(".sr-only,svg,.place-layer,canvas"))continue;
+  const scroller=el.parentElement.closest(".place-jump,.place-people");if(!scroller&&(box.right>innerWidth+1||box.left<-1))wrong.push(`${el.tagName}.${String(el.className).split(" ").slice(-2).join(" ")} leaves the window`);
+  const card=el.parentElement.closest("li,button,section,dd,h2,p,[data-slot=card]")?.getBoundingClientRect();if(card&&box.right>card.right+1&&!scroller)wrong.push(`${el.tagName}.${String(el.className).split(" ").slice(-2).join(" ")} leaves its card`);
+  const says=[...el.childNodes].some(node=>node.nodeType===3&&node.textContent.trim());
+  // Buttons drawn as links have a larger press area around them, which counts as their content.
+  if(says&&!el.matches("[data-variant=link]")&&el.scrollWidth>el.clientWidth+1&&css.display!=="inline"&&!["auto","scroll"].includes(css.overflowX)&&!el.matches("input,textarea")){
+   if(css.textOverflow!=="ellipsis")wrong.push(`${el.tagName}.${String(el.className).split(" ").slice(-2).join(" ")} is cut off or spills over: ${el.textContent.slice(0,40)}`);
+   else if(!el.closest("[title]"))wrong.push(`${el.tagName}.${String(el.className).split(" ").slice(-2).join(" ")} is shortened without its full name`);
+  }
+  if(says&&css.webkitLineClamp!=="none"&&el.scrollHeight>el.clientHeight+1&&!el.closest("[title]"))wrong.push(`${el.tagName} is shortened without its full name`);
+ }
+ return [...new Set(wrong)];
+}),[],where);
+
 // Documents and people
+const longName=`Fictional_${"studio_services_agreement_".repeat(3)}2027`,longFiles=()=>["_a.pdf","_b.pdf"].map(end=>file(longName+end));
+for(const [width,dark] of [[1440,false],[1440,true],[390,false],[390,true],[320,false]])await check(`long file names without spaces stay in their place in every step (${width}px, ${dark?"dark":"light"})`,async({page,state,show})=>{
+ const look=async name=>{await page.waitForTimeout(250);if(process.env.SHOTS)await page.screenshot({path:`${process.env.SHOTS}/long-${width}${dark?"-dark":""}-${name}.png`});await fits(page,name);};
+ const drawer=await show();await look("1-files");
+ state.answers.set("POST documents",{status:400,body:{error:`“${longName}.pdf” is damaged or not a PDF. Open it on your computer, save it as a new PDF and upload that.`,code:"PDF_INVALID"}});
+ await page.locator("#pdf-upload").setInputFiles(upload(`${longName}.pdf`));await drawer.getByText(/is damaged or not a PDF/).waitFor();await look("1-refused");
+ await button(drawer,`Remove ${longName}_a.pdf`).click();const ask=page.getByRole("alertdialog");await ask.waitFor();await look("1-remove");await ask.getByRole("button",{name:/^Keep/}).click();await ask.waitFor({state:"detached"});
+ await cont(drawer);await drawn(drawer);await drawer.getByText(`Still needs a field: ${longName}_b.pdf`).waitFor();await look("2-place");
+ await cont(drawer);await look("2-missing");await layer(drawer,2).scrollIntoViewIfNeeded();await look("2-second");
+ if(await drawer.locator("[data-tool=signature][aria-pressed=true]").count()===0)await drawer.locator("[data-tool=signature]").click();await layer(drawer,2).click({position:{x:90,y:90}});await cont(drawer);await drawer.locator(".draft-summary").waitFor();await look("3-review");
+ await button(drawer,"Send").click();await drawer.getByRole("heading",{name:"Ready for signing"}).waitFor();await look("4-sent");await button(drawer,"Envelope details").click();await drawer.locator(".envelope-steps").waitFor();await look("5-details");
+},()=>({width,dark,touch:width<500,list:[(()=>{const documents=longFiles(),one=envelope(longName,{documents,fields:[]});one.fields=[signature(one)];return one;})()]}));
 await check("one draft comes from the first file, takes its name and is sent once, through every step and problem",async({page,state,envelopes,create})=>{
  const drawer=await create();
  assert.equal(await drawer.locator("[data-slot=dialog-title]").textContent(),"Send for signature");assert.equal(await button(drawer,"More for this draft").count(),0);

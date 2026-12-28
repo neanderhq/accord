@@ -178,7 +178,7 @@ export function DraftFields({draft,placing,onPlacing,onFields,say}:{draft:Envelo
       </section>}
     </aside>
     <div ref={desk} className="place-desk">
-      {documents.length>1&&<nav className="place-jump" aria-label="Documents">{documents.map(file=><button key={file.id} type="button" onClick={()=>document.getElementById(`draft-document-${file.id}`)?.scrollIntoView({block:"start",behavior:matchMedia("(prefers-reduced-motion:reduce)").matches?"auto":"smooth"})}>{file.name}</button>)}</nav>}
+      {documents.length>1&&<nav className="place-jump" aria-label="Documents">{documents.map(file=><button key={file.id} type="button" title={file.name} onClick={()=>document.getElementById(`draft-document-${file.id}`)?.scrollIntoView({block:"start",behavior:matchMedia("(prefers-reduced-motion:reduce)").matches?"auto":"smooth"})}>{file.name}</button>)}</nav>}
       {documents.map(file=><DocumentPages key={file.id} id={`draft-document-${file.id}`} name={file.name} url={`/api/envelopes/${draft.id}/documents?file=${file.id}`} geometry={file.geometry}>{page=><div className="place-layer" data-place={layerId(file.id,page)} onClick={event=>{if(tool)place(tool,event.currentTarget,event.clientX,event.clientY);else if(event.target===event.currentTarget&&!held.current)onPlacing({selected:""});}}>
         {fields.filter(field=>field.documentId===file.id&&field.page===page).map(field=>{
           const index=recipients.findIndex(other=>other.id===field.recipientId),{label,icon:Icon}=fieldKinds[field.type],{left,top,width,height}=placeOnPage(field,file.geometry[page]),open=field.id===placing.selected;

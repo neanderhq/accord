@@ -27,7 +27,7 @@ export function CloseEnvelope({busy,onDismiss}:{busy:boolean;onDismiss:()=>void}
 /** One row: the name, then whatever belongs beside it. */
 export function EnvelopeTopBar({title,description,busy=false,onDismiss,children,actions}:{title:string;description:string;busy?:boolean;onDismiss?:()=>void;children?:ReactNode;actions?:ReactNode}) {
   return <header className="draft-heading">
-    {onDismiss?<DialogTitle>{title}</DialogTitle>:<h1>{title}</h1>}
+    {onDismiss?<DialogTitle title={title}>{title}</DialogTitle>:<h1 title={title}>{title}</h1>}
     {onDismiss?<DialogDescription className="sr-only">{description}</DialogDescription>:<p className="sr-only">{description}</p>}
     {children}
     <div className="draft-heading-actions">{actions}{onDismiss&&<CloseEnvelope busy={busy} onDismiss={onDismiss}/>}</div>
