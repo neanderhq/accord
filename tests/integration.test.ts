@@ -1,6 +1,7 @@
 import { before, after, test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, randomUUID, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { PDFDocument, degrees, PDFName } from "pdf-lib";
 import { Client, type QueryResult } from "pg";
 import { getPool, transaction } from "../server/db";
@@ -1175,6 +1176,42 @@ test("DOCX upload checks authorization and the draft version before conversion",
  const current=await workflow.getEnvelope(owner,draft.id);
  assert.equal(current.version,draft.version);
  assert.equal(current.documents.length,0);
+});
+
+test("a PDF with form boxes keeps the uploaded file beside the prepared one, through a template, signing and backup",async()=>{
+ const uploaded=readFileSync(new URL("fixtures/pdf/macos-form.pdf",import.meta.url)),name="Order form.pdf";
+ const draft=await makeDraft("parallel",false,sender(),{name,bytes:uploaded}),[document,plain]=draft.e.documents;
+ assert.equal(document.converter,"pdf-page-copy-v1+marks");assert.equal(document.converted,true);assert.equal(plain.converted,false);
+ const stored=async(id:string)=>(await getPool().query("SELECT s.name,s.bytes,s.sha256,s.converted_sha256,d.original,d.signing,d.sha256 AS document_sha256 FROM source_files s JOIN documents d ON d.id=s.document_id WHERE d.id=$1",[id])).rows[0];
+ const kept=await stored(document.id);
+ assert.deepEqual(kept.bytes,uploaded);assert.equal(kept.sha256,hash(uploaded));assert.equal(kept.name,name);
+ assert.deepEqual(kept.original,kept.signing);assert.equal(kept.document_sha256,hash(kept.signing));assert.equal(kept.converted_sha256,kept.document_sha256);
+ const added=draft.e.events.find(event=>event.event==="document_added"&&(event.data as {id:string}).id===document.id)!;
+ assert.equal((added.data as {uploadedSha256:string}).uploadedSha256,hash(uploaded));
+ const template=await f.saveTemplate(sender(),{envelopeId:draft.e.id,name:`Synthetic form ${randomUUID()}`,roles:draft.rs.map(r=>({recipientId:r.id,name:r.name}))});
+ const used=await f.useTemplate(sender(),{templateId:template.id,title:`Synthetic form use ${randomUUID()}`,assignments:draft.rs.map(r=>({roleId:r.id,name:r.name,email:r.email}))});
+ const copied=used.documents.find(d=>d.name===name)!;assert.equal(copied.converter,document.converter);assert.deepEqual((await stored(copied.id)).bytes,uploaded);
+ await workflow.sendEnvelope(sender(),draft.e.id,{version:draft.e.version,confirmed:true,expiresInDays:7});
+ const links=await workflow.verificationLinks(sender(),draft.e.id);
+ for(const r of draft.rs){
+  const access={token:links.links.find(l=>l.email===r.email)!.path.split("/").at(-1)!,ua:"Synthetic signer"};
+  await workflow.signingView(access);await workflow.consent(access);
+  await workflow.submit(access,{idempotencyKey:randomUUID(),values:Object.fromEntries(draft.fields.filter(v=>v.recipientId===r.id).map(v=>[v.id,v.type==="date"?"2026-11-16":r.name]))});
+ }
+ const done=await workflow.getEnvelope(sender(),draft.e.id),output=done.outputs.find(o=>o.document_id===document.id)!;
+ const signed=await PDFDocument.load((await workflow.senderDocument(sender(),draft.e.id,output.id,true)).bytes);
+ assert.ok(!signed.catalog.has(PDFName.of("AcroForm")));assert.ok(!signed.getPage(0).node.has(PDFName.of("Annots")));
+});
+
+test("accents, & and apostrophes in a file name reach the signed document; unsafe names are refused by name",async()=>{
+ const owner=sender(),name="Müller & Co's contract.pdf",{e,fields}=await makeDraft("parallel",false,owner,{name,bytes:portrait});
+ assert.equal(e.documents[0].name,name);
+ await workflow.sendEnvelope(owner,e.id,{version:e.version,confirmed:true,expiresInDays:7});
+ const links=await workflow.verificationLinks(owner,e.id);
+ for(const r of e.recipients){const a={token:links.links.find(l=>l.email===r.email)!.path.split("/").at(-1)!,ua:"Synthetic signer"};assert.equal((await workflow.signingView(a)).documents[0].name,name);await workflow.consent(a);await workflow.submit(a,{idempotencyKey:randomUUID(),values:Object.fromEntries(fields.filter(v=>v.recipientId===r.id).map(v=>[v.id,v.type==="date"?"2026-11-16":r.name]))});}
+ const done=await workflow.getEnvelope(owner,e.id);assert.ok(done.outputs.some(o=>o.name==="Müller & Co's contract-signed.pdf"));
+ const draft=await workflow.createEnvelope(owner,"Synthetic file names");
+ for(const [bad,shown] of [["../up.pdf",/“..□up\.pdf” has \/ in its name/],["notes.txt",/“notes\.txt” is not a PDF or DOCX file/]] as const)await assert.rejects(workflow.uploadDocument(owner,draft.id,draft.version,bad,portrait),(error:Error)=>shown.test(error.message));
 });
 
 test("STEP 2 features: contact import, reusable template, real DOCX conversion, drawing and all six field types",async()=>{

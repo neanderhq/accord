@@ -716,13 +716,13 @@ test("PDF parser preserves immutable bytes, portrait/landscape, crop origins and
  for(const rotation of [0,90,180,270]){const p=await PDFDocument.create(),page=p.addPage([800,600]);page.setCropBox(30,40,700,500);page.setRotation(degrees(rotation));const bytes=Buffer.from(await p.save()),copy=Buffer.from(bytes),meta=await inspectPdf(bytes);assert.deepEqual(meta.geometry,[{x:30,y:40,width:700,height:500,rotation}]);assert.equal(meta.sha256,hash(bytes));assert.equal(meta.size,bytes.length);assert.deepEqual(bytes,copy);}
  assert.equal((await inspectPdf(await syntheticPdf("Portrait"))).geometry[0].width,595.28);assert.equal((await inspectPdf(await syntheticPdf("Landscape",true))).geometry[0].width,792);
 });
-test("reject malformed, oversized, out-of-media crop and action-bearing PDFs, including direct nested dictionaries",async()=>{
+test("use the visible part of a page like viewers do; reject malformed, oversized, empty and action-bearing PDFs, including direct nested dictionaries",async()=>{
  await assert.rejects(inspectPdf(Buffer.from("not a PDF")),{code:"PDF_INVALID"});await assert.rejects(inspectPdf(Buffer.alloc(MAX_BYTES+1)),{code:"PDF_INVALID"});
- const p=await PDFDocument.create(),page=p.addPage([600,800]);page.setCropBox(-10,0,600,800);await assert.rejects(inspectPdf(await p.save()),{code:"PDF_INVALID"});
+ const p=await PDFDocument.create(),page=p.addPage([600,800]);page.setCropBox(-10,0,600,800);assert.deepEqual((await inspectPdf(await p.save())).geometry,[{x:0,y:0,width:590,height:800,rotation:0}]);page.setCropBox(700,0,600,800);await assert.rejects(inspectPdf(await p.save()),{code:"PDF_INVALID"});
  page.setCropBox(0,0,600,800);p.catalog.set(PDFName.of("Names"),p.context.obj({Nested:{JS:PDFString.of("alert(1)")}}));await assert.rejects(inspectPdf(await p.save()),{code:"PDF_INVALID"});
 });
-test("reject annotated PDFs, too many pages and custom units",async()=>{
- const p=await PDFDocument.create(),page=p.addPage([600,800]);page.node.set(PDFName.of("Annots"),p.context.obj([{Subtype:"Text"}]));await assert.rejects(inspectPdf(await p.save()),{code:"PDF_INVALID"});page.node.delete(PDFName.of("Annots"));page.node.set(PDFName.of("UserUnit"),p.context.obj(2));await assert.rejects(inspectPdf(await p.save()),{code:"PDF_INVALID"});
+test("reject too many pages and custom units",async()=>{
+ const p=await PDFDocument.create(),page=p.addPage([600,800]);page.node.set(PDFName.of("UserUnit"),p.context.obj(2));await assert.rejects(inspectPdf(await p.save()),{code:"PDF_INVALID"});
  const many=await PDFDocument.create();for(let i=0;i<51;i++)many.addPage();await assert.rejects(inspectPdf(await many.save()),{code:"PDF_INVALID"});
 });
 test("text transforms stay inside canonical rectangles and follow rotated display width",()=>{
@@ -748,7 +748,7 @@ test("flatten removes only empty annotation arrays and preserves real annotation
   assert.equal(pdf.getPage(0).getRotation().angle,rotation);
   const annotations=pdf.getPage(1).node.lookup(PDFName.of("Annots"),PDFArray);
   assert.equal(annotations.size(),1);assert.ok(annotations.toString().includes("Preserve this annotation"));
-  assert.deepEqual(original,copy);await assert.rejects(inspectPdf(out),{code:"PDF_INVALID"});
+  assert.deepEqual(original,copy);
  }
 });
 test("bounded HTTP reader rejects excess bytes even without content-length",async()=>{

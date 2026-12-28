@@ -26,7 +26,7 @@ The goal is company signing on Neander. [Operations](docs/operations.md) describ
 
 ## Document conversion limits
 
-PDF uploads preserve the supplied presentation. DOCX is converted to A4 PDF with basic paragraphs/headings, table grids and column widths, horizontal cell spans, list text and explicit page breaks.
+PDF uploads preserve the supplied presentation. Web, mail and page links stay; form entries and comments become part of the page, and the uploaded file is kept beside that copy. PDFs with a password, scripts, actions that start by themselves, embedded files, XFA forms or an existing digital signature are refused. DOCX is converted to A4 PDF with basic paragraphs/headings, table grids and column widths, horizontal cell spans, list text and explicit page breaks.
 
 DOCX does **not** reproduce images/charts/shapes/text boxes; headers/footers/footnotes; bold/italic/underline, fonts, sizes or colours; paragraph alignment/custom indentation; row-merged cells; multiple columns/comments; clickable links (text only); or exact pagination apart from explicit breaks. Use a PDF exported from Word when presentation must be preserved.
 

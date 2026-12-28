@@ -2,6 +2,20 @@ import { z } from "zod";
 import { isDrawing,parseDrawing } from "./drawing";
 import { displayedBox,tooLong } from "./field-text";
 export const DOCX_NOTICE="DOCX is converted to A4 PDF pages. Kept: paragraphs, headings, bulleted and numbered lists, tables (borders, column widths, cells merged across columns), explicit page breaks and Western European characters. Not reproduced: images, headers, footers, footnotes, bold/italic/underline, fonts, sizes, colours, alignment, cells merged down rows (shown as separate cells), text boxes, shapes, charts, comments, multiple columns, clickable links (link text is kept) and exact Word pagination. Documents with other scripts (for example Greek, Cyrillic, Arabic or Asian) or unresolved tracked deletions are refused. Review every converted page before placing fields or sending; for an exact layout, upload a PDF exported from Word.";
+// How an uploaded PDF was prepared is kept with the document, as "pdf-page-copy-v1+marks+notes+links".
+export const PDF_COPY="pdf-page-copy-v1";
+export const fromDocx=(document:{converted?:boolean;converter?:string})=>!!document.converted&&!document.converter?.startsWith(PDF_COPY);
+/** What the sender should know about a prepared PDF, or null when nothing visible or useful changed. */
+export function pdfNotice(converter=""){
+  const [copy,...parts]=converter.split("+");
+  if(copy!==PDF_COPY)return null;
+  const sentences=[
+    parts.includes("notes")?"Form entries and comments are now part of the page, as the preview shows; the text inside pop-up notes was left out."
+      :parts.includes("marks")?"Form entries and comments are now part of the page, as the preview shows.":"",
+    parts.includes("links")?"Web, mail and page links still work; other kinds of links were switched off.":"",
+  ].filter(Boolean);
+  return sentences.join(" ")||null;
+}
 export const terminal = ["completed", "declined", "expired", "voided"];
 export const fieldTypes = ["signature", "initials", "name", "date", "text", "checkbox"] as const;
 export type Geometry = { x: number; y: number; width: number; height: number; rotation: number };
