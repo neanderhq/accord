@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import Link from "./workspace-link";
 import { api, ErrorNotice } from "./app-kit";
 import { useSavingGuard } from "./navigation-guard";
+import { deliveryText } from "@/lib/delivery-text";
 import { counted } from "@/lib/utils";
 import { Button } from "./ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
@@ -23,14 +24,6 @@ type Batch = {
 };
 
 const keyName = "accord.bulk.confirmation";
-export const deliveryLabel: Record<string,string> = {
-  pending: "Queued", processing: "Sending", provider_accepted: "Accepted by provider",
-  not_configured: "Provider not configured", disabled: "Dispatch disabled", qa_blocked: "Synthetic address",
-  retry: "Retry scheduled", waiting: "Waiting for earlier signer", uncertain: "Delivery uncertain",
-  failed: "Delivery failed", cancelled: "Delivery cancelled",
-};
-export function deliveryText(status: string) { return deliveryLabel[status] ?? status; }
-
 function confirmationKey(fingerprint: string) {
   try {
     const stored = JSON.parse(sessionStorage.getItem(keyName) ?? "null");

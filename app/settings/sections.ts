@@ -1,8 +1,8 @@
 export const settingsSections=[
  {id:"contacts",title:"Contacts",description:"Manage saved recipients and import your contacts.",adminOnly:false},
- {id:"branding",title:"Branding",description:"Set your workspace brand and document retention period.",adminOnly:true},
- {id:"email-jobs",title:"Email & jobs",description:"Check delivery setup and scheduler status.",adminOnly:true},
- {id:"delivery-log",title:"Delivery log",description:"Review mail and webhook deliveries and retry eligible attempts.",adminOnly:true},
+ {id:"branding",title:"Branding",description:"Set your logo, color and how long envelopes stay in the list.",adminOnly:true},
+ {id:"email-jobs",title:"Email & jobs",description:"See whether email is on, and what to do while it is off.",adminOnly:true},
+ {id:"delivery-log",title:"Delivery log",description:"See what was sent to whom, and what didn’t arrive.",adminOnly:true},
  {id:"webhook",title:"Webhook endpoint",description:"Send workspace events to your HTTPS endpoint.",adminOnly:true},
  {id:"templates",title:"Reusable templates",description:"Reuse document templates, share them and manage template sending.",adminOnly:false},
 ] as const;
@@ -11,12 +11,7 @@ export function settingsHref(section:SettingsSectionId){return `/settings/${sect
 export function canAccessSettingsSection(section:SettingsSectionId,role:string){
  return ["admin","sender","read-only"].includes(role)&&(!settingsSections.find(item=>item.id===section)!.adminOnly||role==="admin");
 }
-export type StoredSettings={brand_name:string;brand_color:string;logo:string|null;retention_days:number;webhook_url:string|null};
 export type BrandingSettings={brandName:string;brandColor:string;logo:string|null;retentionDays:number};
-export function brandingSettingsPayload(current:StoredSettings,branding:BrandingSettings){
- // The API replaces all five settings together. Keep the other page's values.
- return {...branding,webhookUrl:current.webhook_url};
-}
-export function webhookSettingsPayload(current:StoredSettings,webhook:{url:string;secret:string}){
- return {brandName:current.brand_name,brandColor:current.brand_color,logo:current.logo,retentionDays:current.retention_days,webhookUrl:webhook.url||null,...(webhook.secret?{webhookSecret:webhook.secret}:{})};
-}
+// Each page sends only its own settings. The others stay as they are.
+export function brandingSettingsPayload({brandName,brandColor,logo,retentionDays}:BrandingSettings){return {brandName,brandColor,logo,retentionDays};}
+export function webhookSettingsPayload(webhook:{url:string;secret:string}){return {webhookUrl:webhook.url||null,...(webhook.secret?{webhookSecret:webhook.secret}:{})};}
