@@ -14,3 +14,6 @@ export function checkFileName(value:string):{name:string;problem?:undefined}|{na
   if(name.length>MAX_FILE_NAME)return {problem:`\u201c${shown}\u2026\u201d has a name longer than ${MAX_FILE_NAME} characters. Shorten it and upload it again.`};
   return {name};
 }
+
+/** The name of an envelope that nobody has named yet. */
+export function titleFromFile(name:string){return name.replace(/\.[a-z]+$/i,"").replace(/[_\s]+/g," ").trim()||name;}

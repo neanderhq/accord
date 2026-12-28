@@ -311,7 +311,7 @@ await scenario("D4", "Template reuse twice and DOCX upload notice", async () => 
     await Promise.all([page.waitForURL(/\/envelopes\//), page.getByRole("button", { name: "Create envelope" }).click()]);
     const id = new URL(page.url()).pathname.split("/").pop();
     created.push(id);
-    await expectText(page, "Documents & details");
+    await expectText(page, "Documents and people");
     await page.goto(`${BASE_URL}/settings/templates`);
   }
   state.spare = created[1];
@@ -357,17 +357,20 @@ await scenario("D8", "Webhook URL and failed delivery log", async () => {
   await expectText(page, "Webhook");
 });
 
-await scenario("D9", "Draft archive refusal, sender deletion refusal, admin soft delete", async () => {
+await scenario("D9", "Draft archive refusal, sender deletes an own draft, only an admin restores it", async () => {
   const page = await pageOf(sender);
   const spare = await requestJson(page, `/api/envelopes/${state.spare}`);
   const envelope = spare.body;
   await page.goto(`${BASE_URL}/envelopes/${envelope.id}`);
-  await expectText(page, "Documents & details");
+  await expectText(page, "Documents and people");
   if (await page.getByRole("button", { name: "Archive", exact: true }).count()) throw new Error("Archive action unexpectedly visible on a draft");
   const archive = await send(page, "POST", "/api/manage/lifecycle", { envelopeId: envelope.id, action: "archive" });
   if (archive.status !== 409) throw new Error(`Draft archive unexpectedly returned ${archive.status}`);
-  const senderRefusal = await send(page, "POST", "/api/manage/lifecycle", { envelopeId: envelope.id, action: "delete", reason: "Sender should not be allowed" });
-  if (senderRefusal.status < 400) throw new Error("Sender deletion unexpectedly succeeded");
+  const senderDelete = await send(page, "POST", "/api/manage/lifecycle", { envelopeId: envelope.id, action: "delete" });
+  if (senderDelete.status !== 200) throw new Error(`Sender could not delete an own draft: ${senderDelete.body?.error}`);
+  const senderRestore = await send(page, "POST", "/api/manage/lifecycle", { envelopeId: envelope.id, action: "restore" });
+  if (senderRestore.status < 400) throw new Error("Sender restore unexpectedly succeeded");
+  await mustSend(await pageOf(admin), "POST", "/api/manage/lifecycle", { envelopeId: envelope.id, action: "restore" });
   const adminResult = await send(await pageOf(admin), "POST", "/api/manage/lifecycle", { envelopeId: envelope.id, action: "delete", reason: "QA cleanup of spare draft" });
   if (adminResult.status !== 200) throw new Error(`Admin deletion failed: ${adminResult.body?.error}`);
 });
@@ -661,7 +664,7 @@ await scenario("M4", "At 375 CSS pixels dashboard, composer and settings fit", a
   const oversized = [];
   for (const [id, url, ready] of [
     ["mobile-dashboard", "/", page => page.getByRole("heading", {name:"Overview",exact:true}).waitFor()],
-    ["mobile-composer", "/envelopes/"+draft.id, page => page.waitForFunction(() => document.querySelector(".pdf-frame canvas")?.width > 500 && !document.querySelector(".pdf-loading"))],
+    ["mobile-composer", "/envelopes/"+draft.id, async page => { await page.getByRole("button", {name:"Continue",exact:true}).click(); await page.locator(".place-desk .document-page[data-drawn]").first().waitFor(); }],
     ["mobile-settings", "/settings", page => page.locator(".contacts-panel").waitFor()],
   ]) {
     await page.goto(BASE_URL+url);
@@ -692,23 +695,22 @@ await scenario("K1", "Phone menu opens, traps focus and restores trigger on Esca
   await nav.getByRole("button", {name:"Close", exact:true}).click({timeout:5000});
   await nav.waitFor({state:"hidden"});
 });
-await scenario("K2", "Composer review traps focus and restores the trigger on Escape", async () => {
+await scenario("K2", "A draft's dialog traps focus and restores its menu button on Escape", async () => {
   const page = sender.page;
   const draft = await envelopeByTitle(sender, "QA walkthrough spare draft 1");
   await page.goto(BASE_URL+"/envelopes/"+draft.id);
-  await page.getByRole("button", {name:"Review", exact:true}).click();
-  const trigger = page.getByRole("button", {name:"Review & freeze for signing"});
-  await trigger.focus();
+  await page.getByRole("button", {name:"More for this draft"}).focus();
   await page.keyboard.press("Enter");
-  const dialog = page.getByRole("dialog", {name:"Freeze this envelope for signing?"});
+  await page.getByRole("menuitem", {name:"Delete draft"}).click();
+  const dialog = page.getByRole("dialog", {name:"Delete this draft?"});
   await dialog.waitFor();
   for (let i=0; i<6; i++) {
     await page.keyboard.press("Tab");
-    if (!await dialog.evaluate(element => element.contains(document.activeElement))) throw new Error("Tab focus escaped the review dialog");
+    if (!await dialog.evaluate(element => element.contains(document.activeElement))) throw new Error("Tab focus escaped the dialog");
   }
   await page.keyboard.press("Escape");
   await dialog.waitFor({state:"hidden"});
-  await page.waitForFunction(() => document.activeElement?.textContent?.includes("Review & freeze for signing"));
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "More for this draft");
 });
 await scenario("K3", "The signing page leads to the first missing field and offers Finish only at the end", async () => {
   const page = sender.page;

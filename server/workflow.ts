@@ -7,13 +7,13 @@ import { transaction } from "./db";
 import { fail, AppError } from "./errors";
 import { hash, newToken, verifier, verifyCode } from "./crypto";
 import { preparePdf, flatten } from "./pdf";
-import { checkFileName } from "../lib/file-name";
-import { draftInput, fieldInside, terminal, CONSENT_STATEMENT, CONSENT_TEXT, isTodaySomewhere, validateValues, valuesInput, type Field, type Geometry } from "../lib/model";
+import { checkFileName, titleFromFile } from "../lib/file-name";
+import { draftInput, recipientInput, fieldInside, terminal, CONSENT_STATEMENT, CONSENT_TEXT, isTodaySomewhere, validateValues, valuesInput, type Field, type Geometry } from "../lib/model";
 import type { ReissueCodeRequirement } from "../lib/ui-types";
 
 export type Principal = { userId: string; companyId: string; ip?: string; ua?: string };
 export type Access = { token: string; code?: string; ip?: string; ua?: string };
-type Envelope = { id:string;company_id:string;owner_id:string;title:string;state:string;version:number;routing:string;fields:Field[];expires_at:Date|null;folder:string;tags:string[];reason:string|null };
+type Envelope = { id:string;company_id:string;owner_id:string;title:string;state:string;version:number;routing:string;fields:Field[];expires_at:Date|null;folder:string;tags:string[];reason:string|null;note:string;document_order:string[] };
 type Recipient = { id:string;envelope_id:string;name:string;email:string;routing_order:number;status:string;access_verifier:string|null;attempts:number;consent_at:Date|null;values:Record<string,string|boolean>;submission_key:string|null;submission_hash:string|null };
 const id = (v: string) => z.uuid().parse(v);
 export async function member(c: PoolClient, p: Principal, write=false, lock=true) {
@@ -47,7 +47,7 @@ export async function envelope(c:PoolClient,p:Principal,envelopeId:string,write=
   }
   await expire(c,e,p); return e;
 }
-function draft(e:Envelope,version:number) { if(e.state!=="draft") fail(409,"FROZEN","Sent envelopes are frozen. Void the envelope to stop signing."); if(e.version!==version) fail(409,"VERSION_CONFLICT","This envelope changed. Reload it before saving."); }
+function draft(e:Envelope,version:number) { if(e.state!=="draft") fail(409,"FROZEN","This envelope was sent, so it can’t be changed. Void it to stop signing."); if(e.version!==version) fail(409,"VERSION_CONFLICT","This envelope was changed somewhere else. Reload the page to see it."); }
 async function reissueCodeRequirements(c:PoolClient,e:Envelope) {
   // The predecessor's assignments and the creation audit are immutable.
   const {rows}=await c.query<ReissueCodeRequirement>(`
@@ -84,17 +84,21 @@ export async function getEnvelopeActivity(p:Principal,envelopeId:string,before:s
     return activityPage(c,e.id,before===null?null:z.guid().parse(before));
   });
 }
+// The sender's order. Files added since, and envelopes from before the order was kept, go by age.
+export const documentOrder="array_position((SELECT o.document_order FROM envelopes o WHERE o.id=documents.envelope_id),documents.id),created_at,id";
+const outputOrder="created_at,array_position((SELECT o.document_order FROM envelopes o WHERE o.id=outputs.envelope_id),outputs.document_id),id";
 const isOpen=(state:string)=>["sent","viewed","part-signed"].includes(state);
 export async function details(c:PoolClient,e:Envelope) {
-  const docs=(await c.query("SELECT id,name,sha256,size,geometry,EXISTS(SELECT 1 FROM source_files s WHERE s.document_id=documents.id) AS converted,coalesce((SELECT converter FROM source_files s WHERE s.document_id=documents.id),'') AS converter FROM documents WHERE envelope_id=$1 ORDER BY created_at,id",[e.id])).rows;
+  const docs=(await c.query("SELECT id,name,sha256,size,geometry,EXISTS(SELECT 1 FROM source_files s WHERE s.document_id=documents.id) AS converted,coalesce((SELECT converter FROM source_files s WHERE s.document_id=documents.id),'') AS converter FROM documents WHERE envelope_id=$1 ORDER BY "+documentOrder,[e.id])).rows;
   const rs=(await c.query("SELECT id,name,email,routing_order,status,consent_at,signed_at,access_verifier IS NOT NULL AS has_access_code FROM recipients WHERE envelope_id=$1 ORDER BY routing_order,id",[e.id])).rows;
   if(isOpen(e.state))for(const problem of await mailProblems(c,e.company_id,e.id))Object.assign(rs.find(r=>r.id===problem.recipient_id)??{},{mail_problem:problem.status});
   const activity=await activityPage(c,e.id);
-  const outs=(await c.query("SELECT id,document_id,name,kind,sha256,size FROM outputs WHERE envelope_id=$1 ORDER BY created_at,id",[e.id])).rows;
+  const outs=(await c.query("SELECT id,document_id,name,kind,sha256,size FROM outputs WHERE envelope_id=$1 ORDER BY "+outputOrder,[e.id])).rows;
   const deliveries=(await c.query("SELECT id,kind,status,attempts,last_error,created_at FROM outbox WHERE envelope_id=$1 ORDER BY created_at",[e.id])).rows;
   const lifecycle=(await c.query("SELECT * FROM envelope_lifecycle WHERE envelope_id=$1",[e.id])).rows[0]??null;
   const requirements=e.state==="draft"&&lifecycle?.predecessor_id?await reissueCodeRequirements(c,e):[];
-  return {...e,lifecycle,documents:docs,recipients:rs,...activity,outputs:outs,deliveries,
+  const copy=(await c.query("SELECT email FROM completion_copies WHERE envelope_id=$1",[e.id])).rows[0];
+  return {...e,lifecycle,copy_email:copy?.email??null,documents:docs,recipients:rs,...activity,outputs:outs,deliveries,
     ...(requirements.length?{reissueCodeRequirements:requirements}:{})};
 }
 export const envelopeReadFilter = `e.company_id=$1
@@ -118,17 +122,21 @@ export async function workspace(p:Principal) {return transaction(async c=>{
   const user=(await c.query('SELECT name,email FROM "user" WHERE id=$1',[p.userId])).rows[0];
   return {company,role:m.role,userId:p.userId,user,envelopes,verificationOnly:!mailConfigured(),developmentLinks:process.env.NODE_ENV!=="production"&&process.env.DEV_VERIFICATION_LINKS==="1"};
 });}
-export async function createEnvelope(p:Principal,title:string) {return transaction(async c=>{await member(c,p,true);const e=(await c.query("INSERT INTO envelopes(company_id,owner_id,title) VALUES($1,$2,$3) RETURNING *",[p.companyId,p.userId,z.string().trim().min(1).max(160).parse(title)])).rows[0];await audit(c,e,p,"draft_created");return details(c,e);});}
+async function insertEnvelope(c:PoolClient,p:Principal,title:string) {
+  const e=(await c.query("INSERT INTO envelopes(company_id,owner_id,title) VALUES($1,$2,$3) RETURNING *",[p.companyId,p.userId,title])).rows[0] as Envelope;
+  await audit(c,e,p,"draft_created");return e;
+}
+export async function createEnvelope(p:Principal,title:string) {return transaction(async c=>{await member(c,p,true);return details(c,await insertEnvelope(c,p,z.string().trim().min(1).max(160).parse(title)));});}
 export async function getEnvelope(p:Principal,envelopeId:string) {return transaction(async c=>details(c,await envelope(c,p,envelopeId)));}
-export async function uploadDocument(p:Principal,envelopeId:string,version:number,fileName:string,bytes:Buffer) {
+/** Reads and prepares a file. `allowed` runs before a Word file is converted, which takes a while. */
+async function readUpload(fileName:string,bytes:Buffer,allowed:()=>Promise<void>) {
   const checked=checkFileName(fileName);
   if(checked.problem!==undefined)fail(400,"FILE_INVALID",checked.problem);
   let name=checked.name;
   let source:Buffer|null=null;
   let converter="";
   if(name.toLowerCase().endsWith(".docx")){
-    // Release the database locks during conversion and recheck eligibility before storing the PDF.
-    await transaction(async c=>{draft(await envelope(c,p,envelopeId,true),version);});
+    await allowed();
     source=Buffer.from(bytes);
     const converted=await convertDocx(source);bytes=converted.bytes;converter=converted.converter;
   } else if(!name.toLowerCase().endsWith(".pdf")) fail(400,"PDF_ONLY",`“${name}” is not a PDF or DOCX file.`);
@@ -136,35 +144,75 @@ export async function uploadDocument(p:Principal,envelopeId:string,version:numbe
   const meta=await preparePdf(bytes,sourceName);
   // Like a converted DOCX, a prepared PDF is stored beside the file that was uploaded.
   if(meta.converter&&!source){source=bytes;converter=meta.converter;}
-  bytes=meta.bytes;
-  return transaction(async c=>{const e=await envelope(c,p,envelopeId,true);draft(e,version);
-    const total=(await c.query("SELECT count(*)::int AS n,coalesce(sum(size),0)::int AS bytes FROM documents WHERE envelope_id=$1",[e.id])).rows[0];
-    if(total.n>=10 || total.bytes+bytes.length>32*1024*1024) fail(400,"DOCUMENT_LIMIT","An envelope supports up to 10 PDFs and 32 MB total.");
-    const d=(await c.query("INSERT INTO documents(envelope_id,name,original,signing,sha256,size,geometry) VALUES($1,$2,$3,$3,$4,$5,$6) RETURNING id",[e.id,name,bytes,meta.sha256,meta.size,JSON.stringify(meta.geometry)])).rows[0];
-    if(source)await c.query("INSERT INTO source_files(document_id,name,bytes,sha256,converted_sha256,converter) VALUES($1,$2,$3,$4,$5,$6)",[d.id,sourceName,source,hash(source),meta.sha256,converter]);
-    await c.query("UPDATE envelopes SET version=version+1 WHERE id=$1",[e.id]);await audit(c,e,p,"document_added",{id:d.id,sha256:meta.sha256,size:meta.size,...(source?{uploadedSha256:hash(source)}:{})});e.version++;return details(c,e);
-  });
+  return {name,sourceName,source,converter,meta};
+}
+async function addDocument(c:PoolClient,p:Principal,e:Envelope,{name,sourceName,source,converter,meta}:Awaited<ReturnType<typeof readUpload>>) {
+  const total=(await c.query("SELECT count(*)::int AS n,coalesce(sum(size),0)::int AS bytes FROM documents WHERE envelope_id=$1",[e.id])).rows[0];
+  if(total.n>=10 || total.bytes+meta.bytes.length>32*1024*1024) fail(400,"DOCUMENT_LIMIT","An envelope supports up to 10 PDFs and 32 MB total.");
+  const d=(await c.query("INSERT INTO documents(envelope_id,name,original,signing,sha256,size,geometry) VALUES($1,$2,$3,$3,$4,$5,$6) RETURNING id",[e.id,name,meta.bytes,meta.sha256,meta.size,JSON.stringify(meta.geometry)])).rows[0];
+  if(source)await c.query("INSERT INTO source_files(document_id,name,bytes,sha256,converted_sha256,converter) VALUES($1,$2,$3,$4,$5,$6)",[d.id,sourceName,source,hash(source),meta.sha256,converter]);
+  await c.query("UPDATE envelopes SET version=version+1 WHERE id=$1",[e.id]);await audit(c,e,p,"document_added",{id:d.id,sha256:meta.sha256,size:meta.size,...(source?{uploadedSha256:hash(source)}:{})});e.version++;return details(c,e);
+}
+export async function uploadDocument(p:Principal,envelopeId:string,version:number,fileName:string,bytes:Buffer) {
+  // The locks are released during conversion, so check again before storing the PDF.
+  const file=await readUpload(fileName,bytes,()=>transaction(async c=>{draft(await envelope(c,p,envelopeId,true),version);}));
+  return transaction(async c=>{const e=await envelope(c,p,envelopeId,true);draft(e,version);return addDocument(c,p,e,file);});
+}
+/** A new draft and its first file, together: a file that is refused leaves no empty draft behind. */
+export async function createFromDocument(p:Principal,fileName:string,bytes:Buffer) {
+  await transaction(async c=>{await member(c,p,true);});
+  const file=await readUpload(fileName,bytes,async()=>{});
+  return transaction(async c=>{await member(c,p,true);return addDocument(c,p,await insertEnvelope(c,p,titleFromFile(file.name)),file);});
 }
 async function validateDraft(c:PoolClient,e:Envelope,fields:Field[],recipients:{id:string;order:number}[],sending=false) {
   const docs=(await c.query("SELECT id,geometry FROM documents WHERE envelope_id=$1",[e.id])).rows as {id:string;geometry:Geometry[]}[];
-  if(sending && (!docs.length || !recipients.length)) fail(400,"INCOMPLETE","Add at least one PDF and one recipient.");
+  if(sending && (!docs.length || !recipients.length)) fail(400,"INCOMPLETE","Add at least one file and one person.");
   if(new Set(recipients.map(r=>r.id)).size!==recipients.length || new Set(fields.map(f=>f.id)).size!==fields.length) fail(400,"DUPLICATE_ID","Recipient and field identifiers must be unique.");
-  if(e.routing==="sequential" && new Set(recipients.map(r=>r.order)).size!==recipients.length) fail(400,"ROUTING_INVALID","Sequential recipients need unique signing positions.");
+  if(e.routing==="sequential" && new Set(recipients.map(r=>r.order)).size!==recipients.length) fail(400,"ROUTING_INVALID","People who sign one after another each need their own place in the order.");
   for(const f of fields) {
     const doc=docs.find(d=>d.id===f.documentId), page=doc?.geometry[f.page];
-    if(!page || !recipients.some(r=>r.id===f.recipientId) || !fieldInside(f,page)) fail(400,"FIELD_INVALID","Every field must fit its PDF page and belong to a recipient in this envelope.");
+    if(!page || !recipients.some(r=>r.id===f.recipientId) || !fieldInside(f,page)) fail(400,"FIELD_INVALID","Every field must fit its page and belong to a person in this envelope.");
   }
-  if(sending && (recipients.some(r=>!fields.some(f=>f.recipientId===r.id&&f.required&&f.type==="signature")) || docs.some(d=>!fields.some(f=>f.documentId===d.id)))) fail(400,"FIELDS_REQUIRED","Place a required signature for every recipient and at least one field on every document.");
+  if(sending && (recipients.some(r=>!fields.some(f=>f.recipientId===r.id&&f.required&&f.type==="signature")) || docs.some(d=>!fields.some(f=>f.documentId===d.id)))) fail(400,"FIELDS_REQUIRED","Place a signature for every person and at least one field on every file.");
 }
 export async function saveDraft(p:Principal,envelopeId:string,input:unknown) {const v=draftInput.parse(input);return transaction(async c=>{
   const e=await envelope(c,p,envelopeId,true);draft(e,v.version);e.routing=v.routing;
   await validateDraft(c,e,v.fields,v.recipients);
   const previous=(await c.query("SELECT id,access_verifier FROM recipients WHERE envelope_id=$1",[e.id])).rows;
   await c.query("DELETE FROM recipients WHERE envelope_id=$1",[e.id]);
-  for(const r of v.recipients) await c.query("INSERT INTO recipients(id,envelope_id,name,email,routing_order,access_verifier) VALUES($1,$2,$3,$4,$5,$6)",[r.id,e.id,r.name,r.email.toLowerCase(),r.order,r.accessCode ? verifier(r.accessCode) : previous.find(p=>p.id===r.id)?.access_verifier??null]);
-  await c.query("UPDATE envelopes SET title=$2,routing=$3,folder=$4,tags=$5,fields=$6,version=version+1 WHERE id=$1",[e.id,v.title,v.routing,v.folder,JSON.stringify(v.tags),JSON.stringify(v.fields)]);
-  Object.assign(e,{title:v.title,routing:v.routing,folder:v.folder,tags:v.tags,fields:v.fields,version:e.version+1});await audit(c,e,p,"draft_saved",{version:e.version});return details(c,e);
+  // No code leaves the one that is set; null takes it away.
+  for(const r of v.recipients) await c.query("INSERT INTO recipients(id,envelope_id,name,email,routing_order,access_verifier) VALUES($1,$2,$3,$4,$5,$6)",[r.id,e.id,r.name,r.email.toLowerCase(),r.order,r.accessCode ? verifier(r.accessCode) : r.accessCode===null ? null : previous.find(p=>p.id===r.id)?.access_verifier??null]);
+  const note=v.note??e.note,order=v.documentOrder??e.document_order;
+  if(v.documentOrder){
+    const kept=(await c.query<{id:string}>("SELECT id FROM documents WHERE envelope_id=$1",[e.id])).rows.map(d=>d.id);
+    if(new Set(order).size!==order.length||order.length!==kept.length||order.some(d=>!kept.includes(d)))fail(400,"DOCUMENTS_INVALID","Reload the envelope: its files changed.");
+  }
+  if(v.reminderDays!==undefined)await c.query("INSERT INTO envelope_lifecycle(envelope_id,reminder_days) VALUES($1,$2) ON CONFLICT(envelope_id) DO UPDATE SET reminder_days=excluded.reminder_days",[e.id,v.reminderDays]);
+  if(v.copyEmail!==undefined)await saveCopyEmail(c,e,p,v.copyEmail||null);
+  await c.query("UPDATE envelopes SET title=$2,routing=$3,folder=$4,tags=$5,fields=$6,note=$7,document_order=$8,version=version+1 WHERE id=$1",[e.id,v.title,v.routing,v.folder,JSON.stringify(v.tags),JSON.stringify(v.fields),note,order]);
+  Object.assign(e,{title:v.title,routing:v.routing,folder:v.folder,tags:v.tags,fields:v.fields,note,document_order:order,version:e.version+1});await audit(c,e,p,"draft_saved",{version:e.version});return details(c,e);
 });}
+/** Takes a file, and the fields on it, out of a draft. The file itself is deleted. */
+export async function removeDocument(p:Principal,envelopeId:string,input:unknown) {const v=z.object({version:z.number().int().positive(),documentId:z.uuid()}).parse(input);return transaction(async c=>{
+  const e=await envelope(c,p,envelopeId,true);draft(e,v.version);
+  const d=(await c.query("SELECT id,name,sha256 FROM documents WHERE id=$1 AND envelope_id=$2",[v.documentId,e.id])).rows[0];
+  if(!d) fail(404,"NOT_FOUND","File not found.");
+  const used=(await c.query("SELECT name FROM templates WHERE source_envelope_id=$1 AND snapshot->'documents' ? $2 LIMIT 1",[e.id,d.id])).rows[0];
+  if(used) fail(409,"DOCUMENT_IN_TEMPLATE",`The template “${used.name}” uses “${d.name}”, so it stays in this draft. Start a new envelope to send without it.`);
+  await c.query("DELETE FROM source_files WHERE document_id=$1",[d.id]);
+  await c.query("DELETE FROM documents WHERE id=$1",[d.id]);
+  e.fields=e.fields.filter(f=>f.documentId!==d.id);e.document_order=e.document_order.filter(o=>o!==d.id);
+  await c.query("UPDATE envelopes SET fields=$2,document_order=$3,version=version+1 WHERE id=$1",[e.id,JSON.stringify(e.fields),e.document_order]);
+  await audit(c,e,p,"document_removed",{id:d.id,sha256:d.sha256});e.version++;return details(c,e);
+});}
+/** Who else gets the signed files. The address can change only while the envelope is a draft. */
+export async function saveCopyEmail(c:PoolClient,e:Envelope,p:Principal,email:string|null) {
+  const old=(await c.query("SELECT email FROM completion_copies WHERE envelope_id=$1",[e.id])).rows[0]?.email??null;
+  if(old===email)return;
+  if(email)await c.query("INSERT INTO completion_copies(envelope_id,email) VALUES($1,$2) ON CONFLICT (envelope_id) DO UPDATE SET email=excluded.email",[e.id,email]);
+  else await c.query("DELETE FROM completion_copies WHERE envelope_id=$1",[e.id]);
+  await audit(c,e,p,email?"completion_copy_configured":"completion_copy_removed");
+}
 const reissueCodeDecision=z.object({
   originalRecipientId:z.uuid(),
   recipientId:z.uuid().nullable(),
@@ -210,6 +258,7 @@ export async function sendEnvelope(p:Principal,envelopeId:string,input:unknown) 
   return transaction(async c=>{
     const e=await envelope(c,p,envelopeId,true);
     draft(e,v.version);
+    if((await c.query("SELECT 1 FROM envelope_lifecycle WHERE envelope_id=$1 AND deleted_at IS NOT NULL",[e.id])).rowCount) fail(409,"DELETED","This draft was deleted. Restore it before sending.");
     return freezeDraft(c,p,e,v.expiresInDays,{decisions:v.reissueCodeDecisions,removalReason:v.reissueCodeRemovalReason});
   });
 }
@@ -218,7 +267,11 @@ export async function freezeDraft(c:PoolClient,p:Principal,e:Envelope,expiresInD
 }={}) {
   const {verifiedSignerToken,decisions=[],removalReason}=options;
   const rs=(await c.query("SELECT * FROM recipients WHERE envelope_id=$1",[e.id])).rows as Recipient[];
+    const unreachable=rs.find(r=>!recipientInput.shape.name.safeParse(r.name).success||!recipientInput.shape.email.safeParse(r.email).success);
+    if(unreachable) fail(400,"RECIPIENT_INVALID",`Enter a name and a full email address for ${unreachable.name||unreachable.email||"every person"}.`);
     if(process.env.NODE_ENV!=="production" && rs.some(r=>!r.email.endsWith(".test"))) fail(400,"SYNTHETIC_ONLY","Only synthetic .test recipients are allowed in verification mode.");
+    const copy=(await c.query("SELECT email FROM completion_copies WHERE envelope_id=$1",[e.id])).rows[0]?.email;
+    if(copy&&!recipientInput.shape.email.safeParse(copy).success) fail(400,"COPY_EMAIL_INVALID","Enter a full email address for the signed copy.");
     await validateDraft(c,e,e.fields,rs.map(r=>({id:r.id,order:r.routing_order})),true);
     await enforceReissueCodes(c,p,e,rs,decisions,removalReason);
     await c.query("UPDATE envelopes SET state='sent',sent_at=clock_timestamp(),expires_at=clock_timestamp()+$2*interval '1 day',version=version+1 WHERE id=$1",[e.id,expiresInDays]);
@@ -237,7 +290,7 @@ export async function freezeDraft(c:PoolClient,p:Principal,e:Envelope,expiresInD
     const dispatch=mailConfigured();
     for(const r of rs) await c.query("INSERT INTO outbox(envelope_id,recipient_id,kind,event_key,payload) VALUES($1,$2,'signature_request',$3,$4)",[e.id,r.id,`send:${e.id}:${r.id}`,JSON.stringify({email:r.email,mode:dispatch?"email":"verification_only",dispatch})]);
     await audit(c,e,p,dispatch?"sent":"sent_verification_only",{routing:e.routing,version:e.version+1,dispatch});
-    return {id:e.id,state:"sent",version:e.version+1,message:dispatch?"Frozen for signing. Signing emails are queued for delivery.":"Frozen for signing. Verification outbox created; no email sent."};
+    return {id:e.id,state:"sent",version:e.version+1,message:dispatch?"Sent. Signing emails are on their way.":"Ready for signing. No email was sent."};
 }
 export async function voidEnvelope(p:Principal,envelopeId:string,input:unknown) {const v=z.object({version:z.number().int(),reason:z.string().trim().min(3).max(500)}).parse(input);return transaction(async c=>{
   const e=await envelope(c,p,envelopeId,true);if(e.version!==v.version) fail(409,"VERSION_CONFLICT","Reload the envelope before voiding.");if(terminal.includes(e.state)||e.state==="draft") fail(409,"TERMINAL","Only active sent envelopes can be voided.");
@@ -360,7 +413,8 @@ export async function signingView(a:Access) {return signing(a,async(c,e,r)=>{
   const source=(await c.query("SELECT coalesce(nullif(s.brand_name,''),c.name) AS name,s.brand_color AS color,s.logo FROM companies c LEFT JOIN company_settings s ON s.company_id=c.id WHERE c.id=$1",[e.company_id])).rows[0]??{name:e.title,color:"#2563eb",logo:null};
   // Dates on the page follow this clock, not the signer's device.
   const {now}=(await c.query("SELECT clock_timestamp() AS now")).rows[0];
-  return {branding:source,id:e.id,title:e.title,state:e.state,now,expiresAt:e.expires_at,recipient:{id:r.id,name:r.name,email:r.email,consented:!!r.consent_at},fields:e.fields.filter(f=>f.recipientId===r.id),documents:(await c.query("SELECT id,name,geometry FROM documents WHERE envelope_id=$1 ORDER BY created_at,id",[e.id])).rows};
+  const sender=(await c.query('SELECT name FROM "user" WHERE id=$1',[e.owner_id])).rows[0]?.name??null;
+  return {branding:source,id:e.id,title:e.title,sender,note:e.note,state:e.state,now,expiresAt:e.expires_at,recipient:{id:r.id,name:r.name,email:r.email,consented:!!r.consent_at},fields:e.fields.filter(f=>f.recipientId===r.id),documents:(await c.query("SELECT id,name,geometry FROM documents WHERE envelope_id=$1 ORDER BY "+documentOrder,[e.id])).rows};
 });}
 export async function consent(a:Access,statement?:unknown) {return signing(a,async(c,e,r)=>{
   if(!r.consent_at) {await c.query("UPDATE recipients SET consent_at=clock_timestamp() WHERE id=$1",[r.id]);await audit(c,e,{...a,userId:`recipient:${r.id}`},"consent",{textVersion:"electronic-consent-v1",text:CONSENT_TEXT,textSha256:hash(CONSENT_TEXT),typedSignature:true,...(statement===CONSENT_STATEMENT?{statement:CONSENT_STATEMENT}:{})});}return {consented:true};
@@ -468,7 +522,7 @@ async function receiptEvents(c:PoolClient,envelopeId:string,actors:string[],docu
 }
 
 async function complete(c:PoolClient,e:Envelope,p:{userId?:string;ip?:string;ua?:string}) {
-  const docs=(await c.query("SELECT * FROM documents WHERE envelope_id=$1 ORDER BY created_at,id",[e.id])).rows;
+  const docs=(await c.query("SELECT * FROM documents WHERE envelope_id=$1 ORDER BY "+documentOrder,[e.id])).rows;
   const rs=(await c.query("SELECT id,name,email,values,consent_at,signed_at FROM recipients WHERE envelope_id=$1 ORDER BY routing_order,id",[e.id])).rows;
   if(rs.some(r=>!r.consent_at||!r.signed_at)) fail(500,"INTEGRITY_FAILED","Completion requires consent and a signature from every recipient.");
   const values=Object.assign({},...rs.map(r=>r.values));const digests=[];
@@ -545,7 +599,7 @@ export async function completionView(a:Access,outputId?:string) {
     }
     if(!outputId){
       const {rows}=await c.query(`SELECT id,name,kind,sha256,size,CASE WHEN kind='receipt' THEN bytes END AS bytes FROM outputs
-        WHERE envelope_id=$1 AND ($2=false OR kind='signed_pdf') ORDER BY created_at,id`,[e.id,!!copy]);
+        WHERE envelope_id=$1 AND ($2=false OR kind='signed_pdf') ORDER BY ${outputOrder}`,[e.id,!!copy]);
       const outputs=rows.flatMap(({bytes,...output})=>{
         if(output.kind!=="receipt") return [output];
         const receipt=signerReceipt({sha256:output.sha256,bytes},e.id);

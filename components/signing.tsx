@@ -36,7 +36,7 @@ const closedAfter:Record<string,string>={
  decline:"This signing link is now closed. Your decline may have been recorded. Ask the sender to confirm.",
 };
 type Branding={name:string;color:string;logo:string|null};
-type SigningView={branding:Branding;id:string;title:string;state:string;now:string;expiresAt:string;recipient:{id:string;name:string;email:string;consented:boolean};fields:Field[];documents:DocumentView[]};
+type SigningView={branding:Branding;id:string;title:string;sender:string|null;note:string;state:string;now:string;expiresAt:string;recipient:{id:string;name:string;email:string;consented:boolean};fields:Field[];documents:DocumentView[]};
 function SigningHeader({branding}:{branding?:Branding}){return <header className="signing-header" style={branding?{borderTop:`4px solid ${branding.color ?? "var(--brand-accent)"}`}:undefined}><Link href="/" className="brand-link">{branding?.logo?<span className="brand"><img src={branding.logo} alt="" width="32" height="32"/><span>{branding.name}</span></span>:<AccordBrand name={branding?.name??"Neander E-Signatures"}/>}</Link><span className="text-sm text-muted-foreground">Review and sign on any device</span></header>;}
 const fieldNames:Record<Field["type"],string>={signature:"signature",initials:"initials",name:"name",date:"date",text:"text",checkbox:"checkbox"};
 const signingSteps=["Agree","Fill in","Finish"];
@@ -151,7 +151,7 @@ function SigningPage({view,setView,base,code,post,busy,run,error,setError,unansw
     {consented&&!declining&&<ErrorNotice error={error}/>}
    </div></section>
   </div>
-  <main className="signing-documents">{view.documents.map(d=><DocumentPages key={d.id} id={`document-${d.id}`} name={d.name} url={`${base}/document?file=${d.id}`} code={code} geometry={d.geometry} onState={value=>state(d.id,value)}>{index=>fields.filter(field=>field.documentId===d.id&&field.page===index).map(drawField)}</DocumentPages>)}</main>
+  <main className="signing-documents">{view.note&&<section className="signing-note" aria-label="Note"><b>{view.sender?`Note from ${view.sender}`:"Note"}</b><p>{view.note}</p></section>}{view.documents.map(d=><DocumentPages key={d.id} id={`document-${d.id}`} name={d.name} url={`${base}/document?file=${d.id}`} code={code} geometry={d.geometry} onState={value=>state(d.id,value)}>{index=>fields.filter(field=>field.documentId===d.id&&field.page===index).map(drawField)}</DocumentPages>)}</main>
   {!consented&&<footer className="signing-consent" aria-label="Your consent"><div ref={consentBox}>
    <div className="signing-agree"><div className="flex items-start gap-3"><Checkbox id="electronic-consent" className="mt-0.5 size-5" checked={accepted} disabled={!shown.length||busy||unanswered==="decline"} aria-describedby={nudge?"consent-nudge":undefined} onCheckedChange={value=>{setAccepted(value===true);setNudge("");}}/><Label htmlFor="electronic-consent" className="leading-5">{CONSENT_STATEMENT}</Label></div>
     <details><summary>What this means</summary><p>{CONSENT_TEXT}</p></details>

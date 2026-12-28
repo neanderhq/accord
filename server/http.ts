@@ -39,6 +39,13 @@ export async function boundedBody(req:Request,max:number) {
   return Buffer.concat(chunks);
 }
 export async function body(req:Request,max=256*1024) {try{return JSON.parse((await boundedBody(req,max)).toString());}catch(e){if(e instanceof AppError)throw e;fail(400,"JSON_INVALID","The request body is not valid JSON.");}}
+/** A PDF or Word file sent as the whole request, with its name in a header. */
+export async function uploadedFile(req:Request) {
+  let name="";try{name=decodeURIComponent(req.headers.get("x-file-name")??"upload.pdf");}catch{/* An unreadable name is refused like an empty one. */}
+  if(!uploadKind.test(req.headers.get("content-type")??"application/pdf")) fail(400,"FILE_INVALID",`“${name}” is not a PDF or DOCX file.`);
+  return {name,bytes:await boundedBody(req,8*1024*1024)};
+}
+export const uploadKind=/^application\/(pdf|vnd\.openxmlformats-officedocument\.wordprocessingml\.document)$/;
 // Browsers save under the second, exact name; the plain one is for programs that cannot read it (RFC 6266).
 const encodedName=(name:string)=>encodeURIComponent(name.toWellFormed().replace(/\p{Cc}/gu,"_")).replace(/['()*]/g,character=>`%${character.charCodeAt(0).toString(16).toUpperCase()}`);
 export function file(d:{bytes:Buffer;name:string;sha256:string;kind?:string}) {

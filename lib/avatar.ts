@@ -9,6 +9,10 @@ export const AVATAR_PALETTE = [
  {background:"#dfeef0",foreground:"#35636c"},
 ] as const;
 
+// People on one envelope: neighbours get clearly different colours.
+const order=[0,4,6,2,1,3,5,7];
+export const personColor=(index:number)=>AVATAR_PALETTE[order[index%order.length]];
+
 const segmenter=new Intl.Segmenter("en",{granularity:"grapheme"});
 const normalize=(value?:string|null)=>(value??"").normalize("NFC").trim().replace(/\s+/gu," ");
 const graphemes=(value:string)=>Array.from(segmenter.segment(value),part=>part.segment);

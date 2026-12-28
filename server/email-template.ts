@@ -45,9 +45,9 @@ export function renderEmail(v: {
   brandColor?: string | null;
   logo?: string | null;
 }) {
-  // Older encrypted jobs include the workflow URL only in the final clause.
+  // The workflow URL ends the text: after a colon, or on its own.
   // A URL elsewhere is part of the message copy, such as an envelope title.
-  const suffix = v.text.match(/:[ \t]+(https?:\/\/\S+)\s*$/);
+  const suffix = v.text.match(/(?::[ \t]+|\n\n)(https?:\/\/\S+)\s*$/);
   const url = webUrl(v.actionUrl ?? suffix?.[1]);
   const body = url && suffix?.[1] === url ? v.text.slice(0, suffix.index) : v.text;
   const title = v.subject.replace(/^(Reminder: )?(Signature requested|Completed documents|Envelope \w+): /, "");

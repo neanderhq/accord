@@ -14,6 +14,7 @@ import { syntheticPdf } from "../server/pdf";
 import * as workflow from "../server/workflow";
 import * as f from "../server/features";
 import * as automation from "../server/automation";
+import { renderEmail } from "../server/email-template";
 import { bulkConfirm, bulkHistory, bulkPreview } from "../server/template-send";
 import { changeCompletionCopy, getCompletionCopy } from "../server/completion-copy";
 import { listPublications, managePublication, publicSigningPage, redeemSigningVerification, requestSigningVerification, signingVerificationStatus } from "../server/public-signing";
@@ -1017,6 +1018,75 @@ test("geometry / foreign PDF / field ownership / duplicate identifiers / version
  await denied(workflow.saveDraft(f.owner,f.e.id,{...input,fields:[{...f.fields[0],x:-100}]}),"FIELD_INVALID");await denied(workflow.saveDraft(f.owner,f.e.id,{...input,fields:[{...f.fields[0],page:1}]}),"FIELD_INVALID");await denied(workflow.saveDraft(f.owner,f.e.id,{...input,fields:[{...f.fields[0],documentId:randomUUID()}]}),"FIELD_INVALID");await denied(workflow.saveDraft(f.owner,f.e.id,{...input,fields:[{...f.fields[0],recipientId:randomUUID()}]}),"FIELD_INVALID");
  await denied(workflow.saveDraft(f.owner,f.e.id,{...input,fields:[f.fields[0],f.fields[0]]}),"DUPLICATE_ID");await denied(workflow.saveDraft(f.owner,f.e.id,{...input,recipients:[f.rs[0],f.rs[0]]}),"DUPLICATE_ID");await denied(workflow.saveDraft(f.owner,f.e.id,{...input,recipients:f.rs.map(r=>({...r,order:1}))}),"ROUTING_INVALID");
  const noFields=await workflow.saveDraft(f.owner,f.e.id,{...input,fields:[]});await denied(workflow.sendEnvelope(f.owner,f.e.id,{version:noFields.version,confirmed:true,expiresInDays:7}),"FIELDS_REQUIRED");
+});
+const linkOf=(draft:Awaited<ReturnType<typeof makeDraft>>,recipientId:string)=>f.signingLink(draft.owner,{envelopeId:draft.e.id,recipientId});
+const templateOf=(draft:Awaited<ReturnType<typeof makeDraft>>,envelopeId:string)=>f.saveTemplate(draft.owner,{envelopeId,name:"Reusable agreement",roles:draft.rs.map((r,index)=>({recipientId:r.id,name:`Person ${index+1}`}))});
+const useOf=(draft:Awaited<ReturnType<typeof makeDraft>>,templateId:string)=>f.useTemplate(draft.owner,{templateId,title:"Copied agreement",assignments:draft.rs.map(r=>({roleId:r.id,name:r.name,email:r.email}))});
+test("a draft keeps what is typed so far, and nobody is asked to sign until each person can be reached",async()=>{
+ const f=await makeDraft("sequential",true),[first,second]=f.rs,input={title:f.e.title,routing:"sequential",fields:f.fields};
+ const codes=async()=>(await getPool().query("SELECT access_verifier FROM recipients WHERE envelope_id=$1 ORDER BY routing_order",[f.e.id])).rows.map(r=>r.access_verifier);
+ const [kept]=await codes(),plain=(r:typeof first)=>({id:r.id,name:r.name,email:r.email,order:r.order});
+ let e=await workflow.saveDraft(f.owner,f.e.id,{...input,version:f.e.version,recipients:[{...plain(first),name:""},{...plain(second),email:"jordan@"}],note:"  Please sign by Friday.\nThank you  ",reminderDays:7,copyEmail:"Records@Client.test"});
+ assert.deepEqual(e.recipients.map((r:any)=>[r.name,r.email]),[["",first.email],[second.name,"jordan@"]]);
+ assert.equal(e.note,"Please sign by Friday.\nThank you");assert.equal(e.lifecycle.reminder_days,7);assert.equal(e.copy_email,"records@client.test");assert.equal((await codes())[0],kept,"a code stays until it is replaced");
+ const send=(version:number)=>workflow.sendEnvelope(f.owner,f.e.id,{version,confirmed:true,expiresInDays:7});
+ await denied(send(e.version),"RECIPIENT_INVALID");
+ e=await workflow.saveDraft(f.owner,f.e.id,{...input,version:e.version,recipients:[{...plain(first),accessCode:null},plain(second)],copyEmail:"records@"});
+ assert.equal(e.note,"Please sign by Friday.\nThank you","left out means unchanged");assert.equal(e.lifecycle.reminder_days,7);assert.equal((await codes())[0],null,"null takes the code away");
+ await denied(send(e.version),"COPY_EMAIL_INVALID");
+ e=await workflow.saveDraft(f.owner,f.e.id,{...input,version:e.version,recipients:f.rs.map(plain),copyEmail:null});assert.equal(e.copy_email,null);
+ await denied(workflow.saveDraft(f.owner,f.e.id,{...input,version:e.version,recipients:f.rs.map(plain),note:"x".repeat(501)}).catch(error=>{throw Object.assign(error,{code:error.name});}),"ZodError");
+ await send(e.version);
+ const {url}=await linkOf(f,first.id),view=await workflow.signingView({token:url.split("/sign/")[1]});
+ assert.equal(view.sender,"Synthetic sender");assert.equal(view.note,"Please sign by Friday.\nThank you");
+ const {payload}=(await getPool().query("SELECT payload FROM delivery_jobs WHERE recipient_id=$1",[first.id])).rows[0],mail=automation.unseal(payload);
+ assert.equal(mail.subject,`Signature requested: ${f.e.title}`);assert.match(mail.text,/^Synthetic sender asks you to sign /);assert.match(mail.text,/Note from Synthetic sender:\nPlease sign by Friday\.\nThank you\n\nhttp/);const shown=renderEmail({kind:"signing_request",...mail}).text;assert.equal(shown.split(url).length,2,"the link is shown once");assert.match(shown,/Thank you\n\nReview and sign: http/);
+ assert.equal((await workflow.getEnvelope(f.owner,f.e.id)).lifecycle.reminder_days,7,"sending keeps the reminder that was chosen");
+ await assert.rejects(getPool().query("UPDATE envelopes SET note='Something else' WHERE id=$1",[f.e.id]),/frozen/);
+});
+test("files of a draft can be put in order and removed, and a sent envelope keeps every file",async()=>{
+ const f=await makeDraft("parallel"),[a,b]=f.e.documents.map((d:any)=>d.id),extra=await workflow.uploadDocument(f.owner,f.e.id,f.e.version,"Price list.docx",await realDocx("Fictional prices")),added=extra.documents.at(-1).id;
+ const recipients=f.rs.map(r=>({id:r.id,name:r.name,email:r.email,order:r.order})),input={title:f.e.title,routing:"parallel",recipients,fields:f.fields};
+ assert.deepEqual(extra.documents.map((d:any)=>d.id),[a,b,added]);
+ for(const documents of [[a,b],[a,b,b],[a,b,randomUUID()]])await denied(workflow.saveDraft(f.owner,f.e.id,{...input,version:extra.version,documentOrder:documents}),"DOCUMENTS_INVALID");
+ let e=await workflow.saveDraft(f.owner,f.e.id,{...input,version:extra.version,documentOrder:[added,b,a]});assert.deepEqual(e.documents.map((d:any)=>d.id),[added,b,a]);
+ const remove=(p:Principal,documentId:string,version:number)=>workflow.removeDocument(p,f.e.id,{version,documentId});
+ await denied(remove(f.owner,added,e.version-1),"VERSION_CONFLICT");await denied(remove(f.owner,randomUUID(),e.version),"NOT_FOUND");
+ for(const key of ["a:read-only","a:other-sender","b:admin"])await assert.rejects(remove(users[key],added,e.version),(error:unknown)=>[403,404].includes((error as {status:number}).status),key);
+ e=await remove(f.owner,added,e.version);assert.deepEqual(e.documents.map((d:any)=>d.id),[b,a]);assert.equal((await getPool().query("SELECT 1 FROM source_files WHERE document_id=$1",[added])).rowCount,0);
+ const template=await templateOf(f,e.id);await denied(remove(f.owner,a,e.version),"DOCUMENT_IN_TEMPLATE");
+ const copy=await useOf(f,template.id);assert.deepEqual(copy.documents.map((d:any)=>d.sha256),e.documents.map((d:any)=>d.sha256),"a copy keeps the order");
+ const without=await workflow.removeDocument(f.owner,copy.id,{version:copy.version,documentId:copy.documents[0].id});
+ assert.equal(without.documents.length,1);assert.ok(without.fields.length&&without.fields.every((v:Field)=>v.documentId===without.documents[0].id),"its fields go with it");
+ const removed=(await getPool().query("SELECT data FROM audit_events WHERE envelope_id=$1 AND event='document_removed'",[copy.id])).rows;assert.equal(removed.length,1);assert.equal(removed[0].data.sha256,copy.documents[0].sha256);
+ await workflow.sendEnvelope(f.owner,e.id,{version:e.version,confirmed:true,expiresInDays:7});
+ await denied(remove(f.owner,a,e.version+1),"FROZEN");
+ for(const statement of ["DELETE FROM documents WHERE envelope_id=$1","DELETE FROM source_files WHERE document_id IN (SELECT id FROM documents WHERE envelope_id=$1)","UPDATE documents SET name='Other.pdf' WHERE envelope_id=$1","UPDATE envelopes SET document_order='{}' WHERE id=$1"]){
+  const has=statement.includes("source_files")?(await getPool().query("SELECT 1 FROM source_files s JOIN documents d ON d.id=s.document_id WHERE d.envelope_id=$1",[e.id])).rowCount:1;
+  if(has)await assert.rejects(getPool().query(statement,[e.id]),/only be removed from drafts|immutable|frozen/,statement);
+ }
+ const converted=await makeDraft("parallel",false,sender(),{name:"Agreement.docx",bytes:await realDocx("Fictional agreement")});
+ await assert.rejects(getPool().query("UPDATE source_files SET name='Other.docx' WHERE document_id=$1",[converted.e.documents[0].id]),/immutable/);
+ await workflow.sendEnvelope(sender(),converted.e.id,{version:converted.e.version,confirmed:true,expiresInDays:7});
+ await assert.rejects(getPool().query("DELETE FROM source_files WHERE document_id=$1",[converted.e.documents[0].id]),/only be removed from drafts/);
+});
+test("the first file makes the draft, and a refused file leaves nothing behind",async()=>{
+ const owner=sender(),drafts=async()=>(await getPool().query("SELECT count(*)::int AS n FROM envelopes")).rows[0].n,before=await drafts();
+ await denied(workflow.createFromDocument(users["b:read-only"],"Fictional.pdf",Buffer.from(portrait)),"READ_ONLY");
+ await denied(workflow.createFromDocument(owner,"Fictional.docx",Buffer.from("This is not a DOCX")),"DOCX_INVALID");
+ await assert.rejects(workflow.createFromDocument(owner,"Fictional.pdf",Buffer.from("This is not a PDF")));
+ assert.equal(await drafts(),before,"a refused file left an empty draft");
+ const made=await workflow.createFromDocument(owner,"Fictional price list.pdf",Buffer.from(portrait));
+ assert.equal(await drafts(),before+1);assert.equal(made.state,"draft");assert.equal(made.title,"Fictional price list");assert.deepEqual(made.documents.map((d:any)=>d.name),["Fictional price list.pdf"]);assert.deepEqual((await workflow.getEnvelope(owner,made.id)).version,made.version);
+});
+test("a sender can delete an own draft, and only an administrator sees and restores it",async()=>{
+ const draft=await makeDraft("parallel"),{id}=draft.e,remove=(p:Principal,envelopeId=id,reason?:string)=>f.lifecycle(p,{envelopeId,action:"delete",...(reason?{reason}:{})});
+ for(const key of ["a:read-only","a:other-sender","b:admin"])await assert.rejects(remove(users[key]),(error:unknown)=>[403,404].includes((error as {status:number}).status),key);
+ await remove(sender());await denied(workflow.getEnvelope(sender(),id),"NOT_FOUND");
+ const seen=await workflow.getEnvelope(admin(),id);assert.ok(seen.lifecycle.deleted_at);await denied(workflow.sendEnvelope(admin(),id,{version:seen.version,confirmed:true,expiresInDays:7}),"DELETED");
+ await f.lifecycle(admin(),{envelopeId:id,action:"restore"});assert.equal((await workflow.getEnvelope(sender(),id)).state,"draft");
+ const template=await templateOf(draft,id);assert.ok(template.id);await denied(remove(sender()),"DRAFT_IN_TEMPLATE");
+ const active=await sent("parallel");await denied(remove(sender(),active.e.id,"Fictional reason"),"ADMIN_REQUIRED");await denied(remove(admin(),active.e.id,"Fictional reason"),"VOID_FIRST");
 });
 test("code failures are durable, fifth attempt locks; link rotation revokes old tokens and only hashes persist",async()=>{
  const f=await sent("parallel",true);for(let i=0;i<5;i++)await denied(workflow.signingView({...f.access[0],code:"wrong-code"}),i===4?"CODE_LOCKED":"CODE_INVALID");await denied(workflow.signingView(f.access[0]),"CODE_LOCKED");

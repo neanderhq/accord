@@ -15,7 +15,7 @@ import { XMLParser } from "fast-xml-parser";
 import { PDFDocument, PDFDict, PDFName, PDFString, degrees, PDFArray, PDFRawStream, decodePDFRawStream } from "pdf-lib";
 import { fieldInput, recipientInput, draftInput, fieldInside, isTodaySomewhere, validateValues, valuesInput, type Field } from "../lib/model";
 import { DRAW_PREFIX, parseDrawing } from "../lib/drawing";
-import { placeOnPage,pageSize } from "../lib/page-place";
+import { areaOnPage,newFieldSize,placeOnPage,pageSize } from "../lib/page-place";
 import { answerFrom,inReadingOrder,initialsOf,openFields,typable,type Answers } from "../lib/signing";
 import { hash, verifier, verifyCode, newToken } from "../server/crypto";
 import { inspectPdf, flatten, syntheticPdf, textPlacement, MAX_BYTES } from "../server/pdf";
@@ -52,7 +52,7 @@ import DeliveryLogSettingsPage from "../app/(workspace)/settings/delivery-log/pa
 import WebhookSettingsPage from "../app/(workspace)/settings/webhook/page";
 import TemplatesSettingsPage from "../app/(workspace)/settings/templates/page";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
-import { envelopePermissions,envelopeStepError,opensEnvelopeDrawer,envelopeForStep,mergeSavedEnvelopeStep,envelopeDraftPayload,envelopeSections,envelopeSectionsFor } from "../lib/envelope-wizard";
+import { detailsProblems,draftStepOf,emptyDraft,envelopeDraftPayload,envelopePermissions,envelopeSections,envelopeSectionsFor,missingFields,namedByFile,openDraft,opensEnvelopeDrawer,sameSaved,signingTurn,unsaved } from "../lib/envelope-wizard";
 import type { EnvelopeView,RecipientView,WorkspaceView } from "../lib/ui-types";
 import { signingPdfFixture, assertPdfMatchesScreen, assertTypedPdfMatchesScreen, drawnValue, paintedPages, pdfTextItems } from "./helpers/signing-pdf";
 import { placeScript,scriptCode,scriptWidths } from "../lib/script-font";
@@ -1211,93 +1211,106 @@ test("motion uses shared eased durations and reduced motion removes animations a
  assert.equal(reduced.get("animation"),"none");assert.equal(reduced.get("transition"),"none");assert.equal(reduced.get("scroll-behavior"),"auto");
 });
 
-test("wizard steps require a title, documents, recipients and complete signing assignments in order",()=>{
- assert.equal(envelopeStepError({...drawerEnvelope,title:" "},0),"Enter an envelope title.");
- assert.equal(envelopeStepError({...drawerEnvelope,documents:[],recipients:[]},0),null);
- assert.match(envelopeStepError({...drawerEnvelope,documents:[]},1)??"",/Add at least one PDF/);
- assert.equal(envelopeStepError({...drawerEnvelope,recipients:[]},1),null);
- assert.match(envelopeStepError({...drawerEnvelope,recipients:[]},2)??"",/Add at least one recipient/);
- assert.equal(envelopeStepError(drawerEnvelope,2),null);
- assert.match(envelopeStepError(drawerEnvelope,3)??"",/required signature for every recipient/);
+test("the steps of a draft ask for files, reachable people, a name, and a signature field for everyone",()=>{
+ const messages=(envelope:EnvelopeView,test=false)=>detailsProblems(envelope,test).map(([,message])=>message);
+ assert.deepEqual(messages(drawerEnvelope),[]);
+ assert.deepEqual(detailsProblems({...emptyDraft(),recipients:[{...drawerEnvelope.recipients[0],id:"one",name:" ",email:"avery@"}]}),[["choose-files","Add at least one file."],["name-one","Enter a name."],["email-one","Enter a full email address."],["envelope-title","Enter a name for the envelope."]]);
+ const person=drawerEnvelope.recipients[0],withPerson=(change:Partial<typeof person>)=>({...drawerEnvelope,recipients:[{...person,...change}]});
+ assert.deepEqual(messages(withPerson({email:"avery@example.com"})),[]);assert.equal(messages(withPerson({email:"avery@example.com"}),true).length,1);
+ assert.deepEqual(messages(withPerson({accessCode:"12345"})),["Use 6 characters or more."]);assert.deepEqual(messages(withPerson({accessCode:""})),["Use 6 characters or more."]);
+ assert.deepEqual(messages(withPerson({accessCode:"",has_access_code:true})),[],"the code that is already set stays");assert.deepEqual(messages(withPerson({accessCode:null,has_access_code:true})),[]);
+ assert.deepEqual(messages({...drawerEnvelope,copy_email:"records@"}),["Enter a full email address."]);assert.equal(messages({...drawerEnvelope,tags:["x".repeat(31)]}).length,1);
  const signature:Field={id:"fixture-field",documentId:"fixture-document",recipientId:"fixture-recipient",type:"signature",page:0,x:20,y:20,width:180,height:40,required:true};
- const ready={...drawerEnvelope,fields:[signature]};
- assert.equal(envelopeStepError(ready,3),null);assert.equal(envelopeStepError(ready,4),null);
- assert.match(envelopeStepError({...ready,fields:[{...signature,required:false}]},3)??"",/required signature/);
- assert.match(envelopeStepError({...ready,documents:[...ready.documents,{...ready.documents[0],id:"unassigned-document"}]},3)??"",/every document/);
- for(const changed of [{x:600},{documentId:"other-document"},{recipientId:"other-recipient"},{page:1}])assert.match(envelopeStepError({...ready,fields:[{...signature,...changed}]},3)??"",/Every field must fit/);
+ const names=(fields:Field[],documents=drawerEnvelope.documents)=>{const missing=missingFields({...drawerEnvelope,documents,fields});return [missing.people.map(other=>other.name),missing.documents.map(file=>file.name)];};
+ assert.deepEqual(names([]),[["Avery Morgan"],["Fixture.pdf"]]);assert.deepEqual(names([signature]),[[],[]]);
+ assert.deepEqual(names([{...signature,required:false}]),[["Avery Morgan"],[]]);assert.deepEqual(names([{...signature,type:"date"}]),[["Avery Morgan"],[]]);
+ assert.deepEqual(names([signature],[...drawerEnvelope.documents,{...drawerEnvelope.documents[0],id:"second",name:"Second.pdf"}]),[[],["Second.pdf"]]);
+ // Addresses from before keep working.
+ assert.deepEqual((["details","recipients","fields","sharing","review"] as const).map(draftStepOf),["details","details","fields","details","review"]);
+});
+
+test("a field dropped on any page, turned or not, is stored where it was dropped and stays on the paper",()=>{
+ for(const rotation of [0,90,180,270])for(const page of [{x:0,y:0,width:612,height:792,rotation},{x:-20,y:35,width:400,height:900,rotation}]){
+  for(const place of [{left:.1,top:.2,width:.3,height:.05},{left:.62,top:.9,width:.25,height:.06}]){
+   const area=areaOnPage(place,page),shown=placeOnPage(area,page);
+   for(const key of ["left","top","width","height"] as const)assert.ok(Math.abs(shown[key]-place[key])<.0005,`${rotation} ${key}`);
+  }
+  for(const place of [{left:-3,top:-3,width:.3,height:.05},{left:5,top:5,width:.3,height:.05},{left:.5,top:.5,width:4,height:4}]){
+   const area=areaOnPage(place,page);assert.ok(area.x>=page.x&&area.y>=page.y&&area.x+area.width<=page.x+page.width+.01&&area.y+area.height<=page.y+page.height+.01,`${rotation} stays inside`);
+  }
+  for(const type of ["signature","initials","name","date","text","checkbox"] as const){const size=newFieldSize(type,page),paper=pageSize(page),area=areaOnPage({left:.2,top:.2,...size},page);assert.ok(area.width>=11.99&&area.height>=11.99);if(type==="signature")assert.ok(size.width*paper.width>size.height*paper.height,"a signature lies along the lines of the page as it is read");}
+ }
 });
 
 test("embedded editor retains owner and role gates and provides inline loading without a workspace shell",()=>{
+ const show=(envelope:EnvelopeView,workspace:WorkspaceView=drawerWorkspace)=>renderToStaticMarkup(createElement(EnvelopeEditor,{id:envelope.id,workspace,initialEnvelope:envelope,embedded:true}));
  for(const [role,owner,editable] of [["admin","another-owner",true],["sender","fixture-owner",true],["sender","another-owner",false],["read-only","fixture-owner",false]] as const){
   const workspace={...drawerWorkspace,role},envelope={...drawerEnvelope,owner_id:owner};
   assert.deepEqual(envelopePermissions(workspace,envelope),{canManage:editable,editable});
   assert.deepEqual(envelopePermissions(workspace,{...envelope,state:"sent"}),{canManage:editable,editable:false});
-  const markup=renderToStaticMarkup(createElement(EnvelopeEditor,{id:envelope.id,workspace,initialEnvelope:envelope,embedded:true}));
-  assert.equal(markup.includes("Save draft"),editable);assert.equal(markup.includes("Review &amp; freeze for signing"),editable);
-  assert.equal(markup.includes("Sharing"),editable);assert.equal(markup.includes("Reusable template"),editable);
-  assert.match(markup,/Documents &amp; details/);assert.match(markup,/Recipients &amp; routing/);assert.match(markup,/Activity · UTC/);
-  assert.doesNotMatch(markup,/app-sidebar|workspace-loading|All envelopes|app-layout/);
+  const markup=show(envelope,workspace);
+  for(const own of ["Who needs to sign?","More for this draft","Add file"])assert.equal(markup.includes(own),editable,own);
+  assert.equal(/<input(?![^>]*disabled="")[^>]*id="envelope-title"/.test(markup),editable);
+  assert.equal(markup.includes("Activity · UTC"),!editable);assert.doesNotMatch(markup,/app-sidebar|workspace-loading|All envelopes|app-layout/);
  }
  const loading=renderToStaticMarkup(createElement(EnvelopeEditor,{id:"fixture-envelope",workspace:drawerWorkspace,embedded:true}));
  assert.match(loading,/role="status" aria-busy="true"/);assert.match(loading,/sr-only">Loading envelope/);assert.doesNotMatch(loading,/workspace-loading|app-layout|app-sidebar/);
- const frozen=renderToStaticMarkup(createElement(EnvelopeEditor,{id:drawerEnvelope.id,workspace:drawerWorkspace,initialEnvelope:{...drawerEnvelope,state:"sent"},embedded:true}));
- assert.doesNotMatch(frozen,/Save draft|Review &amp; freeze for signing/);assert.match(frozen,/Reminders &amp; links|Signing &amp; evidence/);
+ const sent=show({...drawerEnvelope,state:"sent"});
+ assert.doesNotMatch(sent,/Who needs to sign|Add file|More for this draft/);assert.match(sent,/Reminders &amp; links/);assert.match(sent,/Signing &amp; evidence/);
+ // A deleted draft is not something to go on with. Only an administrator can bring it back.
+ const deleted={...drawerEnvelope,lifecycle:{deleted_at:"2026-11-28T00:00:00Z"}};
+ assert.match(show(deleted,{...drawerWorkspace,role:"admin"}),/This draft was deleted\..*Restore/);assert.doesNotMatch(show(deleted),/Restore|Who needs to sign/);
+ // Without the right to send there is no form to fill in for nothing.
+ const viewer=renderToStaticMarkup(createElement(EnvelopeEditor,{workspace:{...drawerWorkspace,role:"read-only"},embedded:true}));
+ assert.match(viewer,/Ask an administrator/);assert.doesNotMatch(viewer,/Choose files/);
 });
 
-test("a saved envelope shows one step at a time, opens at any step and keeps every section mounted",()=>{
- const full={canManage:true,editable:true},sent={canManage:true,editable:false},viewer={canManage:false,editable:false};
- assert.deepEqual(envelopeSectionsFor("draft",full),["details","recipients","fields","sharing","review"]);
- assert.deepEqual(envelopeSectionsFor("sent",sent),["details","recipients","signing","sharing"]);
- for(const state of ["completed","declined","expired","voided"])assert.deepEqual(envelopeSectionsFor(state,sent),["details","recipients","signing","sharing","lifecycle"]);
- for(const state of ["draft","sent","completed"])assert.deepEqual(envelopeSectionsFor(state,viewer),["details","recipients","signing"]);
+test("a sent envelope shows one section at a time, opens at any section and keeps every section mounted",()=>{
+ assert.deepEqual(envelopeSectionsFor("sent",true),["details","recipients","signing","sharing"]);
+ for(const state of ["completed","declined","expired","voided"])assert.deepEqual(envelopeSectionsFor(state,true),["details","recipients","signing","sharing","lifecycle"]);
+ for(const state of ["sent","completed"])assert.deepEqual(envelopeSectionsFor(state,false),["details","recipients","signing"]);
+ assert.deepEqual(envelopeSectionsFor("draft",false),["details","recipients"]);
  const render=(state:string,role:WorkspaceView["role"]="admin")=>renderToStaticMarkup(createElement(EnvelopeEditor,{id:drawerEnvelope.id,workspace:{...drawerWorkspace,role},initialEnvelope:{...drawerEnvelope,state},embedded:true}));
- for(const [state,role,sections] of [["draft","admin",envelopeSectionsFor("draft",full)],["completed","admin",envelopeSectionsFor("completed",sent)],["sent","read-only",envelopeSectionsFor("sent",viewer)]] as const){
+ for(const [state,role,sections] of [["completed","admin",envelopeSectionsFor("completed",true)],["sent","read-only",envelopeSectionsFor("sent",false)],["draft","read-only",envelopeSectionsFor("draft",false)]] as const){
   const markup=render(state,role),steps=markup.match(/<ol class="envelope-steps" aria-label="Envelope steps">(.*?)<\/ol>/)?.[1];assert.ok(steps);
   assert.deepEqual([...steps.matchAll(/<b>(.*?)<\/b>/g)].map(match=>match[1].replaceAll("&amp;","&")),sections.map(section=>envelopeSections[section]));
   assert.equal((steps.match(/aria-current="step"/g)??[]).length,1);assert.match(steps,/^<li><button type="button" aria-current="step"/);
   assert.match(markup,new RegExp(`Step </span>1(?:<!-- -->)? of (?:<!-- -->)?${sections.length}(?!\\d)`));
-  assert.match(markup,/<div><div data-slot="card"[^>]*>.{0,300}?Documents &amp; details/);assert.match(markup,/<div hidden=""><div data-slot="card"[^>]*>.{0,300}?Recipients &amp; routing/);
+  assert.match(markup,/<div><div data-slot="card"[^>]*>.{0,300}?Documents &amp; details/);assert.match(markup,/<div hidden=""><div data-slot="card"[^>]*>.{0,300}?Recipients &amp; order/);
+  assert.doesNotMatch(markup,/routing|freeze|frozen|crop box/i);
  }
- const draft=render("draft");for(const text of ["Place signing fields","Reusable template","Review your envelope","Completion copy recipient"])assert.ok(draft.includes(text),text);
+ const sent=render("sent");for(const text of ["Who has signed","Reusable template","Completion copy recipient"])assert.ok(sent.includes(text),text);
 });
 
-test("drawer uses one real dialog title with status, default Details and retained inactive Activity; wizard has no activity controls",()=>{
- const render=(creation=false)=>renderToStaticMarkup(createElement(Dialog,{open:true},createElement(EnvelopeEditor,{id:drawerEnvelope.id,workspace:drawerWorkspace,initialEnvelope:drawerEnvelope,embedded:true,creation,onDismiss:()=>{}})));
- const markup=render();
+test("drawer uses one real dialog title; a sent envelope has its status and Activity, a draft its three steps",()=>{
+ const render=(envelope?:EnvelopeView)=>renderToStaticMarkup(createElement(Dialog,{open:true},createElement(EnvelopeEditor,{id:envelope?.id,workspace:drawerWorkspace,initialEnvelope:envelope,embedded:true,onDismiss:()=>{}})));
+ const markup=render({...drawerEnvelope,state:"sent"});
  assert.equal((markup.match(/data-slot="dialog-title"/g)??[]).length,1);
  assert.match(markup,/<h2[^>]*data-slot="dialog-title"[^>]*>Fixture agreement<\/h2>/);
- assert.match(markup,/class="envelope-title-row">.*?Fixture agreement.*?status-draft/);
- assert.doesNotMatch(markup,/Envelope details|Review documents, recipients and signing activity\./);
+ assert.match(markup,/class="envelope-title-row">.*?Fixture agreement.*?status-sent/);
  assert.match(markup,/aria-selected="true"[^>]*[^<]*id="[^"]*trigger-details"/);
  assert.match(markup,/data-state="inactive"[^>]*[^<]*id="[^"]*content-activity"/);
  assert.match(markup,/Activity · UTC/);
- const wizard=render(true);
- assert.equal((wizard.match(/data-slot="dialog-title"/g)??[]).length,1);
- assert.doesNotMatch(wizard,/role="tablist"|Activity · UTC/);
- assert.match(wizard,/Envelope creation steps/);
+ for(const draft of [render(),render(drawerEnvelope)]){
+  assert.equal((draft.match(/data-slot="dialog-title"/g)??[]).length,1);assert.match(draft,/data-slot="dialog-title"[^>]*>Send for signature</);
+  assert.doesNotMatch(draft,/role="tablist"|Activity · UTC/);
+  assert.deepEqual([...draft.match(/aria-label="Steps">(.*?)<\/ol>/)![1].matchAll(/<b>(.*?)<\/b>/g)].map(match=>match[1]),["Documents and people","Place fields","Review and send"]);
+  assert.doesNotMatch(draft,/routing|freeze|crop box|\(pt\)/i);
+ }
+ // One place to add files: a drop area without any, a small tile beside them after that.
+ assert.match(render(),/Drop your files here/);assert.doesNotMatch(render(drawerEnvelope),/Drop your files here/);
 });
 
-test("unsaved notices announce their message with a decorative info icon while saved and other notices keep their own styling",()=>{
+test("notices announce their message in the shared muted style",()=>{
  assert.equal(renderToStaticMarkup(createElement(EnvelopeNotice,{notice:""})),"");
- for(const unsaved of ["Unsaved changes","Current step saved. Later steps have unsaved changes."]){
-  const markup=renderToStaticMarkup(createElement(EnvelopeNotice,{notice:{unsaved}}));
-  assert.match(markup,/<p class="notice notice-unsaved" role="status"><svg/);
-  const icon=markup.match(/<svg\b[^>]*>/)?.[0];assert.ok(icon);assert.match(icon,/aria-hidden="true"/);assert.match(icon,/class="[^"]*lucide-info/);
-  assert.ok(markup.includes(`<span>${unsaved}</span>`));
- }
- for(const notice of ["Draft saved to the database","Envelope shared.","Documents saved privately; review their fields."]){
-  const markup=renderToStaticMarkup(createElement(EnvelopeNotice,{notice}));
-  assert.match(markup,/<p class="notice" role="status">/);assert.doesNotMatch(markup,/notice-unsaved|<svg/);
- }
+ for(const notice of ["Envelope shared.","Envelope voided."])assert.equal(renderToStaticMarkup(createElement(EnvelopeNotice,{notice})),`<p class="notice" role="status">${notice}</p>`);
  const rules=new Map<string,Map<string,string>>();
  postcss.parse(readFileSync(new URL("../app/style.css",import.meta.url),"utf8")).walkRules(rule=>{const declarations=new Map<string,string>();rule.walkDecls(decl=>{declarations.set(decl.prop,decl.value);});rules.set(rule.selector,declarations);});
- const unsaved=rules.get(".envelope-feedback .notice-unsaved")!;
- assert.equal(unsaved.get("color"),"var(--foreground)");assert.equal(unsaved.get("background"),"var(--card)");
  assert.equal(rules.get(".notice")?.get("background"),"var(--muted)");
 });
 
 test("preview selectors retain accessible labels and empty-state disabling with scoped borderless four-pixel spacing",()=>{
- const render=(envelope=drawerEnvelope)=>renderToStaticMarkup(createElement(EnvelopeEditor,{id:envelope.id,workspace:drawerWorkspace,initialEnvelope:envelope,embedded:true}));
+ const render=(envelope=drawerEnvelope)=>renderToStaticMarkup(createElement(EnvelopeEditor,{id:envelope.id,workspace:{...drawerWorkspace,role:"read-only"},initialEnvelope:envelope,embedded:true}));
  const toolbar=render().match(/class="preview-surface"><div class="preview-toolbar">(.*?)<\/div>/)?.[1];
  assert.ok(toolbar);assert.equal((toolbar.match(/role="combobox"/g)??[]).length,2);
  assert.match(toolbar,/aria-label="Preview document"/);assert.match(toolbar,/aria-label="Preview page"/);
@@ -1318,14 +1331,28 @@ test("drawer links keep modified clicks and new-tab behavior while ordinary clic
 });
 
 
-test("saving earlier wizard steps retains unfinished later inputs without submitting them",()=>{
- const saved={...drawerEnvelope,recipients:[],fields:[],version:4};
- const later={...drawerEnvelope,version:5,title:"Renamed fixture",folder:"New folder",recipients:[{...drawerEnvelope.recipients[0],name:"",email:"unfinished",accessCode:"secret-code"}],fields:[{id:"new-field",documentId:"fixture-document",recipientId:"fixture-recipient",type:"signature" as const,page:0,x:900,y:20,width:180,height:40,required:true}]};
- const title=envelopeForStep(later,saved,0);assert.equal(title.title,later.title);assert.equal(title.version,5);assert.equal(title.folder,saved.folder);assert.deepEqual(title.recipients,[]);assert.deepEqual(title.fields,[]);
- const documents=envelopeForStep(later,saved,1);assert.equal(documents.folder,later.folder);assert.deepEqual(documents.recipients,[]);assert.deepEqual(documents.fields,[]);
- const merged=mergeSavedEnvelopeStep(later,{...documents,version:6},1);assert.equal(merged.version,6);assert.equal(merged.id,later.id);assert.deepEqual(merged.documents,later.documents);assert.deepEqual(merged.recipients,later.recipients);assert.deepEqual(merged.fields,later.fields);
- assert.deepEqual(envelopeDraftPayload(merged).recipients[0],{id:"fixture-recipient",name:"",email:"unfinished",order:1,accessCode:"secret-code"});
- assert.deepEqual(envelopeForStep(later,saved,2).recipients,later.recipients);assert.deepEqual(envelopeForStep(later,saved,2).fields,[]);assert.deepEqual(envelopeForStep(later,saved,3).fields,later.fields);
+test("a draft saves what can be kept, leaves the rest on the screen and sends an access code only once",()=>{
+ const person=drawerEnvelope.recipients[0],saved:EnvelopeView={...drawerEnvelope,note:"",copy_email:"records@client.test",folder:"Old",lifecycle:{reminder_days:3}};
+ assert.equal(unsaved(saved,saved),false);assert.equal(unsaved(openDraft({...saved,recipients:[]}),{...saved,recipients:[]}),false,"an empty row is not a change");
+ // Unfinished names and addresses are kept. A name, tag or copy address that can't be saved yet keeps its saved value.
+ const typing:EnvelopeView={...saved,title:" ",tags:["x".repeat(31)],copy_email:"records@",note:" Hello ",recipients:[{...person,name:"",email:"Avery@"}]},payload=envelopeDraftPayload(typing,saved);
+ assert.deepEqual([payload.title,payload.tags,payload.copyEmail,payload.note],[saved.title,[],"records@client.test","Hello"]);
+ assert.deepEqual(payload.recipients,[{id:person.id,name:"",email:"avery@",order:1}]);assert.equal(unsaved(typing,saved),true);
+ assert.equal(envelopeDraftPayload({...saved,copy_email:""},saved).copyEmail,null);
+ const code=(accessCode:string|null|undefined,before:Partial<typeof person>={})=>envelopeDraftPayload({...saved,recipients:[{...person,accessCode}]},{...saved,recipients:[{...person,...before}]}).recipients[0];
+ assert.equal(code("12345").accessCode,undefined,"too short to keep");assert.equal(code("Avery-1").accessCode,"Avery-1");
+ assert.equal("accessCode" in code("Avery-1",{accessCode:"Avery-1",has_access_code:true}),false,"already saved");
+ assert.equal(code(null,{has_access_code:true}).accessCode,null);assert.equal("accessCode" in code(null),false);assert.equal("accessCode" in code(undefined,{has_access_code:true}),false);
+ // The order of people is the order on the screen. The order of files is sent only when it changed.
+ const second={...person,id:"second",name:"Jordan Lee",email:"jordan@client.test"},files=[saved.documents[0],{...saved.documents[0],id:"other",name:"Other.pdf"}],two={...saved,documents:files,recipients:[second,person]};
+ assert.deepEqual(envelopeDraftPayload(two).recipients.map(other=>[other.id,other.order]),[["second",1],[person.id,2]]);
+ assert.equal("documentOrder" in envelopeDraftPayload(two),false);assert.deepEqual(envelopeDraftPayload({...two,documents:[...files].reverse()},two).documentOrder,["other","fixture-document"]);
+ // After a lost answer the server's version shows whether the save arrived.
+ assert.equal(sameSaved(payload,{...saved,note:"Hello",recipients:[{...person,name:"",email:"avery@"}]}),true);assert.equal(sameSaved(payload,saved),false);
+ assert.equal(namedByFile({...saved,title:"Fixture"}),true);assert.equal(namedByFile(saved),false);assert.equal(namedByFile(emptyDraft()),true);
+ const signing:EnvelopeView={...two,routing:"sequential",state:"sent",recipients:[{...person,routing_order:1},{...second,routing_order:2}]};
+ assert.equal(signingTurn(signing,signing.recipients[0]),null);assert.equal(signingTurn(signing,signing.recipients[1])?.name,"Avery Morgan");assert.equal(signingTurn({...signing,routing:"parallel"},signing.recipients[1]),null);
+ assert.equal(signingTurn({...signing,recipients:[{...signing.recipients[0],status:"signed"},signing.recipients[1]]},signing.recipients[1]),null);
 });
 
 test("native scheduling creates, keeps and retargets the one project job",async()=>{

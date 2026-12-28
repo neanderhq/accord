@@ -44,10 +44,10 @@ function envelope(
   };
 }
 
-function signature(documentId: string, recipientId: string, x = 48): Field {
+function signature(documentId: string, recipientId: string, x = 48, y = 100): Field {
   return {
     id: `${documentId}-${recipientId}-signature`, documentId, recipientId, type: "signature",
-    page: 0, x, y: 100, width: 180, height: 40, required: true,
+    page: 0, x, y, width: 180, height: 40, required: true,
   };
 }
 
@@ -72,7 +72,7 @@ export async function installGalleryFixtures(context: BrowserContext, origin: st
   const agreement = {
     ...envelope("studio-services", agreementTitle, "draft", "sam", signers, 2),
     documents: [services.record, schedule.record],
-    fields: [signature(services.record.id, signers[0].id), signature(services.record.id, signers[1].id, 298)],
+    fields: [signature(services.record.id, signers[0].id, 48, 420), signature(services.record.id, signers[1].id, 298, 420)],
   };
   const workspace: WorkspaceView = {
     company: { id: "northstar", name: "Northstar Studio" }, role: "admin", userId: "alex", user: { name: "Alex Rivera", email: "alex@accord.test" },
@@ -94,7 +94,7 @@ export async function installGalleryFixtures(context: BrowserContext, origin: st
     sha256: createHash("sha256").update(signed).digest("hex"), size: signed.length,
   };
   const signing = {
-    id: "checkout-first", title: equipmentTitle, state: "viewed", now: galleryDate, expiresAt: "2026-12-10T16:48:25.000Z",
+    id: "checkout-first", title: equipmentTitle, sender: "Alex Rivera", note: "", state: "viewed", now: galleryDate, expiresAt: "2026-12-10T16:48:25.000Z",
     branding: { name: "Neander E-Signatures", color: "#2563eb", logo: null },
     recipient: { ...signer, consented: false }, fields: [field], documents: [equipment.record],
   };

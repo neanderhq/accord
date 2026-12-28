@@ -31,11 +31,12 @@ async function check(name,run,options){
  });
  const back=()=>page.evaluate(()=>history.back());
  // Everything that could close a dialog must leave it alone until the answer arrives.
- async function staysOpen(dialog,address=page.url()){
+ async function staysOpen(dialog,{typing=false}={}){
+  const address=page.url();
   await page.keyboard.press("Escape");await page.mouse.click(4,4);await back();await page.waitForTimeout(400);
   assert.equal(await dialog.count(),1,"the form closed while its save was running");assert.equal(page.url(),address);
   for(const name of ["Close","Cancel"])for(const button of await dialog.getByRole("button",{name,exact:true}).all())assert.equal(await button.isDisabled(),true,`${name} is available while saving`);
-  for(const field of await dialog.locator("input:visible,textarea:visible,select:visible,[role=combobox]:visible").all())assert.equal(await field.isDisabled(),true,"a field can be edited while saving");
+  if(!typing)for(const field of await dialog.locator("input:visible,textarea:visible,select:visible,[role=combobox]:visible").all())assert.equal(await field.isDisabled(),true,"a field can be edited while saving");
  }
  try{await run({...f,set,answers,sent,back,staysOpen});await f.finish();passed++;console.log(`PASS ${name}`);}
  catch(error){failed.push(name);console.log(`FAIL ${name}\n     ${error.message.split("\n").slice(0,12).join(" ").slice(0,700)}`);await context.close();}

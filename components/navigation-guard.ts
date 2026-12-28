@@ -33,7 +33,8 @@ export function useDrawerNavigationGuard(allow:()=>boolean){useTraversalGuard(al
 export function useStandaloneNavigationGuard(guard:EnvelopeGuard,enabled:boolean,question="Discard unsaved changes? Your saved draft and uploaded documents will remain."){
  const latest=useRef(guard);
  useLayoutEffect(()=>{latest.current=guard;},[guard.dirty,guard.busy]);
- const allow=()=>!latest.current.busy&&(!latest.current.dirty||window.confirm(question));
+ const left=useRef(false);
+ const allow=()=>left.current||(!latest.current.busy&&(!latest.current.dirty||window.confirm(question)));
  useTraversalGuard(allow,enabled);
  useLayoutEffect(()=>{
   if(!enabled)return;
@@ -42,7 +43,12 @@ export function useStandaloneNavigationGuard(guard:EnvelopeGuard,enabled:boolean
    const anchor=(event.target as Element).closest?.("a[href]");
    if(!(anchor instanceof HTMLAnchorElement)||anchor.hasAttribute("download")||(anchor.target&&anchor.target!=="_self"))return;
    const url=new URL(anchor.href);if(url.href===location.href||url.origin!==location.origin)return;
-   if(!allow()){event.preventDefault();event.stopImmediatePropagation();}
+   const {dirty,busy,save}=latest.current;
+   // What can be saved is saved first. Only when that fails is it a question.
+   if(dirty&&!busy&&save&&!left.current){
+    event.preventDefault();event.stopImmediatePropagation();
+    void save().then(saved=>{if(saved||window.confirm(question)){left.current=true;anchor.click();left.current=false;}});
+   }else if(!allow()){event.preventDefault();event.stopImmediatePropagation();}
   };
   document.addEventListener("click",click,true);
   return()=>document.removeEventListener("click",click,true);
