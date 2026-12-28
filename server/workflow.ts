@@ -6,7 +6,7 @@ import { z } from "zod";
 import { transaction } from "./db";
 import { fail, AppError } from "./errors";
 import { hash, newToken, verifier, verifyCode } from "./crypto";
-import { inspectPdf, flatten } from "./pdf";
+import { preparePdf, flatten } from "./pdf";
 import { draftInput, fieldInside, terminal, CONSENT_TEXT, validateValues, valuesInput, type Field, type Geometry } from "../lib/model";
 import type { ReissueCodeRequirement } from "../lib/ui-types";
 
@@ -123,13 +123,16 @@ export async function uploadDocument(p:Principal,envelopeId:string,version:numbe
     const converted=await convertDocx(source);bytes=converted.bytes;converter=converted.converter;
   } else if(!name.toLowerCase().endsWith(".pdf")) fail(400,"PDF_ONLY","Upload PDF or DOCX.");
   const sourceName=name; if(source)name=name.replace(/\.docx$/i,".pdf");
-  const meta=await inspectPdf(bytes);
+  const meta=await preparePdf(bytes,sourceName);
+  // Like a converted DOCX, a prepared PDF is stored beside the file that was uploaded.
+  if(meta.converter&&!source){source=bytes;converter=meta.converter;}
+  bytes=meta.bytes;
   return transaction(async c=>{const e=await envelope(c,p,envelopeId,true);draft(e,version);
     const total=(await c.query("SELECT count(*)::int AS n,coalesce(sum(size),0)::int AS bytes FROM documents WHERE envelope_id=$1",[e.id])).rows[0];
     if(total.n>=10 || total.bytes+bytes.length>32*1024*1024) fail(400,"DOCUMENT_LIMIT","An envelope supports up to 10 PDFs and 32 MB total.");
     const d=(await c.query("INSERT INTO documents(envelope_id,name,original,signing,sha256,size,geometry) VALUES($1,$2,$3,$3,$4,$5,$6) RETURNING id",[e.id,name.replace(/[^a-zA-Z0-9 ._-]/g,"_").slice(0,120),bytes,meta.sha256,meta.size,JSON.stringify(meta.geometry)])).rows[0];
     if(source)await c.query("INSERT INTO source_files(document_id,name,bytes,sha256,converted_sha256,converter) VALUES($1,$2,$3,$4,$5,$6)",[d.id,sourceName.slice(0,120),source,hash(source),meta.sha256,converter]);
-    await c.query("UPDATE envelopes SET version=version+1 WHERE id=$1",[e.id]);await audit(c,e,p,"document_added",{id:d.id,sha256:meta.sha256,size:meta.size});e.version++;return details(c,e);
+    await c.query("UPDATE envelopes SET version=version+1 WHERE id=$1",[e.id]);await audit(c,e,p,"document_added",{id:d.id,sha256:meta.sha256,size:meta.size,...(source?{uploadedSha256:hash(source)}:{})});e.version++;return details(c,e);
   });
 }
 async function validateDraft(c:PoolClient,e:Envelope,fields:Field[],recipients:{id:string;order:number}[],sending=false) {

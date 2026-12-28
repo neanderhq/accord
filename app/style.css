@@ -798,6 +798,7 @@ input[type=file]::file-selector-button:hover{background:var(--muted)}
 .recipient-remove{width:28px;height:28px}
 .recipient-remove svg{width:16px;height:16px}
 .composer-form .document-list li{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.composer-form .document-list li>.field-help{flex-basis:100%;margin-top:0}
 .section-title-row{display:flex;align-items:center;gap:8px}
 .section-expand{width:28px;height:28px;color:var(--muted-foreground)}
 .section-expand svg{width:14px;height:14px}

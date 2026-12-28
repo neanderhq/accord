@@ -154,3 +154,19 @@ export async function pdfTextItems(bytes:Uint8Array,page=1) {
   });
  } finally {await task.destroy();}
 }
+
+/** Every page as the app's viewer paints it. */
+export async function paintedPages(bytes:Uint8Array) {
+ const {canvas,pdfjs,standardFontDataUrl}=await renderer();
+ const task=pdfjs.getDocument({data:new Uint8Array(bytes),standardFontDataUrl,verbosity:0});
+ const doc=await task.promise;
+ try {
+  const pages=[];
+  for(let index=1;index<=doc.numPages;index++) {
+   const page=await doc.getPage(index),viewport=page.getViewport({scale:1}),target=canvas.createCanvas(Math.round(viewport.width),Math.round(viewport.height)),context=target.getContext("2d");
+   await page.render({canvas:target as unknown as HTMLCanvasElement,canvasContext:context as unknown as CanvasRenderingContext2D,viewport}).promise;
+   pages.push({width:target.width,height:target.height,data:context.getImageData(0,0,target.width,target.height).data});
+  }
+  return pages;
+ } finally {await task.destroy();}
+}

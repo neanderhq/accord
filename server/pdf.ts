@@ -1,37 +1,71 @@
-import { PDFDocument, PDFName, PDFDict, PDFArray, StandardFonts, rgb, degrees } from "pdf-lib";
+import { PDFDocument, PDFName, PDFArray, StandardFonts, rgb, degrees } from "pdf-lib";
 import { isDrawing,parseDrawing } from "../lib/drawing";
 import { hash } from "./crypto";
 import { AppError } from "./errors";
 import { fitText } from "../lib/field-text";
-import type { Field, Geometry } from "../lib/model";
+import { PDF_COPY, type Field } from "../lib/model";
+import { tidyPages } from "./pdf-pages";
+import { readPdf } from "./pdf-read";
+import { fixMarks } from "./pdf-marks";
+import { PdfRefused, cleanDocument, dropUnused, packStreams, refuseUnsafe, type Refusal } from "./pdf-safety";
 export const MAX_BYTES = 8 * 1024 * 1024;
-export async function inspectPdf(bytes: Uint8Array) {
-  if (bytes.length > MAX_BYTES || bytes.length < 16 || Buffer.from(bytes.subarray(0,5)).toString() !== "%PDF-") throw new AppError(400,"PDF_INVALID","Upload a valid PDF or DOCX up to 8 MB.");
+// One sentence for each reason, so the sender knows what to do with the file.
+const refusals: Record<Refusal, (file: string) => string> = {
+  password: file => `${file} is protected with a password or locked against changes. Save a copy without the protection and upload that.`,
+  signed: file => `${file} already has a digital signature. Adding signatures here would break it, so upload the version from before it was signed.`,
+  xfa: file => `${file} is an XFA form, which only Adobe Acrobat can show. Print it to a new PDF and upload that.`,
+  script: file => `${file} contains a script. Print it to a new PDF and upload that.`,
+  action: file => `${file} contains an action that starts by itself or opens another program. Print it to a new PDF and upload that.`,
+  files: file => `${file} has other files, sound or video inside it. Save a copy without them and upload that.`,
+  size: file => `${file} is larger than 8 MB. Make it smaller or split it.`,
+  pages: file => `${file} has more than 50 pages. Split it into shorter files.`,
+  geometry: file => `${file} has a page size that can’t be used here. Print it to a new PDF and upload that.`,
+  marks: file => `${file} has a form box or comment that can’t be shown exactly as it is. Print it to a new PDF and upload that.`,
+  complex: file => `${file} has too much on its pages to check. Print it to a new PDF or split it, and upload that.`,
+  damaged: file => `${file} is damaged or not a PDF. Open it on your computer, save it as a new PDF and upload that.`,
+};
+function open(bytes: Uint8Array) {
+  const {pdf,exact,unpacker}=readPdf(bytes);
+  refuseUnsafe(pdf.context);
+  const {geometry,changed}=tidyPages(pdf,unpacker);
+  return {pdf,geometry,exact:exact && !changed};
+}
+/**
+ * Checks an uploaded PDF and returns the bytes to preview and sign. Those are the uploaded bytes
+ * unless something in the file must first become part of the page or be left out; `converter`
+ * then says what was done, and the caller keeps the uploaded file beside the prepared one.
+ */
+export async function preparePdf(bytes: Uint8Array,name?: string) {
+  const file=name?`“${name}”`:"This PDF";
   try {
-    const pdf = await PDFDocument.load(bytes, { ignoreEncryption: false, throwOnInvalidObject: true, updateMetadata: false });
-    if (pdf.isEncrypted || pdf.getPageCount() < 1 || pdf.getPageCount() > 50) throw new Error("Encrypted PDF or page limit exceeded");
-    // Reject interactive/action-bearing files. No remote document services or embedded execution.
-    const seen = new Set<unknown>();
-    function scan(obj: unknown) {
-      if(seen.has(obj)) return; seen.add(obj);
-      if(obj instanceof PDFDict) {
-        for(const key of ["JS","JavaScript","OpenAction","AA","EmbeddedFiles","XFA","Launch","RichMedia","A","AcroForm"]) if(obj.has(PDFName.of(key))) throw new Error("Interactive or embedded content is unsupported");
-        for(const [,value] of obj.entries()) scan(value);
-      } else if(obj instanceof PDFArray) for(const value of obj.asArray()) scan(value);
-    }
-    for(const [,obj] of pdf.context.enumerateIndirectObjects()) scan(obj);
-    for (const p of pdf.getPages()) { const annotations=p.node.lookupMaybe(PDFName.of("Annots"),PDFArray); if (annotations?.size()) throw new Error("Annotated PDFs must be flattened before upload"); if (p.node.has(PDFName.of("UserUnit"))) throw new Error("Custom PDF units unsupported"); }
-    for(const p of pdf.getPages()) {
-      const c=p.getCropBox(),m=p.getMediaBox();
-      if(c.x<m.x || c.y<m.y || c.x+c.width>m.x+m.width || c.y+c.height>m.y+m.height) throw new Error("Crop box must fit media box");
-    }
-    const geometry: Geometry[] = pdf.getPages().map(p => ({ ...p.getCropBox(), rotation: ((p.getRotation().angle % 360) + 360) % 360 }));
-    if (geometry.some(p => ![0,90,180,270].includes(p.rotation) || ![p.x,p.y,p.width,p.height].every(Number.isFinite) || p.width < 72 || p.height < 72 || p.width > 2000 || p.height > 2000)) throw new Error("Unsupported page geometry");
-    return { geometry, sha256: hash(bytes), size: bytes.length };
-  } catch (e) { if (e instanceof AppError) throw e; throw new AppError(400,"PDF_INVALID","PDF cannot be parsed, is encrypted, interactive, oversized, or exceeds 50 pages."); }
+    if(bytes.length>MAX_BYTES) throw new PdfRefused("size");
+    const {pdf,geometry,exact}=open(bytes);
+    const marks=await fixMarks(pdf),rest=cleanDocument(pdf);
+    if(exact && !marks.changed && !rest.changed) return {bytes:Buffer.from(bytes),geometry,sha256:hash(bytes),size:bytes.length,converter:""};
+    dropUnused(pdf.context); packStreams(pdf.context);
+    const prepared=Buffer.from(await pdf.save({updateFieldAppearances:false,addDefaultPage:false}));
+    if(prepared.length>MAX_BYTES) throw new PdfRefused("size");
+    // The prepared copy must pass the same check and must need no further change.
+    const again=open(prepared);
+    if(!again.exact) throw new PdfRefused("damaged");
+    if((await fixMarks(again.pdf)).changed || cleanDocument(again.pdf).changed || JSON.stringify(again.geometry)!==JSON.stringify(geometry)) throw new PdfRefused("marks");
+    const converter=[PDF_COPY,...(marks.marks?["marks"]:[]),...(marks.notes?["notes"]:[]),...(marks.removed||rest.removed?["links"]:[])].join("+");
+    return {bytes:prepared,geometry,sha256:hash(prepared),size:prepared.length,converter};
+  } catch(e) {
+    const reason=e instanceof PdfRefused?e.reason:e instanceof Error&&/cannot encode/.test(e.message)?"marks":"damaged";
+    throw new AppError(400,"PDF_INVALID",refusals[reason](file));
+  }
+}
+export async function inspectPdf(bytes: Uint8Array) {
+  const {geometry,sha256,size}=await preparePdf(bytes);
+  return {geometry,sha256,size};
+}
+// Documents uploaded before the stricter reading may need the more forgiving one.
+async function openForSigning(bytes: Uint8Array) {
+  try { return readPdf(bytes).pdf; } catch(e) { if(!(e instanceof PdfRefused)) throw e; return PDFDocument.load(bytes,{updateMetadata:false}); }
 }
 export async function flatten(bytes: Uint8Array, fields: Field[], values: Record<string,string|boolean>) {
-  const pdf=await PDFDocument.load(bytes, {updateMetadata:false});
+  const pdf=await openForSigning(bytes);
   const font=await pdf.embedFont(StandardFonts.Helvetica), script=await pdf.embedFont(StandardFonts.TimesRomanItalic);
   for (const f of fields) {
     const v=values[f.id]; if(v === undefined || v === false || v === "") continue;
