@@ -30,3 +30,8 @@ export function parseCalendarDay(text:string):string{
  const date=new Date(`${iso}T00:00:00Z`);
  return !Number.isNaN(date.getTime())&&date.toISOString().slice(0,10)===iso?iso:"";
 }
+/** The calendar day it is now in the signer's time zone, by the server's clock: `ahead` is how far that clock is ahead of this device's. */
+export function dayNow(ahead:number,timeZone?:string,now=Date.now()):string{
+ const part=Object.fromEntries(new Intl.DateTimeFormat("en-US",{timeZone,year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date(now+ahead)).map(({type,value})=>[type,value]));
+ return `${part.year.padStart(4,"0")}-${part.month}-${part.day}`;
+}

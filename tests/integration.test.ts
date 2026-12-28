@@ -20,7 +20,7 @@ import { listPublications, managePublication, publicSigningPage, redeemSigningVe
 import { backupExport } from "../server/recovery";
 import { receiveWebhook } from "../server/webhook-receiver";
 import type { Principal, Access } from "../server/workflow";
-import type { Field } from "../lib/model";
+import { CONSENT_STATEMENT,CONSENT_TEXT,type Field } from "../lib/model";
 import type { ActivityPage, EnvelopeView } from "../lib/ui-types";
 import { GET as workspaceRoute } from "../app/api/workspace/route";
 import { GET as manageResourceRoute } from "../app/api/manage/[resource]/route";
@@ -431,7 +431,9 @@ test("verification links never reopen terminal envelopes and persist newly expir
  await denied(workflow.verificationLinks(completed.owner,completed.e.id),"LINK_UNAVAILABLE");
  assert.equal((await workflow.getEnvelope(completed.owner,completed.e.id)).state,"completed");
 });
-function payload(f:Awaited<ReturnType<typeof makeDraft>>,recipientId:string,key=randomUUID()){return {idempotencyKey:key,values:Object.fromEntries(f.fields.filter(v=>v.recipientId===recipientId).map(v=>[v.id,v.type==="date"?"2026-11-15":"Synthetic signature"]))};}
+// Signing dates are the day of signing.
+const today=new Date().toISOString().slice(0,10);
+function payload(f:Awaited<ReturnType<typeof makeDraft>>,recipientId:string,key=randomUUID()){return {idempotencyKey:key,values:Object.fromEntries(f.fields.filter(v=>v.recipientId===recipientId).map(v=>[v.id,v.type==="date"?today:"Synthetic signature"]))};}
 async function assertComplete(f:Awaited<ReturnType<typeof sent>>) {
  const e=await workflow.getEnvelope(f.owner,f.e.id);assert.equal(e.state,"completed");assert.equal(e.outputs.length,3);assert.equal(e.recipients.filter(r=>r.status==="signed").length,2);
  const originals=await getPool().query("SELECT original,signing,sha256 FROM documents WHERE envelope_id=$1 ORDER BY name",[e.id]);assert.equal(originals.rows.length,2);
@@ -730,6 +732,18 @@ test("completion bounds historical access evidence and preserves each signer's f
  }
  assert.ok(events.some(event=>event.id===legacy.id),"receipt uses the original access record");
  assert.deepEqual(await routineCounts(),historicalCounts);
+});
+
+test("a signing date is the server's day, and the checkbox sentence is kept with the consent",async()=>{
+ const f=await sent("parallel"),[access]=f.access,view=await workflow.signingView(access);
+ const {now}=(await getPool().query<{now:Date}>("SELECT clock_timestamp() AS now")).rows[0];assert.ok(Math.abs(new Date(view.now).getTime()-now.getTime())<60_000);
+ await workflow.consent(access,CONSENT_STATEMENT);await workflow.consent(f.access[1],"Something else the browser made up");
+ const saved=(await getPool().query("SELECT actor,data FROM audit_events WHERE envelope_id=$1 AND event='consent'",[f.e.id])).rows,of=(index:number)=>saved.find(row=>row.actor===`recipient:${f.rs[index].id}`)!.data;
+ assert.equal(of(0).statement,CONSENT_STATEMENT);assert.equal(of(0).text,CONSENT_TEXT);assert.equal(of(0).textSha256,hash(CONSENT_TEXT));assert.equal("statement" in of(1),false,"words that were not ours became evidence");
+ const right=payload(f,f.rs[0].id),date=f.fields.find(field=>field.type==="date"&&field.recipientId===f.rs[0].id)!.id,moved=(days:number)=>new Date(now.getTime()+days*864e5).toISOString().slice(0,10);
+ for(const day of ["2019-01-01",moved(-3),moved(3)])await denied(workflow.submit(access,{...right,values:{...right.values,[date]:day}}),"DATE_CHANGED");
+ const untouched=(await getPool().query("SELECT status,values FROM recipients WHERE id=$1",[f.rs[0].id])).rows[0];assert.notEqual(untouched.status,"signed");assert.deepEqual(untouched.values??{},{});
+ assert.equal((await workflow.submit(access,right)).state,"part-signed");
 });
 
 test("signer output listings preserve PDFs and expose only verified, projected legacy receipts",async()=>{
@@ -1264,7 +1278,7 @@ test("a PDF with form boxes keeps the uploaded file beside the prepared one, thr
  for(const r of draft.rs){
   const access={token:links.links.find(l=>l.email===r.email)!.path.split("/").at(-1)!,ua:"Synthetic signer"};
   await workflow.signingView(access);await workflow.consent(access);
-  await workflow.submit(access,{idempotencyKey:randomUUID(),values:Object.fromEntries(draft.fields.filter(v=>v.recipientId===r.id).map(v=>[v.id,v.type==="date"?"2026-11-16":r.name]))});
+  await workflow.submit(access,{idempotencyKey:randomUUID(),values:Object.fromEntries(draft.fields.filter(v=>v.recipientId===r.id).map(v=>[v.id,v.type==="date"?today:r.name]))});
  }
  const done=await workflow.getEnvelope(sender(),draft.e.id),output=done.outputs.find(o=>o.document_id===document.id)!;
  const signed=await PDFDocument.load((await workflow.senderDocument(sender(),draft.e.id,output.id,true)).bytes);
@@ -1276,7 +1290,7 @@ test("accents, & and apostrophes in a file name reach the signed document; unsaf
  assert.equal(e.documents[0].name,name);
  await workflow.sendEnvelope(owner,e.id,{version:e.version,confirmed:true,expiresInDays:7});
  const links=await workflow.verificationLinks(owner,e.id);
- for(const r of e.recipients){const a={token:links.links.find(l=>l.email===r.email)!.path.split("/").at(-1)!,ua:"Synthetic signer"};assert.equal((await workflow.signingView(a)).documents[0].name,name);await workflow.consent(a);await workflow.submit(a,{idempotencyKey:randomUUID(),values:Object.fromEntries(fields.filter(v=>v.recipientId===r.id).map(v=>[v.id,v.type==="date"?"2026-11-16":r.name]))});}
+ for(const r of e.recipients){const a={token:links.links.find(l=>l.email===r.email)!.path.split("/").at(-1)!,ua:"Synthetic signer"};assert.equal((await workflow.signingView(a)).documents[0].name,name);await workflow.consent(a);await workflow.submit(a,{idempotencyKey:randomUUID(),values:Object.fromEntries(fields.filter(v=>v.recipientId===r.id).map(v=>[v.id,v.type==="date"?today:r.name]))});}
  const done=await workflow.getEnvelope(owner,e.id);assert.ok(done.outputs.some(o=>o.name==="Müller & Co's contract-signed.pdf"));
  const draft=await workflow.createEnvelope(owner,"Synthetic file names");
  for(const [bad,shown] of [["../up.pdf",/“..□up\.pdf” has \/ in its name/],["notes.txt",/“notes\.txt” is not a PDF or DOCX file/]] as const)await assert.rejects(workflow.uploadDocument(owner,draft.id,draft.version,bad,portrait),(error:Error)=>shown.test(error.message));
@@ -1300,7 +1314,7 @@ test("STEP 2 features: contact import, reusable template, real DOCX conversion, 
  await workflow.sendEnvelope(sender(),e.id,{version:e.version,confirmed:true,expiresInDays:7});
  const links=await workflow.verificationLinks(sender(),e.id),a={token:links.links.find(l=>l.email===rs[0].email)!.path.split("/").at(-1)!,code:"Avery-code-123",ua:"Synthetic signer"},b={token:links.links.find(l=>l.email===rs[1].email)!.path.split("/").at(-1)!,ua:"Synthetic signer"};
  const assigned=fields.filter(v=>v.recipientId===rs[0].id);
- const view=await workflow.signingView(a);assert.equal(view.branding.name,"Synthetic integration a "+suffix);await workflow.consent(a);await workflow.submit(a,{idempotencyKey:randomUUID(),values:Object.fromEntries(assigned.map(v=>[v.id,v.type==="signature"?"drawn:v1:"+JSON.stringify([[[0.1,0.5],[0.3,0.4],[0.5,0.6]]]):v.type==="initials"?"AM":v.type==="name"?"Avery Morgan":v.type==="text"?"Synthetic typed text":v.type==="checkbox"?true:"2026-11-16"] as [string,string|boolean]))});
+ const view=await workflow.signingView(a);assert.equal(view.branding.name,"Synthetic integration a "+suffix);await workflow.consent(a);await workflow.submit(a,{idempotencyKey:randomUUID(),values:Object.fromEntries(assigned.map(v=>[v.id,v.type==="signature"?"drawn:v1:"+JSON.stringify([[[0.1,0.5],[0.3,0.4],[0.5,0.6]]]):v.type==="initials"?"AM":v.type==="name"?"Avery Morgan":v.type==="text"?"Synthetic typed text":v.type==="checkbox"?true:today] as [string,string|boolean]))});
  const bFields=fields.filter(v=>v.recipientId===rs[1].id);await workflow.consent(b);const result=await workflow.submit(b,{idempotencyKey:randomUUID(),values:Object.fromEntries(bFields.map(v=>[v.id,"Jordan Lee"] as [string,string]))});assert.equal(result.state,"completed");
  const completed=await workflow.getEnvelope(sender(),e.id);assert.equal(completed.outputs.length,3);
  const log=await f.deliveryLog(admin());const mailJob=log.mail.find(v=>v.envelope_id===e.id);assert.ok(mailJob);
@@ -1780,7 +1794,7 @@ test("public start verifies one private envelope per mailbox proof and respects 
   await denied(redeemSigningVerification(pendingToken.token,{}),"SIGNING_LINK_CLOSED");
   assert.equal(await transaction(c=>automation.deliveryEligibility(c,pendingToken.job,automation.unseal(pendingToken.job.payload))),"cancelled");
   await workflow.consent(access);
-  await workflow.submit(access,{idempotencyKey:randomUUID(),values:Object.fromEntries(view.fields.map((field:Field)=>[field.id,field.type==="date"?"2026-11-25":"Intake Avery"]))});
+  await workflow.submit(access,{idempotencyKey:randomUUID(),values:Object.fromEntries(view.fields.map((field:Field)=>[field.id,field.type==="date"?today:"Intake Avery"]))});
   assert.equal((await workflow.getEnvelope(admin(),view.id)).state,"completed");
 
   const [republished]=await managePublication(admin(),publication);

@@ -24,12 +24,20 @@ export const fieldInput = z.object({ id: z.uuid(), documentId: z.uuid(), recipie
 export type Field = z.infer<typeof fieldInput>;
 export const draftInput = z.object({ version: z.number().int().positive(), title: z.string().trim().min(1).max(160), routing: z.enum(["parallel", "sequential"]), folder: z.string().trim().max(60).default(""), tags: z.array(z.string().trim().min(1).max(30)).max(10).default([]), recipients: z.array(recipientInput).max(10), fields: z.array(fieldInput).max(200) });
 export function fieldInside(f: Field, p: Geometry) { return f.x >= p.x && f.y >= p.y && f.x + f.width <= p.x + p.width + 0.01 && f.y + f.height <= p.y + p.height + 0.01; }
-export const valuesInput = z.record(z.string(), z.union([z.string().max(20000).refine(v=>{if(typeof v==="string" && isDrawing(v)){try{parseDrawing(v);return true;}catch{return false;}}return v.length<=500&&/^[\x20-\x7e\u00a0-\u00ff\u2018\u2019\u201c\u201d\u2013\u2014\u2026\u20ac]*$/.test(v);},"Use Western European characters (letters with accents are fine) or a valid bounded drawn signature"), z.boolean()]));
+// The characters the signed PDF can print.
+export const TYPABLE=/^[\x20-\x7e\u00a0-\u00ff\u2018\u2019\u201c\u201d\u2013\u2014\u2026\u20ac]*$/;
+export const valuesInput = z.record(z.string(), z.union([z.string().max(20000).refine(v=>{if(typeof v==="string" && isDrawing(v)){try{parseDrawing(v);return true;}catch{return false;}}return v.length<=500&&TYPABLE.test(v);},"Use Western European characters (letters with accents are fine) or a valid bounded drawn signature"), z.boolean()]));
 export class SigningFieldError extends Error {
   constructor(public readonly fieldId: string, message: string) {
     super(message);
     this.name = "SigningFieldError";
   }
+}
+
+/** A signing date is the day of signing. Somewhere on earth it is one of these days now. */
+export function isTodaySomewhere(day: string, now: Date) {
+  const at = (hours: number) => new Date(now.getTime() + hours * 3600_000).toISOString().slice(0, 10);
+  return day >= at(-12) && day <= at(14);
 }
 
 export function validateValues(fields: Field[], values: Record<string, string | boolean>, rotation: (field: Field) => number = () => 0) {
@@ -66,4 +74,6 @@ export function validateValues(fields: Field[], values: Record<string, string | 
   }
 }
 
+// Next to the checkbox. The full text opens under it, and both are kept as evidence.
+export const CONSENT_STATEMENT = "I agree to use electronic records and signatures";
 export const CONSENT_TEXT = "I agree to review these documents electronically and use my typed or drawn signature or initials for my assigned fields. I can review all pages before submitting. After all recipients sign, the sender can provide signed copies and a completion receipt. I may decline before signing.";

@@ -38,7 +38,7 @@ export async function boundedBody(req:Request,max:number) {
   try{while(true){const r=await reader.read();if(r.done)break;size+=r.value.length;if(size>max){await reader.cancel();fail(413,"BODY_TOO_LARGE","The request exceeds the allowed size.");}chunks.push(r.value);}}finally{reader.releaseLock();}
   return Buffer.concat(chunks);
 }
-export async function body(req:Request) {try{return JSON.parse((await boundedBody(req,256*1024)).toString());}catch(e){if(e instanceof AppError)throw e;fail(400,"JSON_INVALID","The request body is not valid JSON.");}}
+export async function body(req:Request,max=256*1024) {try{return JSON.parse((await boundedBody(req,max)).toString());}catch(e){if(e instanceof AppError)throw e;fail(400,"JSON_INVALID","The request body is not valid JSON.");}}
 // Browsers save under the second, exact name; the plain one is for programs that cannot read it (RFC 6266).
 const encodedName=(name:string)=>encodeURIComponent(name.toWellFormed().replace(/\p{Cc}/gu,"_")).replace(/['()*]/g,character=>`%${character.charCodeAt(0).toString(16).toUpperCase()}`);
 export function file(d:{bytes:Buffer;name:string;sha256:string;kind?:string}) {

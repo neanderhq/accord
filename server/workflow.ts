@@ -8,7 +8,7 @@ import { fail, AppError } from "./errors";
 import { hash, newToken, verifier, verifyCode } from "./crypto";
 import { preparePdf, flatten } from "./pdf";
 import { checkFileName } from "../lib/file-name";
-import { draftInput, fieldInside, terminal, CONSENT_TEXT, validateValues, valuesInput, type Field, type Geometry } from "../lib/model";
+import { draftInput, fieldInside, terminal, CONSENT_STATEMENT, CONSENT_TEXT, isTodaySomewhere, validateValues, valuesInput, type Field, type Geometry } from "../lib/model";
 import type { ReissueCodeRequirement } from "../lib/ui-types";
 
 export type Principal = { userId: string; companyId: string; ip?: string; ua?: string };
@@ -358,10 +358,12 @@ export async function signingView(a:Access) {return signing(a,async(c,e,r)=>{
   await recordSigningAccess(c,e,r,a);
   const branding=(await c.query("SELECT coalesce(nullif(s.brand_name,''),c.name) AS name,s.brand_color AS color,s.logo FROM companies c LEFT JOIN company_settings s ON s.company_id=c.id WHERE c.id=$1",[e.company_id])).rows[0];
   const source=(await c.query("SELECT coalesce(nullif(s.brand_name,''),c.name) AS name,s.brand_color AS color,s.logo FROM companies c LEFT JOIN company_settings s ON s.company_id=c.id WHERE c.id=$1",[e.company_id])).rows[0]??{name:e.title,color:"#2563eb",logo:null};
-  return {branding:source,id:e.id,title:e.title,state:e.state,expiresAt:e.expires_at,recipient:{id:r.id,name:r.name,email:r.email,consented:!!r.consent_at},fields:e.fields.filter(f=>f.recipientId===r.id),documents:(await c.query("SELECT id,name,geometry FROM documents WHERE envelope_id=$1 ORDER BY created_at,id",[e.id])).rows};
+  // Dates on the page follow this clock, not the signer's device.
+  const {now}=(await c.query("SELECT clock_timestamp() AS now")).rows[0];
+  return {branding:source,id:e.id,title:e.title,state:e.state,now,expiresAt:e.expires_at,recipient:{id:r.id,name:r.name,email:r.email,consented:!!r.consent_at},fields:e.fields.filter(f=>f.recipientId===r.id),documents:(await c.query("SELECT id,name,geometry FROM documents WHERE envelope_id=$1 ORDER BY created_at,id",[e.id])).rows};
 });}
-export async function consent(a:Access) {return signing(a,async(c,e,r)=>{
-  if(!r.consent_at) {await c.query("UPDATE recipients SET consent_at=clock_timestamp() WHERE id=$1",[r.id]);await audit(c,e,{...a,userId:`recipient:${r.id}`},"consent",{textVersion:"electronic-consent-v1",text:CONSENT_TEXT,textSha256:hash(CONSENT_TEXT),typedSignature:true});}return {consented:true};
+export async function consent(a:Access,statement?:unknown) {return signing(a,async(c,e,r)=>{
+  if(!r.consent_at) {await c.query("UPDATE recipients SET consent_at=clock_timestamp() WHERE id=$1",[r.id]);await audit(c,e,{...a,userId:`recipient:${r.id}`},"consent",{textVersion:"electronic-consent-v1",text:CONSENT_TEXT,textSha256:hash(CONSENT_TEXT),typedSignature:true,...(statement===CONSENT_STATEMENT?{statement:CONSENT_STATEMENT}:{})});}return {consented:true};
 });}
 export async function signingDocument(a:Access,documentId:string) {return signing(a,async(c,e,r)=>{
   const d=(await c.query("SELECT id,name,signing AS bytes,sha256 FROM documents WHERE id=$1 AND envelope_id=$2",[id(documentId),e.id])).rows[0];
@@ -388,7 +390,7 @@ const receiptEvidence=z.object({
 });
 const storedReceipt=receiptEvidence.extend({format:z.literal("Accord evidence v1")});
 const consentEvidence=z.object({
-  textVersion:z.string(),text:z.string(),textSha256:receiptHash,typedSignature:z.boolean(),
+  textVersion:z.string(),text:z.string(),textSha256:receiptHash,typedSignature:z.boolean(),statement:z.string().optional(),
 });
 const accessEvidence=z.object({documentId:z.uuid()});
 const signedEvidence=z.object({fields:z.array(z.uuid())});
@@ -494,6 +496,8 @@ export async function submit(a:Access,input:unknown) {
     const assigned=e.fields.filter(f=>f.recipientId===r.id);
     const geometry=new Map((await c.query<{id:string;geometry:Geometry[]}>("SELECT id,geometry FROM documents WHERE envelope_id=$1",[e.id])).rows.map(d=>[d.id,d.geometry]));
     try {validateValues(assigned,v.values,f=>geometry.get(f.documentId)?.[f.page]?.rotation??0);}catch(err){fail(400,"FIELDS_REQUIRED",(err as Error).message);}
+    const {now}=(await c.query<{now:Date}>("SELECT clock_timestamp() AS now")).rows[0];
+    if(assigned.some(f=>f.type==="date"&&v.values[f.id]&&!isTodaySomewhere(String(v.values[f.id]),now))) fail(400,"DATE_CHANGED","A date on this page is no longer today. Nothing was signed.");
     await c.query("UPDATE recipients SET status='signed',signed_at=clock_timestamp(),values=$2,submission_key=$3,submission_hash=$4 WHERE id=$1",[r.id,JSON.stringify(v.values),v.idempotencyKey,digest]);
     const remaining=(await c.query("SELECT 1 FROM recipients WHERE envelope_id=$1 AND status<>'signed'",[e.id])).rowCount;
     // The final signature and completion commit together; keep both events but send completion mail only.

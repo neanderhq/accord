@@ -65,10 +65,10 @@ async function withApp<T>(render: (origin: string) => Promise<T>) {
   }
 }
 
-async function requirePdf(page: Page) {
+async function requirePdf(page: Page, shown = '.pdf-frame[aria-busy="false"]') {
   // Match the production verifier's canvas and visible document-content checks.
-  await page.waitForFunction(() => {
-    const frame = document.querySelector('.pdf-frame[aria-busy="false"]');
+  await page.waitForFunction(shown => {
+    const frame = document.querySelector(shown);
     const canvas = frame?.querySelector("canvas");
     if (!canvas || canvas.width <= 500 || canvas.height <= 500 || frame?.querySelector('[role="alert"]')) return false;
     const pixels = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, Math.floor(canvas.height / 2)).data;
@@ -77,7 +77,7 @@ async function requirePdf(page: Page) {
       if (pixels[index] < 230 && pixels[index + 1] < 230 && pixels[index + 2] < 230 && pixels[index + 3] > 0) ink++;
     }
     return ink > 10;
-  });
+  }, shown);
 }
 
 async function captureGallery(origin: string) {
@@ -215,10 +215,9 @@ async function captureGallery(origin: string) {
     await page.getByRole("button", { name: "Continue to signing" }).click();
     await page.waitForURL(signingPath);
     await page.getByRole("heading", { name: equipmentTitle }).waitFor();
-    const consent = page.getByText("Electronic consent", { exact: true });
+    const consent = page.getByRole("checkbox", { name: "I agree to use electronic records and signatures" });
     await consent.waitFor();
-    await page.getByText("Your assigned fields", { exact: true }).waitFor();
-    await requirePdf(page);
+    await requirePdf(page, ".document-page[data-drawn]");
     await capture("public-signing-document", consent);
 
     await open(agreementPath);
