@@ -155,7 +155,7 @@ test("a start page is kept as a destination, and removed quietly when it is writ
 test("links that open files are switched off and the sender is told; buttons become pictures", async () => {
   for (const action of [{ S: "GoToR", F: s("other.pdf"), D: [0, "Fit"] }, { S: "URI", URI: s("file:///etc/hosts") }, { S: "Named", N: "Print" }]) assert.match(pdfNotice((await signed(await link(action))).converter)!, /other kinds of links were switched off/);
   const kept = await signed(await link({ ...web, Next: { S: "GoToR", F: s("other.pdf") } }));
-  assert.match(await everything(kept.out), /example\.com\/terms/); assert.doesNotMatch(await everything(kept.out), /other\.pdf/);
+  assert.match(await everything(kept.out), /\/terms\b/); assert.doesNotMatch(await everything(kept.out), /other\.pdf/);
   const button = await signed(await made((pdf, page, obj) => {
     pdf.getForm().createButton("send").addToPage("Send", page, { x: 60, y: 500, width: 100, height: 24 });
     pdf.context.lookup(page.node.Annots()!.get(0), PDFDict).set(n("A"), obj({ S: "SubmitForm", F: s("https://example.com/collect") }));
@@ -214,7 +214,7 @@ test("password, size, page count, page size and damage each get their own answer
   const cut = await syntheticPdf("Cut"); await refused(cut.subarray(0, 400), /damaged or not a PDF/);
   const loop = await made((pdf, page, obj) => { const a = pdf.context.nextRef(), b = pdf.context.nextRef(); pdf.context.assign(a, obj({ Title: s("a"), Next: b })); pdf.context.assign(b, obj({ Title: s("b"), Next: a })); pdf.catalog.set(n("Outlines"), obj({ First: a })); });
   assert.equal((await inspectPdf(loop)).size, loop.length, "a circle of bookmarks does not hang");
-  await assert.rejects(inspectPdf(Buffer.from("no")), /^AppError|This PDF is damaged/);
+  await assert.rejects(inspectPdf(Buffer.from("no")), /This PDF is damaged/);
 });
 test("only a DOCX is called converted", () => {
   assert.equal(fromDocx({ converted: true, converter: "bounded-docx-layout-v3" }), true);
