@@ -1,5 +1,5 @@
 "use client";
-import { useCallback,useEffect,useMemo,useRef,useState,type MouseEvent } from "react";
+import { useCallback,useEffect,useMemo,useRef,useState,type MouseEvent,type CSSProperties } from "react";
 import Link from "./workspace-link";
 import { usePathname,useSearchParams } from "next/navigation";
 import { Plus,Search,Download,Clock3,FileCheck2,FilePenLine,Send,ChevronRight,SlidersHorizontal,Users,Check,Maximize2 } from "lucide-react";
@@ -29,8 +29,8 @@ export const statusFilterOptions=[{value:"all",label:"All statuses"},...envelope
 // Decorative covers identify envelopes consistently; they never fetch document contents.
 export function DocumentCover({id}:{id:string}) {
  const {background,foreground}=avatarColor(`document:${id}`),motif=identityHash(id)%3;
- return <svg className="document-cover" width="48" height="52" viewBox="0 0 48 52" fill="none" aria-hidden="true" focusable="false">
-  <rect width="48" height="52" rx="10" fill={background}/>
+ return <svg className="document-cover" width="48" height="52" viewBox="0 0 48 52" fill="none" style={{"--tint":background,"--ink":foreground} as CSSProperties} aria-hidden="true" focusable="false">
+  <rect className="document-cover-tile" width="48" height="52" rx="10"/>
   <circle cx="43" cy="6" r="17" fill={foreground} opacity=".06"/>
   <circle cx="3" cy="50" r="15" fill={foreground} opacity=".08"/>
   <path d="M14 9h15l8 8v26a2 2 0 0 1-2 2H14a2 2 0 0 1-2-2V11a2 2 0 0 1 2-2Z" fill={foreground} opacity=".08"/>

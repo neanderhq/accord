@@ -1,3 +1,4 @@
+import { personInitials,personName } from "../lib/person";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -257,7 +258,7 @@ test("avatar component renders decorative identity colors with the circular 36px
  const {background,foreground}=avatarColor(props.id,props.name);
  assert.equal(renderToStaticMarkup(createElement(InitialsAvatar,props)),markup);
  assert.match(markup,/class="avatar"/);assert.match(markup,/aria-hidden="true"/);assert.match(markup,/>ST<\/span>$/);
- assert.ok(markup.includes(`background-color:${background}`));assert.ok(markup.includes(`color:${foreground}`));
+ assert.ok(markup.includes(`--tint:${background}`));assert.ok(markup.includes(`--ink:${foreground}`));
  assert.ok(!markup.includes(props.id));
  for(const fallback of ["ME","SY"])assert.ok(renderToStaticMarkup(createElement(InitialsAvatar,{id:props.id,fallback})).endsWith(`>${fallback}</span>`));
  const declarations=new Map<string,string>();
@@ -403,7 +404,9 @@ test("workspace identity is a static muted card with only its name and a rounded
   assert.ok(card);assert.equal(markupText(card),"Northstar Studio");
   assert.match(card,/<span class="workspace-icon" aria-hidden="true"><svg[^>]*class="[^"]*lucide-building-2[^"]*"/);
   assert.doesNotMatch(card,/<a\b|<button\b|<small\b|\b(?:role|tabindex|href|aria-haspopup|aria-expanded|disabled)=|avatar|chevron/);
-  assert.doesNotMatch(markup,/aria-haspopup="menu"|workspace-switch|workspace-chevron|workspace-menu for/i);
+  assert.doesNotMatch(markup,/workspace-switch|workspace-chevron|workspace-menu for/i);
+  // The user row is the only menu in the panel.
+  assert.deepEqual(markup.match(/<button[^>]*aria-haspopup="menu"/g)?.map(button=>button.match(/data-ui="([^"]*)"/)?.[1]),["user-menu"]);
  }
  const rules=new Map<string,Map<string,string>>();
  postcss.parse(readFileSync(new URL("../app/style.css",import.meta.url),"utf8")).walkRules(rule=>{
@@ -415,10 +418,14 @@ test("workspace identity is a static muted card with only its name and a rounded
 });
 
 test("signed-in shell keeps readable footer roles, navigation and one conditional email setup notice",()=>{
- const workspace:WorkspaceView={company:{id:"northstar",name:"Northstar Studio"},role:"admin",userId:"administrator",envelopes:[],verificationOnly:true,developmentLinks:false};
+ const workspace:WorkspaceView={company:{id:"northstar",name:"Northstar Studio"},role:"admin",userId:"administrator",user:{name:"Alex Rivera",email:"alex@accord.test"},envelopes:[],verificationOnly:true,developmentLinks:false};
  const render=(value:WorkspaceView)=>renderToStaticMarkup(createElement(PathnameContext.Provider,{value:"/settings"},createElement(Shell,{workspace:value,children:"Workspace content"})));
  const markup=render(workspace);
- assert.match(markup,/<small>Administrator<\/small>/);assert.match(markup,/aria-label="Sign out"/);
+ assert.match(markup,/<strong data-account-name="" title="Alex Rivera">Alex Rivera<\/strong><small data-account-role="">Administrator<\/small>/);
+ assert.match(markup,/data-ui="avatar"[^>]*>AR<\/span>/);assert.doesNotMatch(markup,/Your workspace/);
+ // Without the person the row keeps its place and its menu, and names nobody.
+ const nobody=render({...workspace,user:undefined});assert.match(nobody,/data-ui="user-menu"/);assert.doesNotMatch(nobody,/data-account-name|data-account-role|Your workspace/);
+ assert.match(markup,/aria-label="Sign out"/);
  assert.match(markup,/<nav aria-label="Main navigation">.*?href="\/team"/);
  assert.match(markup,/aria-current="page"[^>]*class="settings-link active"/);
  assert.equal((markup.match(/class="email-setup-note"/g)??[]).length,1);
@@ -426,7 +433,13 @@ test("signed-in shell keeps readable footer roles, navigation and one conditiona
  assert.doesNotMatch(markup,/Verification mode|Verification workspace|Synthetic records|Live workspace|Email live|workspace-footnote/);
  const enabled=render({...workspace,verificationOnly:false});
  assert.doesNotMatch(enabled,/email-setup-note|Email delivery is off|Email live|delivered by email/);
- for(const [role,label] of [["sender","Sender"],["read-only","Viewer"]])assert.ok(render({...workspace,role}).includes(`<small>${label}</small>`));
+ for(const [role,label] of [["sender","Sender"],["read-only","Viewer"]])assert.ok(render({...workspace,role}).includes(`<small data-account-role="">${label}</small>`));
+});
+
+test("the user row names people without a stored name by their email address",()=>{
+ const email="nora.reed@example.test";
+ for(const [name,shown,initials] of [["Nora Reed","Nora Reed","NR"],[" ","Nora Reed","NR"],["Nora","Nora","NO"]]){const person=personName({name,email});assert.equal(person,shown);assert.equal(personInitials(person),initials);}
+ assert.equal(personName({name:"",email:"@example.test"}),"@example.test");
 });
 
 test("sidebar server render starts expanded with a named native toggle and labeled navigation",()=>{
