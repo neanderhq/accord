@@ -179,6 +179,8 @@ try{
  async function highlighted(track,mark,name,other){
   const link=track.getByRole('link',{name,exact:true}).first(),next=track.getByRole('link',{name:other,exact:true});
   await tint.page.waitForFunction(([mark,link])=>{const a=mark.getBoundingClientRect(),b=link.getBoundingClientRect();return b.width>0&&['x','y','width','height'].every(key=>Math.abs(a[key]-b[key])<1);},[await track.locator(mark).elementHandle(),await link.elementHandle()]);
+  // In a menu that just opened, the item’s own blue still fades out over the same blue.
+  await tint.page.waitForFunction(link=>link.closest('[data-slide-ready]')&&!link.getAnimations().length,await link.elementHandle());
   assert.deepEqual(await painted(track.locator(mark)),blue);assert.deepEqual(await painted(link),[0,0,0,0]);
   await next.hover();await tint.page.waitForTimeout(300);assert.deepEqual(await painted(next),grey);
  }
