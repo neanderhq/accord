@@ -669,7 +669,7 @@ input[type=file]::file-selector-button:hover{background:var(--muted)}
 }
 
 /* Team: simple member table */
-.team-section{margin-top:0;gap:0;padding:0;overflow:hidden}
+.content-area .team-section{margin-top:0;gap:0;padding:0;overflow:hidden}
 .team-toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 24px;border-bottom:1px solid var(--shell-border)}
 .team-toolbar h2{font-size:16px;line-height:24px;font-weight:600}
 .team-toolbar p{font-size:14px;line-height:20px;color:var(--muted-foreground)}

@@ -195,7 +195,14 @@ try{
   await tint.page.getByRole('button',{name:'Toggle menu',exact:true}).click();const menu=tint.page.getByRole('dialog',{name:'Workspace menu'});await menu.waitFor();await highlighted(menu.locator('aside'),'.nav-mark','Settings & integrations','Team');
   await tint.page.keyboard.press('Escape');await menu.waitFor({state:'hidden'});
  }
+ await tint.page.goto(`${origin}/team`);await tint.page.locator('.team-table').waitFor();
+ for(const width of [1440,390]){
+  await tint.page.setViewportSize({width,height:900});
+  const edges=await tint.page.evaluate(()=>{const box=selector=>document.querySelector(selector).getBoundingClientRect(),bar=box('.team-toolbar');return {above:bar.top-box('.team-section').top,below:box('.team-table').top-bar.bottom};});
+  assert.ok(edges.above<=1&&Math.abs(edges.below)<1,`blank strip on Team at ${width}px: ${JSON.stringify(edges)}`);
+ }
  await tint.finish();
+ pass('the Team title bar fills the top of its card and the table starts right at its line');
  pass('the current page is muted blue in the open and collapsed side panel, phone menu and settings list; hover stays grey and never covers the gliding highlight');
 
  const disabled=await fixture();await disabled.context.addInitScript(()=>{
