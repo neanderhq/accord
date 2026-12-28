@@ -206,7 +206,7 @@ test("automatic actions, other programs, attached files, XFA and signatures each
   assert.notEqual((await signed(await annotated({ Subtype: "Widget", FT: "Sig", T: s("Sign here"), MK: { BC: [0, 0, 0] } }))).converter, "", "an unused signature box is an ordinary form box");
 });
 test("password, size, page count, page size and damage each get their own answer", async () => {
-  await refused(fixture("macos-password"), /protected with a password/);
+  await refused(fixture("macos-locked"), /protected with a password/);
   await refused(Buffer.concat([Buffer.from("%PDF-1.7\n"), Buffer.alloc(MAX_BYTES)]), /larger than 8 MB/);
   await refused(made(pdf => { for (let i = 0; i < 50; i++) pdf.addPage(); }), /more than 50 pages/);
   await refused(made((pdf, page) => page.setSize(3000, 3000)), /page size/);
