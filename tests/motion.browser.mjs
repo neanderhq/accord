@@ -26,7 +26,7 @@ async function fixture({width=1440,reduced=false}={}){
   if(url.origin!==origin){if(write)state.blocked.push(`${method} external`);return route.abort();}
   if(!url.pathname.startsWith("/api/")){if(write){state.blocked.push(`${method} ${url.pathname}`);return route.abort();}return route.continue();}
   if(method==="GET"){
-   if(url.pathname==="/api/workspace"){state.reads++;return json({company:{id:"motion-company",name:"Northstar Studio"},role:"admin",userId:"motion-owner",verificationOnly:true,developmentLinks:false,envelopes:[envelope]});}
+   if(url.pathname==="/api/workspace"){state.reads++;return json({company:{id:"motion-company",name:"Northstar Studio"},role:"admin",userId:"motion-owner",user:{name:"Alex Rivera",email:"alex@accord.test"},verificationOnly:true,developmentLinks:false,envelopes:[envelope]});}
    if(url.pathname==="/api/envelopes/motion-envelope")return json(envelope);
    if(url.pathname==="/api/envelopes/motion-envelope/completion-copy")return json({version:envelope.version,copy:null});
    if(["/api/manage/colleagues","/api/envelopes/motion-envelope/shares"].includes(url.pathname))return json([]);
@@ -38,7 +38,10 @@ async function fixture({width=1440,reduced=false}={}){
   }
   state.blocked.push(`${method} ${url.pathname}`);return json({error:"Unknown fixture API blocked"},403);
  });
- const page=await context.newPage();page.setDefaultTimeout(10000);page.on("pageerror",e=>state.errors.push(e.message));
+ const page=await context.newPage();page.setDefaultTimeout(10000);
+ // Five times slower, so a busy machine still finds each animation running. Durations read from CSS stay the same.
+ const devtools=await context.newCDPSession(page);await devtools.send("Animation.enable");await devtools.send("Animation.setPlaybackRate",{playbackRate:.2});
+ page.on("pageerror",e=>state.errors.push(e.message));
  await page.goto(`${origin}/envelopes`);await page.locator(".document-link").waitFor();
  return {page,context,state};
 }

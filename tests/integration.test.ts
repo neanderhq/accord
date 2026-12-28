@@ -457,7 +457,9 @@ test("native login preserves legacy owner ID and denies tampered, revoked and cr
  assert.match(cookie,/^accord[.].+[.]session=/);
  const anonymous=await workspaceRoute(new Request(origin+"/api/workspace"));assert.equal(anonymous.status,401);
  const workspace=(value:string)=>workspaceRoute(new Request(origin+"/api/workspace",{headers:{cookie:value}}));
- const response=await workspace(cookie);assert.equal(response.status,200);assert.equal((await response.json()).userId,sender().userId);
+ const response=await workspace(cookie);assert.equal(response.status,200);const own=await response.json();assert.equal(own.userId,sender().userId);
+ // The user menu shows the signed-in person's own name and email, and nothing else about them.
+ assert.deepEqual(own.user,(await getPool().query('SELECT name,email FROM "user" WHERE id=$1',[sender().userId])).rows[0]);
  const digest=hash(cookie.split("=")[1]);
  const session=(await getPool().query("SELECT id,token FROM session WHERE user_id=$1 AND id=$2",[sender().userId,digest])).rows[0];
  assert.ok(session,"Expected a stored session for this login");

@@ -75,7 +75,7 @@ export async function installGalleryFixtures(context: BrowserContext, origin: st
     fields: [signature(services.record.id, signers[0].id), signature(services.record.id, signers[1].id, 298)],
   };
   const workspace: WorkspaceView = {
-    company: { id: "northstar", name: "Northstar Studio" }, role: "admin", userId: "alex",
+    company: { id: "northstar", name: "Northstar Studio" }, role: "admin", userId: "alex", user: { name: "Alex Rivera", email: "alex@accord.test" },
     verificationOnly: true, developmentLinks: false,
     envelopes: [
       envelope("checkout-first", equipmentTitle, "viewed", "alex", [recipient(signer, 1)], 1),
