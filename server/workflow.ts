@@ -478,7 +478,9 @@ export async function submit(a:Access,input:unknown) {
   const digest=hash(JSON.stringify(Object.fromEntries(Object.entries(v.values).sort(([a],[b])=>a.localeCompare(b)))));
   return signing(a,async(c,e,r)=>{
     if(!r.consent_at) fail(409,"CONSENT_REQUIRED","Give explicit electronic consent before signing.");
-    const assigned=e.fields.filter(f=>f.recipientId===r.id);try {validateValues(assigned,v.values);}catch(err){fail(400,"FIELDS_REQUIRED",(err as Error).message);}
+    const assigned=e.fields.filter(f=>f.recipientId===r.id);
+    const geometry=new Map((await c.query<{id:string;geometry:Geometry[]}>("SELECT id,geometry FROM documents WHERE envelope_id=$1",[e.id])).rows.map(d=>[d.id,d.geometry]));
+    try {validateValues(assigned,v.values,f=>geometry.get(f.documentId)?.[f.page]?.rotation??0);}catch(err){fail(400,"FIELDS_REQUIRED",(err as Error).message);}
     await c.query("UPDATE recipients SET status='signed',signed_at=clock_timestamp(),values=$2,submission_key=$3,submission_hash=$4 WHERE id=$1",[r.id,JSON.stringify(v.values),v.idempotencyKey,digest]);
     const remaining=(await c.query("SELECT 1 FROM recipients WHERE envelope_id=$1 AND status<>'signed'",[e.id])).rowCount;
     // The final signature and completion commit together; keep both events but send completion mail only.

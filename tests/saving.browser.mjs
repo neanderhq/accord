@@ -223,6 +223,14 @@ await check("public signing: consent waits while a decline is unanswered",async 
  await page.getByRole("button",{name:"Decline to sign"}).click();await dialog.getByLabel("Reason").fill("Fictional reason");set(`POST /api/sign/${token}/decline`,"offline");await dialog.getByRole("button",{name:"Confirm decline"}).click();await dialog.getByText(/your decline may have been recorded/).waitFor();
  await page.keyboard.press("Escape");await dialog.waitFor({state:"hidden"});assert.equal(await confirm.isDisabled(),true);assert.equal(await agree.isDisabled(),true);
 });
+for(const width of [1440,390])await check(`public signing: an answer that is too long for its field says so while typing (${width}px)`,async f=>{
+ const {page,set}=f,token=await signingAnswers(f),field={id:"f1",documentId:"d1",recipientId:"r1",type:"text",page:0,x:60,y:100,width:160,height:36,required:true};
+ set(`GET /api/sign/${token}`,{branding:{name:"Northstar Studio",color:"#2563eb",logo:null},id:"e1",title:"Fictional agreement",state:"sent",expiresAt:"2026-12-31T00:00:00Z",recipient:{id:"r1",name:"Avery Morgan",email:"avery@client.test",consented:true},fields:[field],documents:[{id:"d1",name:"agreement.pdf",size:10,sha256:"0",geometry:[{x:0,y:0,width:600,height:800,rotation:0}]}]});
+ await page.goto(`${origin}/sign/${token}`);const input=page.locator("#value-f1"),warning=page.getByText(/^This answer is too long for its space in the document\. Shorten it by about \d+ characters\.$/);
+ await input.fill("Unit 14, Harbour Business Park");assert.equal(await warning.count(),0);await input.fill("word ".repeat(80).trim());await warning.waitFor();assert.equal(await input.getAttribute("aria-invalid"),"true");
+ await page.getByRole("button",{name:"Review & submit signature"}).click();assert.equal(await page.getByRole("dialog").count(),0);assert.equal(await input.evaluate(node=>node===document.activeElement),true);
+ await input.fill("Unit 14, Harbour Business Park");await page.getByRole("button",{name:"Review & submit signature"}).click();await page.getByRole("dialog").waitFor();
+},{width});
 await check("public signing: a closed link says the person may already have signed",async f=>{
  const {page,set}=f,token=await signingAnswers(f);set(`GET /api/sign/${token}`,{error:"Signing is closed for this recipient or envelope.",code:"SIGNING_CLOSED"},{status:410});await page.goto(`${origin}/sign/${token}`);await page.getByText("You may already have signed it.",{exact:false}).waitFor();
 });

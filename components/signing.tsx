@@ -16,6 +16,7 @@ import { PdfPage } from "./pdf-page";
 import { Downloads } from "./downloads";
 import { formatMinute } from "@/lib/dates";
 import { CONSENT_TEXT, SigningFieldError, validateValues, type Field } from "@/lib/model";
+import { displayedBox, tooLong } from "@/lib/field-text";
 import { DRAW_PREFIX } from "@/lib/drawing";
 import { parseDrawing } from "@/lib/drawing";
 import type { DocumentView, OutputView } from "@/lib/ui-types";
@@ -99,10 +100,11 @@ export function Signing({token}:{token:string}) {
    setValues(previous => ({ ...previous, [fieldId]: value }));
    setFieldError(previous => previous?.fieldId === fieldId ? null : previous);
  }
+ const rotation=(field:Field)=>view?.documents.find(d=>d.id===field.documentId)?.geometry[field.page]?.rotation??0;
  function review() {
    if (!view) return;
    try {
-     validateValues(view.fields, values);
+     validateValues(view.fields, values, rotation);
      setFieldError(null);
      setError(null);
      setConfirm(true);
@@ -130,6 +132,7 @@ export function Signing({token}:{token:string}) {
          const error = fieldError?.fieldId === field.id ? fieldError.message : null;
          const value = values[field.id];
          const drawing = typeof value === "string" && value.startsWith(DRAW_PREFIX) ? value : undefined;
+         const error = fieldError?.fieldId === field.id ? fieldError.message : field.type === "text" && typeof value === "string" ? tooLong(value, displayedBox(field, rotation(field))) : null;
          const attributes = { id, "aria-invalid": error ? true : undefined, "aria-describedby": error ? `${id}-error` : undefined, onFocus: () => selectField(field) };
          return <div key={field.id} className={selected === field.id ? "sign-field active" : "sign-field"}>
            <Label htmlFor={id}>{field.type}{field.required ? " *" : ""} · {view.documents.find(document => document.id === field.documentId)?.name} · page {field.page + 1}</Label>

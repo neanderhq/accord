@@ -979,6 +979,17 @@ test("webhook receiver accepts signed events, rejects tampering, and deduplicate
  await denied(receiveWebhook(secret,headers(large),large,now),"WEBHOOK_SIZE");
  await denied(receiveWebhook(secret,headers(changed),changed,now),"EVENT_CONFLICT");
 });
+test("submitting refuses a text answer that cannot be read in its field and accepts one that fits",async()=>{
+ const fresh=await workflow.createEnvelope(sender(),"Synthetic text length"),e=await workflow.uploadDocument(sender(),fresh.id,fresh.version,"Agreement.pdf",portrait);
+ const recipient={id:randomUUID(),name:"Avery Morgan",email:"avery@client.test",order:1};
+ const text:Field={id:randomUUID(),documentId:e.documents[0].id,recipientId:recipient.id,type:"text",page:0,x:60,y:100,width:160,height:36,required:true},signature:Field={...text,id:randomUUID(),type:"signature",y:200};
+ const ready=await workflow.saveDraft(sender(),e.id,{version:e.version,title:e.title,routing:"parallel",recipients:[recipient],fields:[text,signature]});
+ await workflow.sendEnvelope(sender(),e.id,{version:ready.version,confirmed:true,expiresInDays:7});
+ const access={token:(await workflow.verificationLinks(sender(),e.id)).links[0].path.split("/").at(-1)!};
+ await workflow.consent(access);
+ await assert.rejects(workflow.submit(access,{idempotencyKey:randomUUID(),values:{[signature.id]:"Avery Morgan",[text.id]:"word ".repeat(80).trim()}}),{code:"FIELDS_REQUIRED",message:/too long for its space/});
+ assert.equal((await workflow.submit(access,{idempotencyKey:randomUUID(),values:{[signature.id]:"Avery Morgan",[text.id]:"Unit 14, Harbour Business Park, 220 Old Quayside Road"}})).state,"completed");
+});
 test("durable scheduler expires envelopes and request limits and queues honest reminder mail",async()=>{
  const seed=await makeDraft("parallel");
  await transaction(async c=>{
