@@ -319,7 +319,9 @@ for(const width of [1440,390])await check(`ended session: the page and typed tex
  f.answers.delete("PATCH /api/envelopes/fixture-envelope");await open.getByRole("button",{name:"Try again"}).click();await open.getByText("Your draft is saved.").waitFor();assert.equal(state.saves,writes+1);
 },{width});
 await check("ended session: another person gets a fresh app without the typed text",async f=>{
- const {page,state}=f,asked=[];page.on("dialog",box=>{asked.push(box.type());void box.accept();});await signInAnswers(f,{person:"sam@accord.test"});await (await drawer(f)).locator("#envelope-title").fill("Private words");
+ const {page,state}=f,asked=[];page.on("dialog",box=>{asked.push(box.type());void box.accept();});await signInAnswers(f,{person:"sam@accord.test"});const open=await drawer(f);
+ // Nothing typed reaches the list, so it can only be seen when the app keeps it.
+  f.set("PATCH /api/envelopes/fixture-envelope",{error:"Sign in to your workspace.",code:"SIGN_IN_REQUIRED"},{status:401});await open.locator("#envelope-title").fill("Private words");
  state.status=401;await page.evaluate(()=>window.dispatchEvent(new Event("focus")));const dialog=page.getByRole("dialog",{name:"You were signed out"});await dialog.getByLabel("Email address").fill("sam@accord.test");await dialog.getByLabel("Password").fill("a fictional password");
  state.status=200;state.user="fixture-second-person";const before=(await f.identity()).timeOrigin;await dialog.getByRole("button",{name:"Sign in"}).click();await page.waitForURL(`${origin}/`);await page.locator(".app-sidebar").waitFor();
  assert.notEqual((await f.identity()).timeOrigin,before,"the page was not loaded again");assert.equal(await page.getByText("Private words").count(),0);assert.deepEqual(asked,[]);

@@ -58,7 +58,7 @@ await check("one draft comes from the first file, takes its name and is sent onc
  for(const text of ["Add at least one file.","Enter a name.","Enter a full email address.","Enter a name for the envelope."])await drawer.getByText(text,{exact:true}).waitFor();
  assert.equal(state.created,0,"nothing is made by a Continue that went nowhere");
  state.answers.set("POST envelopes",{status:400,body:{error:"“Broken.pdf” is damaged or not a PDF.",code:"PDF_INVALID"}});
- await drawer.locator("#pdf-upload").setInputFiles(upload("Broken.pdf"));await drawer.locator("li[data-state=refused]").getByText("“Broken.pdf” is damaged or not a PDF.").waitFor();assert.equal(state.created,0);
+ await drawer.locator("#pdf-upload").setInputFiles(upload("Broken.pdf"));await drawer.locator("li[data-state=refused]").waitFor();await drawer.getByRole("alert").getByText("“Broken.pdf” is damaged or not a PDF.").waitFor();assert.equal(state.created,0);
  state.answers.clear();
  await drawer.locator("#pdf-upload").setInputFiles([upload("Studio_agreement.pdf"),upload("Price list.pdf")]);await button(drawer,"Remove Price list.pdf").waitFor();
  assert.equal(state.created,1);assert.equal(state.uploads,2);assert.equal(await drawer.locator("li[data-state=refused]").count(),0,"an older refusal goes when new files are chosen");
@@ -130,18 +130,19 @@ await check("files: several at once, each with its own result, order by keyboard
  const drawer=await show(),[draft]=list;
  const chooser=page.waitForEvent("filechooser");await button(drawer,"Add file").click();assert.equal((await chooser).isMultiple(),true);
  await (await chooser).setFiles([upload("Second.pdf"),upload("Third.docx",Buffer.from("Fictional"),"application/vnd.openxmlformats-officedocument.wordprocessingml.document"),upload("Too large.pdf",Buffer.alloc(8*1024*1024+1))]);
- await drawer.locator("li[data-state=refused]").getByText("“Too large.pdf” is larger than 8 MB. Make it smaller or split it.").waitFor();
+ await drawer.locator("li[data-state=refused]").getByText("Not added",{exact:true}).waitFor();await drawer.getByRole("alert").getByText("“Too large.pdf” is larger than 8 MB. Make it smaller or split it.").waitFor();
+ const sizes=await drawer.locator(".file-tiles>li").evaluateAll(all=>all.map(one=>{const {width,height}=one.getBoundingClientRect();return `${Math.round(width)}x${Math.round(height)}`;}));assert.equal(new Set(sizes).size,1,`the cards differ: ${sizes}`);
  assert.equal(state.uploads,2);assert.deepEqual(state.uploadTypes,["application/pdf","application/vnd.openxmlformats-officedocument.wordprocessingml.document"]);
  await button(drawer,"Close the message about Too large.pdf").click();assert.equal(await drawer.locator("li[data-state]").count(),0);
  const order=()=>drawer.locator(".file-tiles b").allTextContents();assert.deepEqual(await order(),["Fixture agreement.pdf","Second.pdf","Third.docx"]);
- await drawer.getByRole("button",{name:/^Move Third\.docx/}).focus();await page.keyboard.press("ArrowLeft");assert.deepEqual(await order(),["Fixture agreement.pdf","Third.docx","Second.pdf"]);await focusOn(page,/^Move Third\.docx/);await drawer.getByText("Third.docx is now file 2 of 3.").waitFor({state:"attached"});
+ await drawer.getByRole("button",{name:/^Move Third\.docx/}).focus();await page.keyboard.press("ArrowLeft");assert.deepEqual(await order(),["Fixture agreement.pdf","Third.docx","Second.pdf"]);await focusOn(page,/^Move Third\.docx/);await page.waitForTimeout(450);await drawer.getByText("Third.docx is now file 2 of 3.").waitFor({state:"attached"});
  const from=await drawer.getByRole("button",{name:/^Move Second\.pdf/}).boundingBox(),to=await drawer.getByRole("button",{name:/^Move Fixture agreement/}).boundingBox();
  await page.mouse.move(...at(from,.5,.5));await page.mouse.down();await page.mouse.move(...at(to,.6,.5),{steps:8});await page.mouse.move(...at(to,.3,.5),{steps:4});await page.mouse.up();
  assert.deepEqual(await order(),["Second.pdf","Fixture agreement.pdf","Third.docx"]);await wait(()=>draft.documents.map(one=>one.name).join()==="Second.pdf,Fixture agreement.pdf,Third.docx","the order was not saved");
  // A file with fields asks, one without does not.
  await button(drawer,"Remove Third.docx").click();await button(drawer,"Remove Third.docx").waitFor({state:"detached"});assert.equal(await page.getByRole("alertdialog").count(),0);
  await button(drawer,"Remove Fixture agreement.pdf").click();const ask=page.getByRole("alertdialog",{name:"Remove Fixture agreement.pdf?"});await ask.getByText("1 field placed on this file will be removed too.").waitFor();await page.keyboard.press("Escape");await ask.waitFor({state:"detached"});await focusOn(page,"Remove Fixture agreement.pdf");
- state.answers.set("POST remove-document",{status:409,body:{error:"A template uses this file.",code:"DOCUMENT_IN_TEMPLATE"}});await button(drawer,"Remove Fixture agreement.pdf").click();await button(ask,"Remove").click();await drawer.locator("li").filter({hasText:"Fixture agreement.pdf"}).getByText("A template uses this file.").waitFor();
+ state.answers.set("POST remove-document",{status:409,body:{error:"A template uses this file.",code:"DOCUMENT_IN_TEMPLATE"}});await button(drawer,"Remove Fixture agreement.pdf").click();await button(ask,"Remove").click();await drawer.getByRole("alert").filter({hasText:"Fixture agreement.pdf"}).getByText("A template uses this file.").waitFor();
  state.answers.clear();await button(drawer,"Remove Fixture agreement.pdf").click();await button(ask,"Remove").click();await button(drawer,"Remove Fixture agreement.pdf").waitFor({state:"detached"});assert.deepEqual(draft.fields,[]);
 });
 
@@ -153,8 +154,12 @@ await check("files can be dropped anywhere on the first step",async({page,state,
 await check("people: order by keyboard and by dragging, access codes, and removing someone with fields",async({page,state,list,show})=>{
  const drawer=await show(),[draft]=list,order=()=>drawer.locator(".person-row input[aria-label=Name]").evaluateAll(all=>all.map(one=>one.value));
  assert.equal(await drawer.getByRole("button",{name:/^Move Avery/}).count(),0,"the order matters only when people sign one after another");
- await drawer.getByRole("checkbox",{name:/one after another/}).click();await drawer.getByRole("button",{name:/^Move Jordan Lee/}).focus();await page.keyboard.press("ArrowUp");assert.deepEqual(await order(),["Jordan Lee","Avery Morgan"]);await focusOn(page,/^Move Jordan Lee, signs as number 1/);
- const from=await drawer.getByRole("button",{name:/^Move Jordan/}).boundingBox(),to=await drawer.getByRole("button",{name:/^Move Avery/}).boundingBox();await page.mouse.move(...at(from,.5,.5));await page.mouse.down();await page.mouse.move(...at(to,.5,.5),{steps:8});await page.mouse.move(...at(to,.5,1.1),{steps:4});await page.mouse.up();assert.deepEqual(await order(),["Avery Morgan","Jordan Lee"]);
+ await drawer.getByRole("checkbox",{name:/one after another/}).click();await drawer.getByRole("button",{name:/^Move Jordan Lee/}).focus();await page.keyboard.press("ArrowUp");assert.deepEqual(await order(),["Jordan Lee","Avery Morgan"]);await focusOn(page,/^Move Jordan Lee, signs as number 1/);await page.waitForTimeout(450);
+ const from=await drawer.getByRole("button",{name:/^Move Jordan/}).boundingBox(),to=await drawer.getByRole("button",{name:/^Move Avery/}).boundingBox();await page.mouse.move(...at(from,.5,.5));await page.mouse.down();await page.mouse.move(...at(to,.5,.5),{steps:8});await page.mouse.move(...at(to,.5,1.1),{steps:4});
+ // While dragging a slot shows the new place and nothing is changed yet. Escape puts the person back.
+ const slot=drawer.locator(".sort-slot"),aim=async()=>{await wait(async()=>Math.abs((await slot.boundingBox()).y-first.y)>20,"the slot stays at the old place");assert.deepEqual(await order(),["Jordan Lee","Avery Morgan"]);},first=await drawer.locator("[data-dragging]").evaluate(node=>{const {top,height}=node.parentElement.getBoundingClientRect();return {y:top,height};});
+ await aim();await page.keyboard.press("Escape");assert.equal(await slot.count(),0);assert.deepEqual(await order(),["Jordan Lee","Avery Morgan"]);assert.equal(await page.getByRole("dialog").count(),1);await page.mouse.up();
+ await page.waitForTimeout(450);await page.mouse.move(...at(from,.5,.5));await page.mouse.down();await page.mouse.move(...at(to,.5,1.1),{steps:8});await aim();await page.mouse.up();assert.deepEqual(await order(),["Avery Morgan","Jordan Lee"]);assert.equal(await drawer.locator(".sort-slot,[data-sorting],[data-dragging]").count(),0);
  await wait(()=>draft.routing==="sequential"&&draft.recipients[1].name==="Jordan Lee"&&draft.recipients[1].routing_order===2,"the order was not saved");
  const code=drawer.getByLabel("Access code",{exact:true});await button(drawer,"Protect with an access code for Jordan Lee").click();await code.fill("short");await cont(drawer);await drawer.getByText("Use 6 characters or more.").waitFor();await code.fill("Fixture-1");
  await wait(()=>draft.recipients[1].has_access_code,"the code was not saved");const count=state.saves;await named(drawer).fill("Avery Kept");await saved(state,count+1);assert.equal("accessCode" in state.patches.at(-1).recipients[1],false,"a saved code is not sent again");
@@ -162,6 +167,15 @@ await check("people: order by keyboard and by dragging, access codes, and removi
  await button(drawer,"Remove Avery Kept").click();const ask=page.getByRole("alertdialog",{name:"Remove Avery Kept?"});await ask.getByText("1 field placed for this person will be removed too.").waitFor();await button(ask,"Remove").click();
  assert.deepEqual(await order(),["Jordan Lee"]);assert.equal(await button(drawer,"Remove Jordan Lee").count(),0,"someone has to sign");await wait(()=>draft.recipients.length===1&&!draft.fields.length,"the person was not removed");
 },()=>{const draft=two();draft.fields=[signature(draft)];return {list:[draft]};});
+
+await check("a document opens in a window of its own, from its card and from the review",async({page,list,show})=>{
+ const drawer=await show(),[draft]=list,name=draft.documents[0].name,window=page.getByRole("dialog",{name,exact:true});
+ const buttons=drawer.locator(".file-buttons").first();assert.equal(await buttons.evaluate(node=>getComputedStyle(node).opacity),"0");
+ await drawer.locator(".file-tiles>li").first().hover();await wait(async()=>await buttons.evaluate(node=>getComputedStyle(node).opacity)==="1","the buttons do not appear");
+ await button(drawer,`View ${name}`).click();await drawn(window);assert.equal(await window.locator(".document-page").count(),draft.documents[0].geometry.length);assert.equal(await window.locator(".place-shown").count(),2);
+ await page.keyboard.press("Escape");await window.waitFor({state:"detached"});await focusOn(page,`View ${name}`);assert.equal(await page.getByRole("dialog").count(),1,"only the window closes");
+ await cont(drawer);await drawn(drawer);await cont(drawer);await drawer.getByRole("button",{name:`View ${name}`}).click();await drawn(window);await button(window,"Close").click();await window.waitFor({state:"detached"});await drawer.locator(".draft-summary").waitFor();
+},()=>{const draft=two();draft.fields=[signature(draft),{...signature(draft),id:"00000000-0000-4000-8000-0000000000f2",recipientId:draft.recipients[1].id,x:300}];return {list:[draft]};});
 
 // Placing fields
 await check("a tool follows the pointer, lands where the page is pressed and is put away with Escape",async f=>{

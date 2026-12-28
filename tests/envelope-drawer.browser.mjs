@@ -49,7 +49,7 @@ await check("switching between Details and Activity keeps the page, what is type
 await check("the drawer gives back the focus and keeps search and filters",async({page,list,drawer,settled,start})=>{
  await start();const search=page.getByRole("textbox",{name:"Search envelopes"}),recipient=page.getByLabel("Recipient",{exact:true}),filters=page.getByRole("button",{name:/^Additional filters/});
  await search.fill("Fixture");await filters.click();await recipient.fill("Avery");await button(page,"Apply").click();await page.evaluate(()=>{window.sentinel="kept";});
- await page.locator(".document-link").click();await drawer.locator("#envelope-title").waitFor();await settled();assert.equal((await drawer.boundingBox()).width,1296);await button(drawer,"Close").click();await drawer.waitFor({state:"detached"});
+ await page.locator(".document-link").click();await drawer.locator("#envelope-title").waitFor();await settled();assert.equal((await drawer.boundingBox()).width,960);await button(drawer,"Close").click();await drawer.waitFor({state:"detached"});
  assert.equal(await search.inputValue(),"Fixture");assert.equal(await page.evaluate(()=>document.activeElement?.classList.contains("document-link")),true);await filters.click();assert.equal(await recipient.inputValue(),"Avery");await page.keyboard.press("Escape");await recipient.waitFor({state:"detached"});
  await page.getByRole("link",{name:`Open ${list[0].title}`,exact:true}).click();await drawer.locator("#envelope-title").waitFor();await page.keyboard.press("Escape");await drawer.waitFor({state:"detached"});assert.equal(await page.evaluate(()=>window.sentinel),"kept");
 });
@@ -94,7 +94,9 @@ for(const role of ["read-only","sender"])await check(`${role==="sender"?"a colle
 await check("a draft that was deleted can only be brought back, by an administrator",async({state,list,drawer,show})=>{
  state.answers.set("POST manage/lifecycle",()=>{list[0].lifecycle={};return {body:{}};});
  list[0].lifecycle={};await show();await button(drawer,"Close").click();await drawer.waitFor({state:"detached"});
- list[0].lifecycle={deleted_at:"2026-11-28T00:00:00Z"};await drawer.page().locator(".document-link").first().click();await drawer.getByText("This draft was deleted.").waitFor();assert.equal(await button(drawer,"Continue").count(),0);
+ list[0].lifecycle={deleted_at:"2026-11-28T00:00:00Z"};
+ // By its address: the list may already be without it.
+ await drawer.page().goto(new URL(`/envelopes?envelope=${list[0].id}`,drawer.page().url()).href);await drawer.getByText("This draft was deleted.").waitFor();assert.equal(await button(drawer,"Continue").count(),0);
  await button(drawer,"Restore").click();await button(drawer,"Continue").waitFor();
 });
 

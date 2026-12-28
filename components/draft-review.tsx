@@ -1,7 +1,7 @@
 "use client";
-import { FileText } from "lucide-react";
+import { Eye,FileText } from "lucide-react";
 import { missingFields,type DraftStep } from "@/lib/envelope-wizard";
-import type { EnvelopeView,ReissueCodeRequirement } from "@/lib/ui-types";
+import type { DocumentView,EnvelopeView,ReissueCodeRequirement } from "@/lib/ui-types";
 import { counted } from "@/lib/utils";
 import { Choice } from "./app-kit";
 import { PersonDot } from "./draft-details";
@@ -16,12 +16,12 @@ export type CodeDecision={removed:Record<string,boolean>;reason:string};
 export const codesToDecide=(draft:EnvelopeView):ReissueCodeRequirement[]=>(draft.reissueCodeRequirements??[]).filter(requirement=>!draft.recipients.some(person=>person.id===requirement.recipientId&&((person.has_access_code&&person.accessCode!==null)||(person.accessCode?.length??0)>=6)));
 export const codesDecided=(open:ReissueCodeRequirement[],decision:CodeDecision)=>!open.length||(open.every(requirement=>decision.removed[requirement.originalRecipientId])&&decision.reason.trim().length>=3);
 
-export function DraftReview({draft,busy,emailOff,days,onDays,decision,onDecision,onChange}:{draft:EnvelopeView;busy:boolean;emailOff:boolean;days:number;onDays:(days:number)=>void;decision:CodeDecision;onDecision:(decision:CodeDecision)=>void;onChange:(step:DraftStep,focus:string)=>void}) {
+export function DraftReview({draft,busy,emailOff,days,onDays,decision,onDecision,onView,onChange}:{draft:EnvelopeView;busy:boolean;emailOff:boolean;days:number;onDays:(days:number)=>void;decision:CodeDecision;onDecision:(decision:CodeDecision)=>void;onView:(document:DocumentView)=>void;onChange:(step:DraftStep,focus:string)=>void}) {
   const {documents,recipients,fields}=draft,ordered=recipients.length>1&&draft.routing==="sequential",open=codesToDecide(draft),pages=new Set(fields.map(field=>`${field.documentId}:${field.page}`)).size;
   const link=(what:string,step:DraftStep,focus:string)=><Button type="button" variant="link" disabled={busy} aria-label={`Change ${what}`} onClick={()=>onChange(step,focus)}>Change</Button>;
   return <div className="draft-form">
     <dl className="draft-summary">
-      <div><dt>Documents</dt><dd><ul>{documents.map(file=><li key={file.id}><FileText size={16} aria-hidden="true"/><span>{file.name} <small>{counted(file.geometry.length,"page")}</small></span></li>)}</ul></dd>{link("documents","details","draft-documents")}</div>
+      <div><dt>Documents</dt><dd><ul>{documents.map(file=><li key={file.id}><button type="button" className="review-file" title={file.name} aria-label={`View ${file.name}, ${counted(file.geometry.length,"page")}`} onClick={()=>onView(file)}><FileText size={16} aria-hidden="true"/><span><b>{file.name}</b><small>{counted(file.geometry.length,"page")}</small></span><Eye size={16} aria-hidden="true"/></button></li>)}</ul></dd>{link("documents","details","draft-documents")}</div>
       <div><dt>{recipients.length<2?"Signs":ordered?"Sign in this order":"Sign at the same time"}</dt><dd><ul>{recipients.map((person,index)=><li key={person.id}><PersonDot person={person} index={index} ordered={ordered}/><span>{person.name}<small>{person.email} · {counted(fields.filter(field=>field.recipientId===person.id).length,"field")}{(person.accessCode||(person.has_access_code&&person.accessCode!==null))?" · access code":""}</small></span></li>)}</ul></dd>{link("people","details","draft-people")}</div>
       <div><dt>Message</dt><dd>{draft.title}{draft.note?.trim()&&<small className="draft-note">{draft.note.trim()}</small>}</dd>{link("message","details","envelope-title")}</div>
       <div><dt>Fields</dt><dd>{counted(fields.length,"field")} on {counted(pages,"page")}</dd>{link("fields","fields","")}</div>

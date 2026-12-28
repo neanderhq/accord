@@ -101,7 +101,7 @@ async function drawers(page,state,width,reduced){
   await click(trigger);const drawer=page.locator(selector);await drawer.waitFor();
   if(!reduced)await sample(drawer,{duration:300,panel:true});
   else assert.equal(await drawer.evaluate(el=>el.getAnimations().length),0);
-  await settle(drawer);const box=await drawer.boundingBox();assert.equal(Math.round(box.width),width>900?width*.9:width);assert.equal(Math.round(box.x),width>900?Math.round(width*.1):0);
+  await settle(drawer);const box=await drawer.boundingBox();assert.equal(Math.round(box.width),width>900?960:width);assert.equal(Math.round(box.x),width>900?width-960:0);
   await drawer.getByRole("button",{name:"Close",exact:true}).focus();await page.keyboard.press("Tab");
   assert.equal(await drawer.evaluate(el=>el.contains(document.activeElement)),true);
   assert.equal(await page.evaluate(()=>document.body.hasAttribute("data-scroll-locked")),true);
