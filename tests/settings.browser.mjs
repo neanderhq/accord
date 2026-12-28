@@ -75,6 +75,30 @@ for(const width of [1440,390])await check(`a CSV file is chosen with a button th
   await page.getByRole("button",{name:"Start another batch"}).click();await field.getByText("No file chosen",{exact:true}).waitFor();assert.equal(await page.locator("#bulk-roster").inputValue(),"");
   await go("contacts");await page.getByRole("button",{name:"Import contacts"}).click();const dialog=page.getByRole("dialog",{name:"Import contacts"});await row(dialog,"CSV file");await dialog.getByText("Imported 1").waitFor();await look(f,`import-${width}`);
 },{width});
+for(const width of [1440,390])for(const dark of [false,true])await check(`every status is the same round badge with a dot (${width}px, ${dark?"dark":"light"})`,async f=>{
+  const {page,state,set,go}=f,look=name=>f.look(`status-${name}-${width}${dark?"-dark":""}`);await page.emulateMedia({colorScheme:dark?"dark":"light"});
+  f.look=async name=>{await page.waitForTimeout(250);if(process.env.SHOTS)await page.screenshot({path:`${process.env.SHOTS}/${name}.png`});if(name.includes("envelopes"))assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);else await fits(page,name);};
+  const badges=async(name,...texts)=>{
+    for(const text of texts)await page.getByText(text,{exact:true}).locator("visible=true").first().waitFor();await look(name);
+    const shown=await Promise.all(texts.map(text=>page.getByText(text,{exact:true}).locator("visible=true").first().evaluate((node,text)=>{
+      const badge=node.closest(".status")??node,css=getComputedStyle(badge),dot=badge.querySelector(".status-dot"),box=badge.getBoundingClientRect(),point=dot?.getBoundingClientRect();
+      return {text,height:Math.round(box.height),round:parseFloat(css.borderTopLeftRadius)>=box.height/2,dot:!!point&&Math.round(point.width)===5&&Math.round(point.height)===5&&point.left>box.left&&getComputedStyle(dot).backgroundColor===css.color,edge:css.borderTopColor};
+    },text)));
+    assert.deepEqual(shown,texts.map(text=>({text,height:shown[0].height,round:true,dot:true,edge:"rgba(0, 0, 0, 0)"})),name);return shown[0].height;
+  };
+  const member=(id,name,active)=>({id,user_id:id,name,email:`${id}@accord.test`,role:"sender",active,envelopes:0}),invite=(id,expired)=>({id,email:`${id}@accord.test`,role:"sender",created_at:made,expires_at:made,expired,invited_by:"Alex Rivera"});
+  set("GET /api/team",[member("u2","Jordan Lee",true),member("u3","Riley Brooks",false)]);set("GET /api/manage/invites",[invite("robin",false),invite("casey",true)]);await go("team");const height=[await badges("team","Active","Access removed","Waiting","Expired")];
+  // However wide the badge is, the menus stand under each other.
+  const ends=await page.getByRole("button",{name:/^More actions for (?:Jordan|Riley)/}).evaluateAll(all=>all.map(one=>Math.round(one.getBoundingClientRect().right)));assert.equal(ends.length,2);assert.equal(ends[0],ends[1],"the menus are not in line");
+  await go("email-jobs");height.push(await badges("email-jobs","Email is off","Not running","Off"));
+  set("GET /api/manage/deliveries",{mail:[mail("m1",{status:"not_configured"}),mail("m2",{status:"provider_accepted"}),mail("m3",{status:"failed"})],mailAttempts:[],webhooks:[],webhookAttempts:[]});await go("delivery-log");height.push(await badges("delivery-log","Waiting: email is off","Sent","Not delivered"));
+  const [first]=state.envelopes,more=(id,values)=>({...structuredClone(first),id,title:`Fixture ${id}`,mail_problem:null,locked:false,...values});Object.assign(first,{state:"sent",mail_problem:"failed",locked:true});state.envelopes.push(more("second",{state:"sent",mail_problem:"unconfirmed"}),more("third",{state:"completed",archived_at:made}),more("fourth",{state:"voided",deleted_at:made}));
+  await page.goto(`${origin}/envelopes`);height.push(await badges("envelopes","Awaiting signature","Email not delivered","Signer locked out","Email not confirmed"));
+  // Badges under each other have a gap, and leave the title its room.
+  const [one,two,three]=await page.locator("tbody tr").first().locator(".status").evaluateAll(all=>all.map(node=>node.getBoundingClientRect().toJSON()));assert.ok(two.top-one.bottom>=3&&three.top-two.bottom>=3,"the badges touch");assert.ok((await page.locator(".document-link").first().boundingBox()).width>=180,"the title is squeezed");
+  for(const [view,state] of [["Archived","Completed"],["Deleted","Voided"]]){await page.getByLabel("Show",{exact:true}).click();await page.getByRole("option",{name:view}).click();await page.locator("tbody .status").first().waitFor();const row=page.locator("tbody tr").first();assert.deepEqual(await row.locator(".status").evaluateAll(all=>all.map(one=>[one.textContent,!!one.querySelector(".status-dot")])),[[state,true],[view,true]]);await look(`envelopes-${view.toLowerCase()}`);}
+  assert.equal(new Set(height).size,1,`the badges are ${height} px high`);
+},{width});
 for(const width of [1440,390,320])await check(`the delivery log says who, which envelope and what now, in plain words (${width}px)`,async f=>{
   const {page,set,go}=f;set("GET /api/manage/deliveries",{mail:[mail("m1",{status:"not_configured",last_error:"Neander managed email is not provisioned"}),mail("m2",{kind:"reminder",status:"waiting",last_error:"Waiting for earlier recipient"}),mail("m3",{kind:"completion_copy",status:"failed",attempts:3,last_error:"SES throttled the request"})],mailAttempts:[],webhooks:[],webhookAttempts:[]});set("POST /api/manage/retry",{});
   await go("delivery-log");const table=page.locator(".delivery-table").first(),rows=table.locator("tbody tr");await rows.first().waitFor();await look(f,`delivery-log-${width}`);

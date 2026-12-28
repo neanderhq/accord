@@ -1,6 +1,7 @@
 "use client";
 import { formatMinute } from "@/lib/dates";
 import { deliveryText } from "@/lib/delivery-text";
+import { StatusBadge } from "./app-kit";
 import Link from "./workspace-link";
 import { Button } from "./ui/button";
 import { Table,TableBody,TableCell,TableHead,TableHeader,TableRow } from "./ui/table";
@@ -10,7 +11,7 @@ type Event={id:string;event:string;envelope_id:string;title?:string|null;status:
 export type DeliveryLog={mail:Delivery[];mailAttempts:{id:string;job_id:string;status:string;detail:string;created_at:string}[];webhooks:Event[];webhookAttempts:{id:string;event_id:string;status:string;created_at:string}[]};
 const mailKinds:Record<string,string>={signing_request:"Request to sign",link_reissue:"New link to sign",reminder:"Reminder",completion_copy:"Signed copy",external_completion_copy:"Signed copy",sent_copy:"Copy of what was sent",signing_cancelled:"No signature needed",sender_notification:"News for the sender",staff_invite:"Invitation to the workspace",signing_start_verification:"Email check for a signing link"};
 const kindText=(kind:string)=>mailKinds[kind]??kind.replaceAll("_"," ").replace(/^./,letter=>letter.toUpperCase());
-const tone=(status:string)=>["sent","delivered","accepted","provider_accepted","succeeded","success"].includes(status)?"status-completed":["failed","dead","exhausted"].includes(status)?"status-declined":["cancelled","qa_blocked"].includes(status)?"status-voided":"status-sent";
+const tone=(status:string)=>["sent","delivered","accepted","provider_accepted","succeeded","success"].includes(status)?"completed":["failed","dead","exhausted"].includes(status)?"declined":["cancelled","qa_blocked"].includes(status)?"voided":"sent";
 /** What the technical answer means for the person who reads it. */
 const details:Record<string,string>={
   "Neander managed email is not provisioned":"Goes out when email is turned on.","Not delivered yet":"It is next in line.","Waiting for earlier recipient":"Goes out when it is their turn.","Request no longer eligible":"Not needed any more.",
@@ -20,7 +21,7 @@ const details:Record<string,string>={
 const EnvelopeLink=({id,title}:{id:string|null;title?:string|null})=>id&&title?<Link className="underline underline-offset-3" href={`/envelopes/${id}`}>{title}</Link>:<span className="text-muted-foreground">—</span>;
 export function SettingsDeliveryLog({log,role,busy,onRetry}:{log:DeliveryLog|undefined;role:string;busy:boolean;onRetry:(kind:"mail"|"webhook",id:string)=>void}) {
   const retry=(kind:"mail"|"webhook",item:{id:string;status:string;attempts:number},what:string)=>role!=="admin"?<span className="text-muted-foreground">Admin only</span>:["retry","failed"].includes(item.status)&&item.attempts<5?<Button size="sm" variant="outline" disabled={busy} aria-label={`Retry ${what}`} onClick={()=>onRetry(kind,item.id)}>Retry</Button>:<span className="text-muted-foreground" aria-hidden="true">—</span>;
-  const status=(item:{status:string;last_error:string|null})=><><span className={`status ${tone(item.status)}`}>{deliveryText(item.status)}</span>{item.last_error&&<small className="delivery-detail">{details[item.last_error]??item.last_error}</small>}</>;
+  const status=(item:{status:string;last_error:string|null})=><><StatusBadge tone={tone(item.status)}>{deliveryText(item.status)}</StatusBadge>{item.last_error&&<small className="delivery-detail">{details[item.last_error]??item.last_error}</small>}</>;
   return <div className="settings-cards">
     <div className="settings-card"><div className="settings-card-head"><div><h2>Email</h2><p>The last 200 emails, newest first.</p></div></div><div className="overflow-auto"><Table className="settings-table delivery-table"><TableHeader><TableRow><TableHead>Email</TableHead><TableHead>Envelope</TableHead><TableHead>Status</TableHead><TableHead>Created</TableHead><TableHead><span className="sr-only">Retry</span></TableHead></TableRow></TableHeader><TableBody>
       {log?.mail.map(job=><TableRow key={job.id}><TableCell><span className="font-medium">{kindText(job.kind)}</span>{(job.name||job.email)&&<small className="delivery-detail">To {job.name&&job.email?`${job.name}, ${job.email}`:job.name||job.email}</small>}</TableCell><TableCell className="delivery-envelope"><EnvelopeLink id={job.envelope_id} title={job.title}/></TableCell><TableCell>{status(job)}</TableCell><TableCell className="whitespace-nowrap text-muted-foreground">{formatMinute(job.created_at)}</TableCell><TableCell>{retry("mail",job,`${kindText(job.kind)} to ${job.name??job.email??"this person"}`)}</TableCell></TableRow>)}

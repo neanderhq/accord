@@ -1,7 +1,7 @@
 "use client";
 import { Copy,MailX,MoreHorizontal,RotateCcw,Send,UserCheck,UserMinus,UserPlus } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { api, useWorkspace, Choice, ErrorNotice } from "@/components/app-kit";
+import { api, useWorkspace, Choice, ErrorNotice, StatusBadge } from "@/components/app-kit";
 import { ContentLoader } from "@/components/content-loader";
 import { useKnown } from "@/components/workspace-context";
 import { useNewest,useSavingGuard } from "@/components/navigation-guard";
@@ -54,7 +54,7 @@ export default function Page(){
   <TableBody>{shown.length===0?<TableRow><TableCell colSpan={5} className="team-empty">No members match this filter.</TableCell></TableRow>:shown.map(m=>{const self=m.user_id===w.workspace.userId;return <TableRow key={m.id}>
    <TableCell><div className="team-person"><InitialsAvatar id={m.user_id} name={m.name} size="small"/><div><strong>{m.name}{self&&<span className="team-you"> (you)</span>}</strong><span>{m.email}</span></div></div></TableCell>
    <TableCell className="team-count">{m.envelopes} {m.envelopes===1?"envelope":"envelopes"}</TableCell>
-   <TableCell><span className={`status ${m.active?"status-completed":"status-voided"}`}>{m.active?"Active":"Access removed"}</span></TableCell>
+   <TableCell><StatusBadge tone={m.active?"completed":"voided"}>{m.active?"Active":"Access removed"}</StatusBadge></TableCell>
    <TableCell className="team-role"><Choice label={`Role for ${m.name}`} disabled={busy||self} value={m.role} onChange={role=>{if(!busy&&!self)void change(m,m.active,role);}} options={roleOptions}/></TableCell>
    <TableCell className="team-actions"><DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label={`More actions for ${m.name}`} disabled={busy||self}><MoreHorizontal/></Button></DropdownMenuTrigger><DropdownMenuContent align="end">{m.active?<DropdownMenuItem variant="destructive" onSelect={()=>{setFailure(null);setReassign("none");setRemoving(m);}}><UserMinus/>Remove access</DropdownMenuItem>:<DropdownMenuItem onSelect={()=>void change(m,true)}><UserCheck/>Reactivate</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></TableCell>
   </TableRow>;})}</TableBody></Table>
@@ -66,7 +66,7 @@ export default function Page(){
   <TableBody>{invites.map(i=><TableRow key={i.id}>
    <TableCell><div className="team-person"><div><strong>{i.email}</strong><span>{i.invited_by?`Invited by ${i.invited_by} · `:""}{formatMinute(i.created_at)}</span></div></div></TableCell>
    <TableCell className="team-count">{roleLabel[i.role]??i.role}</TableCell>
-   <TableCell><span className={`status ${i.expired?"status-voided":"status-sent"}`}>{i.expired?"Expired":"Waiting"}</span></TableCell>
+   <TableCell><StatusBadge tone={i.expired?"voided":"sent"}>{i.expired?"Expired":"Waiting"}</StatusBadge></TableCell>
    <TableCell>{i.expired?<Button variant="outline" size="sm" disabled={busy} aria-label={`Resend the invitation for ${i.email}`} onClick={()=>void resend(i)}><RotateCcw/>Resend</Button>:<Button variant="outline" size="sm" disabled={busy} aria-label={`Copy the invitation link for ${i.email}`} onClick={()=>void copyLink(i)}><Copy/>Copy link</Button>}</TableCell>
    <TableCell className="team-actions"><DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label={`More actions for ${i.email}`} disabled={busy}><MoreHorizontal/></Button></DropdownMenuTrigger><DropdownMenuContent align="end">{!i.expired&&<DropdownMenuItem onSelect={()=>void resend(i)}><RotateCcw/>Resend</DropdownMenuItem>}<DropdownMenuItem variant="destructive" onSelect={()=>{setFailure(null);setNotice("");setCopied(null);setCancelling(i);}}><MailX/>Cancel invitation</DropdownMenuItem></DropdownMenuContent></DropdownMenu></TableCell>
   </TableRow>)}</TableBody></Table>}

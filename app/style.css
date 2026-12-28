@@ -770,6 +770,7 @@ select#bulk-template:not([multiple]):not([size]):dir(rtl) { background-position:
   .team-table tbody tr { display: grid; padding: 16px; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; }
   .team-section .team-table tbody tr td { display: block; padding: 0; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
   .team-table tbody td:first-child { grid-column: 1 / -1; }
+  .team-table tbody td:last-child:not(:first-child) { justify-self: end; }
   .team-table .team-person > div { min-width: 0; }
 }
 /* Blue text needs a lighter blue on dark. */
@@ -784,7 +785,8 @@ select#bulk-template:not([multiple]):not([size]):dir(rtl) { background-position:
 .envelope-drawer .mail-problems{margin:20px 28px 0}
 .mail-problem-address{font-size:12px;color:var(--muted-foreground)}
 .mail-problem-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-.status:has(+.mail-problem-label){margin-right:4px}
+/* One under the other, so that more than one leaves the title its room. */
+.status-stack{display:grid;justify-items:start;gap:4px}
 @media(max-width:900px){.envelope-drawer .mail-problems{margin:16px 16px 0}}
 /* Documents with all their pages under each other */
 .document{display:grid;gap:14px;scroll-margin-top:170px;outline:none}
