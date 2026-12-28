@@ -1203,6 +1203,17 @@ test("a PDF with form boxes keeps the uploaded file beside the prepared one, thr
  assert.ok(!signed.catalog.has(PDFName.of("AcroForm")));assert.ok(!signed.getPage(0).node.has(PDFName.of("Annots")));
 });
 
+test("accents, & and apostrophes in a file name reach the signed document; unsafe names are refused by name",async()=>{
+ const owner=sender(),name="Müller & Co's contract.pdf",{e,fields}=await makeDraft("parallel",false,owner,{name,bytes:portrait});
+ assert.equal(e.documents[0].name,name);
+ await workflow.sendEnvelope(owner,e.id,{version:e.version,confirmed:true,expiresInDays:7});
+ const links=await workflow.verificationLinks(owner,e.id);
+ for(const r of e.recipients){const a={token:links.links.find(l=>l.email===r.email)!.path.split("/").at(-1)!,ua:"Synthetic signer"};assert.equal((await workflow.signingView(a)).documents[0].name,name);await workflow.consent(a);await workflow.submit(a,{idempotencyKey:randomUUID(),values:Object.fromEntries(fields.filter(v=>v.recipientId===r.id).map(v=>[v.id,v.type==="date"?"2026-11-16":r.name]))});}
+ const done=await workflow.getEnvelope(owner,e.id);assert.ok(done.outputs.some(o=>o.name==="Müller & Co's contract-signed.pdf"));
+ const draft=await workflow.createEnvelope(owner,"Synthetic file names");
+ for(const [bad,shown] of [["../up.pdf",/“..□up\.pdf” has \/ in its name/],["notes.txt",/“notes\.txt” is not a PDF or DOCX file/]] as const)await assert.rejects(workflow.uploadDocument(owner,draft.id,draft.version,bad,portrait),(error:Error)=>shown.test(error.message));
+});
+
 test("STEP 2 features: contact import, reusable template, real DOCX conversion, drawing and all six field types",async()=>{
  const contactSuffix=randomUUID().slice(0,8),csvText=`name,email\r\nAvery Morgan,avery${contactSuffix}@contact.test\r\nAvery Morgan,avery${contactSuffix}@contact.test\r\nBad Name,bad-email\r\nJordan Lee,jordan${contactSuffix}@contact.test`;
  const imported=await f.importContacts(sender(),csvText);assert.equal(imported.imported,2);assert.deepEqual(imported.errors,[{row:3,error:"Duplicate in CSV"},{row:4,error:"Invalid name/email or column count"}]);

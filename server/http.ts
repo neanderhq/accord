@@ -39,7 +39,9 @@ export async function boundedBody(req:Request,max:number) {
   return Buffer.concat(chunks);
 }
 export async function body(req:Request) {try{return JSON.parse((await boundedBody(req,256*1024)).toString());}catch(e){if(e instanceof AppError)throw e;fail(400,"JSON_INVALID","The request body is not valid JSON.");}}
+// Browsers save under the second, exact name; the plain one is for programs that cannot read it (RFC 6266).
+const encodedName=(name:string)=>encodeURIComponent(name.toWellFormed().replace(/\p{Cc}/gu,"_")).replace(/['()*]/g,character=>`%${character.charCodeAt(0).toString(16).toUpperCase()}`);
 export function file(d:{bytes:Buffer;name:string;sha256:string;kind?:string}) {
   const contentType=d.kind==="receipt"?"application/json":"application/pdf";
-  return new Response(new Uint8Array(d.bytes),{headers:{...noStore,"Content-Type":contentType,"Content-Length":String(d.bytes.length),"Content-Disposition":`inline; filename="${d.name.replace(/[^a-zA-Z0-9 ._-]/g,"_")}"`,"X-Content-SHA256":d.sha256,"Content-Security-Policy":"sandbox"}});
+  return new Response(new Uint8Array(d.bytes),{headers:{...noStore,"Content-Type":contentType,"Content-Length":String(d.bytes.length),"Content-Disposition":`inline; filename="${d.name.replace(/[^a-zA-Z0-9 ._-]/g,"_")}"; filename*=UTF-8''${encodedName(d.name)}`,"X-Content-SHA256":d.sha256,"Content-Security-Policy":"sandbox"}});
 }

@@ -6,6 +6,8 @@ import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFObject, PDFPa
 import { MAX_BYTES, flatten, inspectPdf, preparePdf, syntheticPdf } from "../server/pdf";
 import { hash } from "../server/crypto";
 import { fromDocx, pdfNotice, type Field } from "../lib/model";
+import { MAX_FILE_NAME, checkFileName } from "../lib/file-name";
+import { file as fileResponse } from "../server/http";
 import { paintedPages } from "./helpers/signing-pdf";
 
 const fixture = (name: string) => readFileSync(new URL(`fixtures/pdf/${name}.pdf`, import.meta.url));
@@ -213,4 +215,17 @@ test("only a DOCX is called converted", () => {
   assert.equal(fromDocx({ converted: true, converter: "bounded-docx-layout-v3" }), true);
   assert.equal(fromDocx({ converted: true, converter: "pdf-page-copy-v1+marks" }), false);
   assert.equal(fromDocx({ converted: false, converter: "" }), false); assert.equal(pdfNotice("bounded-docx-layout-v3"), null);
+});
+test("ordinary file names are kept; only unsafe characters are refused, and named", () => {
+  for (const name of ["Müller & Co's contract.pdf", "Vertrag (final) – 50% #2, v1+2.pdf", "契約書.pdf", "What’s next?.pdf", "عقد.pdf", "a".repeat(MAX_FILE_NAME - 4) + ".pdf"]) assert.equal(checkFileName(name).name, name);
+  assert.equal(checkFileName("Mu\u0308ller.pdf").name, "Müller.pdf", "macOS writes accents as two characters");
+  const refusals: [string, RegExp][] = [["../secret.pdf", /has \/ in its name.*without it/], ["a\\b<c>.pdf", /has \\ and < and > in its name.*without them/], ["fdp\u202e.exe.pdf", /has an invisible character in its name/], ["a\r\nb.pdf", /has an invisible character/], ["  ", /has no name/], ["\ud800.pdf", /can’t be read/], ["a".repeat(MAX_FILE_NAME + 1), /longer than 120 characters/]];
+  for (const [name, problem] of refusals) { const result = checkFileName(name); assert.match(result.problem!, problem); assert.doesNotMatch(result.problem!, /[\p{Cc}\u202e]/u); }
+});
+test("a download carries the exact name and a plain one", () => {
+  const header = (name: string) => fileResponse({ bytes: Buffer.from("abc"), sha256: hash("abc"), name }).headers.get("content-disposition")!;
+  const value = header("Müller & Co's (final).pdf");
+  assert.equal(value, "inline; filename=\"M_ller _ Co_s _final_.pdf\"; filename*=UTF-8''M%C3%BCller%20%26%20Co%27s%20%28final%29.pdf");
+  assert.equal(decodeURIComponent(value.split("UTF-8''")[1]), "Müller & Co's (final).pdf");
+  assert.doesNotMatch(header("a\"; x=1\r\nSet-Cookie: a\ud800.pdf"), /[\r\n]|x=1/);
 });
