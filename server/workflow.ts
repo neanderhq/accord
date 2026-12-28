@@ -1,4 +1,4 @@
-import { queueStatus,queueSigning,mailConfigured,type StatusNotificationOptions } from "./automation";
+import { mailProblems,queueStatus,queueSigning,mailConfigured,type StatusNotificationOptions } from "./automation";
 import { convertDocx } from "./docx";
 import { createHmac, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
@@ -84,9 +84,11 @@ export async function getEnvelopeActivity(p:Principal,envelopeId:string,before:s
     return activityPage(c,e.id,before===null?null:z.guid().parse(before));
   });
 }
+const isOpen=(state:string)=>["sent","viewed","part-signed"].includes(state);
 export async function details(c:PoolClient,e:Envelope) {
   const docs=(await c.query("SELECT id,name,sha256,size,geometry,EXISTS(SELECT 1 FROM source_files s WHERE s.document_id=documents.id) AS converted,coalesce((SELECT converter FROM source_files s WHERE s.document_id=documents.id),'') AS converter FROM documents WHERE envelope_id=$1 ORDER BY created_at,id",[e.id])).rows;
   const rs=(await c.query("SELECT id,name,email,routing_order,status,consent_at,signed_at,access_verifier IS NOT NULL AS has_access_code FROM recipients WHERE envelope_id=$1 ORDER BY routing_order,id",[e.id])).rows;
+  if(isOpen(e.state))for(const problem of await mailProblems(c,e.company_id,e.id))Object.assign(rs.find(r=>r.id===problem.recipient_id)??{},{mail_problem:problem.status});
   const activity=await activityPage(c,e.id);
   const outs=(await c.query("SELECT id,document_id,name,kind,sha256,size FROM outputs WHERE envelope_id=$1 ORDER BY created_at,id",[e.id])).rows;
   const deliveries=(await c.query("SELECT id,kind,status,attempts,last_error,created_at FROM outbox WHERE envelope_id=$1 ORDER BY created_at",[e.id])).rows;
@@ -108,6 +110,10 @@ export async function workspace(p:Principal) {return transaction(async c=>{
     (SELECT jsonb_agg(jsonb_build_object('name',r.name,'email',r.email,'status',r.status) ORDER BY r.routing_order) FROM recipients r WHERE r.envelope_id=e.id) AS recipients
     FROM envelopes e JOIN "user" u ON u.id=e.owner_id LEFT JOIN envelope_lifecycle l ON l.envelope_id=e.id
     WHERE ${envelopeReadFilter} ORDER BY e.created_at DESC`,[p.companyId,p.userId,m.role])).rows;
+  // One certain failure outweighs an email that may have arrived.
+  const problems=new Map<string,string>();
+  for(const {envelope_id,status} of await mailProblems(c,p.companyId))if(problems.get(envelope_id)!=="failed")problems.set(envelope_id,status);
+  for(const e of envelopes)if(problems.has(e.id))e.mail_problem=problems.get(e.id);
   // The signed-in person's own details, for the user menu.
   const user=(await c.query('SELECT name,email FROM "user" WHERE id=$1',[p.userId])).rows[0];
   return {company,role:m.role,userId:p.userId,user,envelopes,verificationOnly:!mailConfigured(),developmentLinks:process.env.NODE_ENV!=="production"&&process.env.DEV_VERIFICATION_LINKS==="1"};
