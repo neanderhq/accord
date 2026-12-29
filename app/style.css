@@ -1,5 +1,6 @@
 /* Neander family spec: stock shadcn/ui neutral tokens (light values pinned to the spec hex), Inter, 14/20 body. Overrides globals.css. */
 :root, [data-paper] {
+  --segment-active: #ffffff;
   --background: #ffffff;
   --foreground: #171717;
   --card: #ffffff;
@@ -61,6 +62,7 @@
   --body-leading: 1.25rem;
 }
 .dark {
+  --segment-active: #4a4a4a;
   --background: #0a0a0a;
   --foreground: #fafafa;
   --card: #171717;
@@ -276,6 +278,11 @@ html body { background: var(--background); color: var(--foreground); }
 .dark :is(button,a,span):not([data-slot=badge])[data-variant=outline]{border-color:var(--button-edge);background:var(--button)}
 @media (hover:hover){.dark :is(button,a,span):not([data-slot=badge])[data-variant=outline]:hover:where(:not(:disabled,[aria-disabled=true])){background:var(--button-hover)}}
 .dark :is(button,a,span):not([data-slot=badge])[data-variant=outline]:active:where(:not(:disabled,[aria-disabled=true])){background:var(--button-active)}
+/* The selected tab is the lightest thing in its track. In dark a shadow shows nothing and the page background is darker
+   than the track, so it has a color of its own. The highlight that slides between the tabs has the same one.
+   The other labels are a little darker than muted text, because they stand on the track and not on the page. */
+[data-slot="tabs-list"]:not([data-variant="line"]) > [data-slot="tabs-trigger"]:not([data-state="active"], :hover) { color: color-mix(in srgb, var(--muted-foreground) 88%, var(--foreground)); }
+[data-slot="tabs-list"]:not([data-variant="line"]) > :is([data-slot="tabs-trigger"][data-state="active"], [data-slide-mark]) { border-color: transparent; background: var(--segment-active); color: var(--foreground); }
 .overview-numbers{margin-bottom:24px}
 .envelopes-card{padding-bottom:0;overflow:hidden}
 .section-header{display:flex;align-items:center;justify-content:space-between;gap:16px}
