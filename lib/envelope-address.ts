@@ -40,6 +40,12 @@ export function withEnvelopeTab(href:string,tab:string):string{
  if(tab==="activity")url.searchParams.set("tab",tab);else url.searchParams.delete("tab");
  return url.pathname+url.search+url.hash;
 }
+// The delivery log names its second list the same way: ?log=webhooks. It stays while an envelope is open over it.
+export function withDeliveryLog(href:string,webhooks:boolean):string{
+ const url=new URL(href);
+ if(webhooks)url.searchParams.set("log","webhooks");else url.searchParams.delete("log");
+ return url.pathname+url.search+url.hash;
+}
 export function envelopeStep(query:Query):EnvelopeSection{
  const step=query?.get("step");
  return envelopeSections.find(name=>name===step)??"details";

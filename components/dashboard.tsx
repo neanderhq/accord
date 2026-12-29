@@ -1,5 +1,5 @@
 "use client";
-import { useCallback,useEffect,useMemo,useRef,useState,type MouseEvent,type CSSProperties } from "react";
+import { useCallback,useEffect,useMemo,useRef,useState,type CSSProperties } from "react";
 import Link from "./workspace-link";
 import { usePathname,useSearchParams } from "next/navigation";
 import { Plus,Search,Download,Clock3,FileCheck2,FilePenLine,Send,ChevronRight,SlidersHorizontal,Users,Check,Maximize2 } from "lucide-react";
@@ -15,9 +15,8 @@ import { Table,TableHeader,TableBody,TableRow,TableHead,TableCell } from "./ui/t
 import { Label } from "./ui/label";
 import { Popover,PopoverContent,PopoverTrigger } from "./ui/popover";
 import { RangeCalendar } from "./range-calendar";
-import { EnvelopeDrawer } from "./composer";
-import { opensEnvelopeDrawer } from "@/lib/envelope-wizard";
-import { carriesPrivateFilters,keepFilters,listCleared,listFilters,openEnvelope,pushOpenedAddress,replaceAddress,sameFilters,keptFilters,noFilters,wasOpenedHere,withEnvelope,type ListFilters } from "@/lib/envelope-address";
+import { useEnvelopeDrawer } from "./use-envelope-drawer";
+import { carriesPrivateFilters,keepFilters,listCleared,listFilters,sameFilters,keptFilters,noFilters,type ListFilters } from "@/lib/envelope-address";
 import { envelopeFilter } from "@/lib/filters";
 import { envelopeStates } from "@/lib/ui-types";
 import { formatDay,ownTimeZone } from "@/lib/dates";
@@ -40,10 +39,6 @@ export function DocumentCover({id}:{id:string}) {
   <g stroke={foreground} strokeWidth="1.4" strokeLinecap="round"><path d="M16 30h14M16 33h10" opacity=".22"/><path d="m16 38 3-2-1 3 4-2 2 1h5" opacity=".6"/></g>
  </svg>;
 }
-
-type DrawerTarget={kind:"create"}|{kind:"detail";id:string};
-// `address` is what opened the drawer: an envelope, or "new". A saved draft then has its own.
-type Drawer={target:DrawerTarget;address:string;draft?:string;session:number};
 
 export function Dashboard(){const path=usePathname(),overview=path==="/";const {workspace,loading,demo,refresh}=useWorkspace();const list=`${workspace.company.id}:${workspace.userId}:${path}`;const query=useSearchParams(),[filters,setFilters]=useState(()=>listFilters(query,keptFilters(list))),{search,status,folder,tag,from,to,recipient}=filters,visibility=filters.visibility==="deleted"&&workspace.role!=="admin"?"active":filters.visibility;const [advanced,setAdvanced]=useState(false);const emptyDraft={folder:"all",tag:"all",from:"",to:"",recipient:"all"};const [draft,setDraft]=useState(emptyDraft);const activeFilters=[folder!=="all",tag!=="all",!!from,!!to,recipient!=="all"].filter(Boolean).length;
 function openFilters(open:boolean){if(open)setDraft({folder,tag,from,to,recipient});setAdvanced(open);}
@@ -85,23 +80,7 @@ useEffect(()=>{
  readAddress.current=read;read();window.addEventListener(listCleared,cleared);
  return()=>window.removeEventListener(listCleared,cleared);
 },[query,path,list,keep]);
-const address=openEnvelope(query),[drawer,setDrawer]=useState<Drawer|null>(null),drawerTrigger=useRef<HTMLAnchorElement|null>(null),drawerSession=useRef(0),left=useRef<string|null>(null);
-function openDrawer(event:MouseEvent<HTMLAnchorElement>,target:DrawerTarget){if(!opensEnvelopeDrawer(event))return;event.preventDefault();drawerTrigger.current=event.currentTarget;if(!pushOpenedAddress(withEnvelope(location.href,target.kind==="create"?"new":target.id)))location.assign(event.currentTarget.href);}
-// The address opens the drawer, so clicks, reloads, shared links and Forward all work the same way.
-useEffect(()=>{
- if(address!==left.current)left.current=null;
- if(!address||address===left.current||(drawer&&[drawer.address,drawer.draft].includes(address)))return;
- setDrawer({target:address==="new"?{kind:"create"}:{kind:"detail",id:address},address,session:++drawerSession.current});
-},[address,drawer]);
-// Close returns to the list's own history entry, or clears the address when there is none.
-function leaveDrawer(){
- const open=openEnvelope(new URLSearchParams(location.search));if(!open)return;
- left.current=open;
- if(wasOpenedHere())history.back();else replaceAddress(withEnvelope(location.href,null));
-}
-// A finished create form becomes the saved draft, which a reload can open.
-function draftCreated(id:string){setDrawer(old=>old&&{...old,draft:id});replaceAddress(withEnvelope(location.href,id));}
-function closeDrawer(session:number){if(session!==drawerSession.current)return;drawerTrigger.current=null;setDrawer(null);void refresh();}
+const {open:openDrawer,drawer}=useEnvelopeDrawer({home:'[aria-label="Search envelopes"]'});
 const rows=useMemo(()=>workspace.envelopes.filter(envelopeFilter({search,status,folder,tag,from,to,recipient,visibility})),[workspace,search,status,folder,tag,from,to,recipient,visibility]);
 const narrowed=!sameFilters({...filters,visibility:noFilters.visibility},noFilters),shownNone=visibility==="active"&&!narrowed;
 const exportFilters=()=>new URLSearchParams({search,status,folder,tag,from,to,recipient,visibility,timeZone:ownTimeZone()});
@@ -122,5 +101,5 @@ return <>
  </CardContent>
 </Card>
 {overview&&<Card className="sender-summary"><CardHeader><CardTitle>Sender usage</CardTitle><p className="text-sm text-muted-foreground">Envelope totals by owner, including archived and deleted records.</p></CardHeader><CardContent>{usage.length?<ul className="sender-usage">{usage.map(u=><li key={u.id}><InitialsAvatar id={u.id} name={u.name}/><div><strong>{u.name}</strong><p>{u.total} total · {u.sent} non-draft · {u.completed} completed</p></div></li>)}</ul>:<p className="text-sm text-muted-foreground">No envelopes yet.</p>}</CardContent></Card>}
-{drawer&&<EnvelopeDrawer key={drawer.session} target={drawer.target} addressed={!!address} onLeave={leaveDrawer} onCreated={draftCreated} workspace={workspace} onClose={()=>closeDrawer(drawer.session)} onSaved={refresh} returnFocus={()=>{if(drawer.session!==drawerSession.current)return;const trigger=drawerTrigger.current;const target=trigger?.isConnected?trigger:document.querySelector<HTMLElement>(`.document-link[href="/envelopes/${drawer.draft??drawer.address}"]`)??document.querySelector<HTMLElement>('[aria-label="Search envelopes"]');target?.focus({preventScroll:true});}}/>}
+{drawer}
 </>;}

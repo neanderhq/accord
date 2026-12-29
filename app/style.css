@@ -170,6 +170,8 @@ html body { background: var(--background); color: var(--foreground); }
 @media(prefers-reduced-motion:reduce){.skeleton-shimmer::after{animation:none;transform:none;background:none}}
 .workspace-card{display:flex;align-items:center;justify-content:start;gap:8px;width:100%;height:auto;min-height:40px;margin:0 0 16px;padding:6px 8px;border:0;border-radius:8px;background:color-mix(in srgb,var(--secondary) 75%,var(--card));box-shadow:none;white-space:normal;text-align:left;color:var(--foreground)}
 .workspace-icon{display:grid;place-items:center;width:28px;height:28px;flex-shrink:0;border-radius:6px;background:var(--muted);color:var(--muted-foreground)}
+.workspace-icon[data-logo]{padding:2px;background:#fff;box-shadow:inset 0 0 0 1px var(--border)}
+.workspace-icon img{max-width:100%;max-height:100%;border-radius:4px;object-fit:contain}
 .workspace-identity{min-width:0;flex:1}
 .workspace-card strong{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:14px;font-weight:600;line-height:20px}
 .avatar{background-color:var(--tint);color:var(--ink);border:0;border-radius:50%;box-shadow:none;display:grid;place-items:center;width:36px;height:36px;font-size:12px;font-weight:600;line-height:1;flex-shrink:0;overflow:hidden}
@@ -1285,6 +1287,11 @@ main.content-area .draft-editor{border:1px solid var(--border);border-radius:12p
 .share-list li{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;overflow-wrap:anywhere}
 .delivery-detail{display:block;margin-top:2px;font-size:13px;line-height:18px;color:var(--muted-foreground);white-space:normal;overflow-wrap:anywhere}
 .delivery-table td{vertical-align:top}
+/* The two lists of the delivery log. Their tabs stay in reach while a long list scrolls. */
+.delivery-tabs[data-slot=tabs]{gap:0}
+.delivery-head{position:sticky;top:var(--top-offset);z-index:5;display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-top:-12px;padding:12px 0;background:var(--background)}
+.delivery-head p{font-size:13px;line-height:18px;color:var(--muted-foreground)}
+@media(max-width:719px){.delivery-head .envelope-tabs[data-slot=tabs-list]{order:0;flex-basis:100%;margin-right:0}}
 .delivery-table td:nth-child(-n+3){min-width:170px;white-space:normal}
 .no-matches{display:grid;justify-items:center;padding-bottom:40px}
 .no-matches .empty-state{width:100%;padding-bottom:16px}

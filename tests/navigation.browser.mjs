@@ -8,9 +8,9 @@ import { chromium } from "playwright";
 let debug;
 function gate(){let release;const promise=new Promise(resolve=>{release=resolve;});return {promise,release};}
 
-export async function navigationFixture(browser,origin,{role="admin",width=1440,reducedMotion="no-preference"}={}){
+export async function navigationFixture(browser,origin,{role="admin",width=1440,dark=false,reducedMotion="no-preference"}={}){
  assert.ok(["127.0.0.1","localhost","[::1]"].includes(new URL(origin).hostname));
- const context=await browser.newContext({viewport:{width,height:960},serviceWorkers:"block",reducedMotion});
+ const context=await browser.newContext({viewport:{width,height:960},serviceWorkers:"block",reducedMotion,colorScheme:dark?"dark":"light"});
  const envelope={id:"fixture-envelope",owner_id:"fixture-owner",owner_name:"Alex Rivera",title:"Fictional navigation agreement",state:"draft",version:1,routing:"parallel",folder:"",tags:[],created_at:"2026-11-27T00:00:00Z",documents:[],recipients:[],fields:[],events:[],outputs:[],deliveries:[]};
  const state={role,company:"fixture-company",user:"fixture-owner",status:200,resourceStatus:200,mutationStatus:200,workspaceReads:0,active:0,maxActive:0,requests:[],blocked:[],errors:[],documents:0,saves:0,envelopes:[envelope],gates:new Map()};
  const json=(route,value,status=200)=>route.fulfill({status,contentType:"application/json",body:JSON.stringify(value)});
@@ -28,7 +28,7 @@ export async function navigationFixture(browser,origin,{role="admin",width=1440,
   if(path==="/api/workspace"&&method==="GET"){
    state.workspaceReads++;state.active++;state.maxActive=Math.max(state.maxActive,state.active);
    // Capture a response before waiting, so revocation tests exercise old data.
-   const status=state.status,value=status===200?{company:{id:state.company,name:"Northstar Studio"},role:state.role,userId:state.user,user:{name:"Alex Rivera",email:"alex@accord.test"},verificationOnly:!state.email,developmentLinks:false,envelopes:structuredClone(state.envelopes)}:{error:"Fictional workspace access denied.",code:{401:"SIGN_IN_REQUIRED",403:"MEMBERSHIP_REQUIRED"}[status]??"INTERNAL_ERROR"};
+   const status=state.status,value=status===200?{company:{id:state.company,name:"Northstar Studio",...state.brand},role:state.role,userId:state.user,user:{name:"Alex Rivera",email:"alex@accord.test"},verificationOnly:!state.email,developmentLinks:false,envelopes:structuredClone(state.envelopes)}:{error:"Fictional workspace access denied.",code:{401:"SIGN_IN_REQUIRED",403:"MEMBERSHIP_REQUIRED"}[status]??"INTERNAL_ERROR"};
    const held=state.gates.get(path);if(held)await held.promise;state.active--;return json(route,value,status);
   }
   const held=state.gates.get(path);if(held)await held.promise;
