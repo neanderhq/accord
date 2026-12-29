@@ -201,13 +201,14 @@ async function primitives(page,reduced){
   const content=page.locator(`[data-slot="${slot}"]`);await content.waitFor();
   if(!reduced)await sample(content);else assert.equal(await content.evaluate(el=>el.getAnimations().length),0);
   await settle(content);await page.keyboard.press("Escape");
-  if(!reduced)await sample(content,{out:true});
+  // A hint goes at once, so two never overlap while the pointer runs along a row of icons.
+  if(!reduced&&label!=="Fixture tooltip")await sample(content,{out:true});
   await content.waitFor({state:"detached"});
   if(label!=="Fixture tooltip")await page.waitForFunction(label=>{const el=document.activeElement;return el?.textContent?.includes(label)||el?.getAttribute("aria-label")===label;},label);
   await page.mouse.move(0,0);
  }
  await emptyPortals(page);
- check(`shared select, dropdown, popover, tooltip, Dialog and AlertDialog: opacity/easing in both directions and focus (${reduced?"reduced":"normal"})`);
+ check(`shared select, dropdown, popover, Dialog and AlertDialog: opacity/easing in both directions and focus; a tooltip fades in and goes at once (${reduced?"reduced":"normal"})`);
 }
 
 try{

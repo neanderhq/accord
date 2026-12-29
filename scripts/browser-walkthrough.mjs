@@ -338,9 +338,10 @@ await scenario("D5", "Share draft with read-only colleague", async () => {
 await scenario("D6", "Sender usage counts", async () => {
   const page = await pageOf(sender);
   await page.goto(`${BASE_URL}/`);
-  await expectText(page, "Sasha Sender");
-  await expectText(page, "sent");
-  await expectText(page, "completed");
+  await page.getByRole("button", { name: /Show sender usage/ }).click();
+  const usage = page.getByRole("dialog", { name: "Sender usage" });
+  await usage.getByRole("rowheader", { name: "Sasha Sender" }).waitFor();
+  for (const name of ["Total", "Sent", "Completed"]) await usage.getByRole("columnheader", { name, exact: true }).waitFor();
 });
 
 await scenario("D7", "Honest outbox and retry", async () => {
