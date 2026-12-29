@@ -1,7 +1,7 @@
 "use client";
 import { useRef,useState,type CSSProperties,type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { ChevronDown,CircleAlert,Eye,GripVertical,LoaderCircle,Lock,LockOpen,Plus,Trash2,Upload,UserRound,X } from "lucide-react";
+import { ChevronDown,CircleAlert,GripVertical,LoaderCircle,Lock,LockOpen,Plus,Trash2,Upload,UserRound,X } from "lucide-react";
 import { personColor } from "@/lib/avatar";
 import { addPerson,copyTimeNames,newCopy,personLabel,REMINDER_DAYS,reminderDays } from "@/lib/envelope-wizard";
 import { copyTimes,DOCX_NOTICE,fromDocx,MAX_COPIES,MAX_NOTE,MAX_SUBJECT,pdfNotice,usualSubject,type CopyTime } from "@/lib/model";
@@ -10,6 +10,7 @@ import type { CopyPerson,DocumentView,EnvelopeView,RecipientView } from "@/lib/u
 import type { UploadResult } from "@/lib/uploads";
 import { counted } from "@/lib/utils";
 import { Choice } from "./app-kit";
+import { DocumentCard,fileSize } from "./document-card";
 import { PersonInput,useContacts } from "./person-input";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
@@ -23,11 +24,6 @@ export function PersonDot({person,index,ordered}:{person:{name:string};index:num
   const {background,foreground}=personColor(index);
   return <span className="avatar avatar-small" style={{"--tint":background,"--ink":foreground} as CSSProperties} aria-hidden="true">{ordered?index+1:person.name.trim()?personInitials(person.name):<UserRound size={14}/>}</span>;
 }
-/** Something small to recognize a file by. It never opens the file. */
-export function MiniPage() {
-  return <span className="file-thumb" aria-hidden="true"><svg width="50" height="62" viewBox="0 0 58 72" fill="none"><rect x=".5" y=".5" width="57" height="71" rx="2" fill="#fff" stroke="#d4d4d4"/><path d="M8 11h22" stroke="#404040" strokeWidth="3"/><path d="M8 20h42M8 27h42M8 34h38M8 41h42M8 48h40M8 55h42M8 62h24" stroke="#d4d4d4" strokeWidth="2"/></svg></span>;
-}
-export const fileSize=(bytes:number)=>bytes>=1024*1024?`${(bytes/1024/1024).toFixed(1)} MB`:`${Math.ceil(bytes/1024)} KB`;
 /** Moves on within the press itself, so nothing typed right after it lands elsewhere and a phone opens its keyboard. */
 function focusAfter(change:()=>void,id:string) {flushSync(change);document.getElementById(id)?.focus();}
 const uploadStates={waiting:"Waiting…",uploading:"Uploading…",added:"Added",refused:"Not added.",unconfirmed:"Not confirmed. It may have been added all the same.","not-tried":"Not added yet. Choose it again."};
@@ -61,11 +57,8 @@ export function DraftDetails({draft,mine,problems,busy,uploads,fileProblems,emai
       {!shown?<div className="file-drop" data-problem={problems["choose-files"]?"":undefined} onClick={event=>{if(!(event.target as Element).closest("button")&&!busy)choose();}}>
         <Upload aria-hidden="true"/><strong>Drop your files here</strong><p>PDF or Word, up to 8 MB each</p>{add("Choose files")}
       </div>:<ul className="file-tiles" data-sort-list="">
-        {documents.map(file=><li key={file.id} data-sort={file.id}>
-          {documents.length>1?<button type="button" className="file-grip" disabled={busy} aria-label={`Move ${file.name}. Use the arrow keys.`} {...files.grip(file.id)}><MiniPage/><GripVertical aria-hidden="true"/></button>:<MiniPage/>}
-          <b title={file.name}>{file.name}</b><small>{counted(file.geometry.length,"page")} · {fileSize(file.size)}</small>
-          <div className="file-buttons"><Button type="button" variant="outline" size="icon" aria-label={`View ${file.name}`} title="View" onClick={()=>onView(file)}><Eye/></Button><Button type="button" variant="outline" size="icon" disabled={busy} aria-label={`Remove ${file.name}`} title="Remove" onClick={()=>onRemoveFile(file)}><X/></Button></div>
-        </li>)}
+        {documents.map(file=><DocumentCard key={file.id} name={file.name} facts={<small>{counted(file.geometry.length,"page")} · {fileSize(file.size)}</small>} sort={file.id} grip={documents.length>1&&!busy?files.grip(file.id):undefined} onView={file.geometry.length?()=>onView(file):undefined}>
+          <Button type="button" variant="outline" size="icon" disabled={busy} aria-label={`Remove ${file.name}`} title="Remove" onClick={()=>onRemoveFile(file)}><X/></Button></DocumentCard>)}
         {uploads.map((file,index)=>{const waiting=file.state==="waiting"||file.state==="uploading";return <li key={`upload-${index}`} data-state={file.state}>
           <span className="file-thumb" aria-hidden="true">{waiting?<LoaderCircle className={file.state==="uploading"?"animate-spin":undefined}/>:<CircleAlert/>}</span>
           <b title={file.name}>{file.name}</b><small>{waiting?uploadStates[file.state]:file.state==="unconfirmed"?"Not confirmed":"Not added"}</small>

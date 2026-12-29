@@ -90,7 +90,7 @@ export async function installGalleryFixtures(context: BrowserContext, origin: st
   const field = signature(equipment.record.id, signer.id);
   const signed = await flatten(equipment.bytes, [field], { [field.id]: signer.name });
   const output = {
-    id: "signed-equipment", name: "Equipment checkout-signed.pdf", kind: "pdf",
+    id: "signed-equipment", name: "Equipment checkout-signed.pdf", kind: "signed_pdf", geometry: equipment.record.geometry,
     sha256: createHash("sha256").update(signed).digest("hex"), size: signed.length,
   };
   const signing = {
@@ -112,8 +112,8 @@ export async function installGalleryFixtures(context: BrowserContext, origin: st
     [`/api${completionPath}`, { title: completionTitle, pdfsOnly: true, outputs: [output] }],
   ]);
   const documents = new Map([
-    [`/api${agreementPath}/documents?file=${services.record.id}`, services.bytes],
-    [`/api${agreementPath}/documents?file=${schedule.record.id}`, schedule.bytes],
+    [`/api${agreementPath}/documents?file=${services.record.id}&for=view`, services.bytes],
+    [`/api${agreementPath}/documents?file=${schedule.record.id}&for=view`, schedule.bytes],
     [`/api${signingPath}/document?file=${equipment.record.id}`, equipment.bytes],
     [`/api${completionPath}?file=${output.id}`, signed],
   ]);

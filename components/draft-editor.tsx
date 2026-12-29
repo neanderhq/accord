@@ -12,6 +12,7 @@ import { uploadEach,type UploadResult } from "@/lib/uploads";
 import { counted } from "@/lib/utils";
 import { api,ApiError,ErrorNotice } from "./app-kit";
 import { bySender } from "@/lib/model";
+import { toLookAt } from "./document-pages";
 import { DocumentPreview,PageFields } from "./document-preview";
 import { DraftDetails } from "./draft-details";
 import { DraftFields,type Placing } from "./draft-fields";
@@ -196,7 +197,7 @@ export function DraftEditor({initial,workspace,onSent,onDeleted,...session}:{ini
     </div>
     <p className="sr-only" role="status">{said}</p>
     <footer className="draft-footer">{position>0&&<Button type="button" variant="outline" disabled={!!busy} onClick={()=>void openStep(draftStepNames[position-1])}>Back</Button>}<p title={message}>{message}</p>{step==="review"?<Button type="button" disabled={!!busy||undecided} onClick={()=>void send()}><Send/>{busy==="send"?"Sending…":"Send"}</Button>:<Button type="button" disabled={!!busy} onClick={()=>void openStep(draftStepNames[position+1])}>{busy==="step"?"Saving…":"Continue"}</Button>}</footer>
-    <DocumentPreview file={viewing} url={file=>`/api/envelopes/${draft.id}/documents?file=${file.id}`} onClose={()=>setViewing(null)} onConfirmationPresence={session.onConfirmationPresence}>{(file,page)=><PageFields file={file} page={page} fields={draft.fields} recipients={draft.recipients}/>}</DocumentPreview>
+    <DocumentPreview file={viewing} url={file=>toLookAt(`/api/envelopes/${draft.id}/documents?file=${file.id}`)} onClose={()=>setViewing(null)} onConfirmationPresence={session.onConfirmationPresence}>{(file,page)=><PageFields file={file} page={page} fields={draft.fields} recipients={draft.recipients}/>}</DocumentPreview>
     <AlertDialog open={asking} onOpenChange={setAsking}><AlertDialogContent onCloseAutoFocus={event=>{event.preventDefault();if(release()&&asker.current?.isConnected)asker.current.focus({preventScroll:true});}}><AlertDialogHeader><AlertDialogTitle>{removal&&`Remove ${"document" in removal?removal.document.name:personLabel(removal.person,removal.index)}?`}</AlertDialogTitle><AlertDialogDescription>{removal&&`${counted(fieldsOf(removal),"field")} placed ${"document" in removal?"on this file":"for this person"} will be removed too.`}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep</AlertDialogCancel><AlertDialogAction onClick={()=>{if(removal)remove(removal);}}>Remove</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
     <AlertDialog open={!!latest} onOpenChange={open=>{if(!open)setLatest(null);}}><AlertDialogContent onCloseAutoFocus={event=>{event.preventDefault();if(releaseLatest()&&asker.current?.isConnected)asker.current.focus({preventScroll:true});}}><AlertDialogHeader><AlertDialogTitle>Open the latest version?</AlertDialogTitle><AlertDialogDescription>This draft was changed somewhere else. Your last changes aren’t saved and will be lost: {changedParts(draft,saved).join(", ")}.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep my changes here</AlertDialogCancel><AlertDialogAction onClick={()=>{if(latest)takeLatest(latest);}}>Open the latest version</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
   </div>;

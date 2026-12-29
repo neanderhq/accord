@@ -1,10 +1,10 @@
 "use client";
-import { Eye,FileText } from "lucide-react";
 import { copyPeople,copyTimeNames,missingFields,type DraftStep } from "@/lib/envelope-wizard";
 import { bySender } from "@/lib/model";
 import type { DocumentView,EnvelopeView,ReissueCodeRequirement } from "@/lib/ui-types";
 import { counted } from "@/lib/utils";
 import { Choice } from "./app-kit";
+import { DocumentRow } from "./document-card";
 import { PersonDot } from "./draft-details";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
@@ -22,7 +22,7 @@ export function DraftReview({draft,busy,emailOff,days,onDays,decision,onDecision
   const link=(what:string,step:DraftStep,focus:string)=><Button type="button" variant="link" disabled={busy} aria-label={`Change ${what}`} onClick={()=>onChange(step,focus)}>Change</Button>;
   return <div className="draft-form">
     <dl className="draft-summary">
-      <div><dt>Documents</dt><dd><ul>{documents.map(file=><li key={file.id}><button type="button" className="review-file" title={file.name} aria-label={`View ${file.name}, ${counted(file.geometry.length,"page")}`} onClick={()=>onView(file)}><FileText size={16} aria-hidden="true"/><span><b>{file.name}</b><small>{counted(file.geometry.length,"page")}</small></span><Eye size={16} aria-hidden="true"/></button></li>)}</ul></dd>{link("documents","details","draft-documents")}</div>
+      <div><dt>Documents</dt><dd><ul>{documents.map(file=><DocumentRow key={file.id} name={file.name} facts={counted(file.geometry.length,"page")} onView={file.geometry.length?()=>onView(file):undefined}/>)}</ul></dd>{link("documents","details","draft-documents")}</div>
       <div><dt>{recipients.length<2?"Signs":ordered?"Sign in this order":"Sign at the same time"}</dt><dd><ul>{recipients.map((person,index)=><li key={person.id}><PersonDot person={person} index={index} ordered={ordered}/><span>{person.name}<small>{person.email} · {counted(fields.filter(field=>field.recipientId===person.id&&!bySender(field)).length,"field")}{(person.accessCode||(person.has_access_code&&person.accessCode!==null))?" · access code":""}</small></span></li>)}</ul></dd>{link("people","details","draft-people")}</div>
       {copies.length>0&&<div><dt>Only {copies.length===1?"gets":"get"} a copy</dt><dd><ul>{copies.map(copy=><li key={copy.id}><span className="review-copy">{copy.name.trim()||copy.email.trim()}<small>{copy.name.trim()?`${copy.email.trim()} · `:""}{copyTimeNames[copy.gets]}</small></span></li>)}</ul></dd>{link("copies","details",`copy-name-${copies[0].id}`)}</div>}
       <div><dt>Message</dt><dd>{draft.title}{draft.subject?.trim()&&<small className="draft-note">Email subject: {draft.subject.trim()}</small>}{draft.note?.trim()&&<small className="draft-note">{draft.note.trim()}</small>}</dd>{link("message","details","envelope-title")}</div>

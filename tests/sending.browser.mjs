@@ -1,7 +1,7 @@
 // Sending in three steps: documents and people, placing the fields, reviewing. Run it against a running local copy.
 import assert from "node:assert/strict";
 import { choice } from "./helpers/browser-checks.mjs";
-import { bytes,envelope,envelopeChecks,file,fits,gate,paperPage,person,signature,upload,wait } from "./helpers/envelopes.mjs";
+import { bytes,envelope,envelopeChecks,file,fits,gate,opensAnywhere,paperPage,person,signature,upload,wait } from "./helpers/envelopes.mjs";
 
 const {check,finish}=await envelopeChecks(process.env.ACCORD_SENDING_ORIGIN||"http://127.0.0.1:56327",choice(process.argv[2]));
 const button=(where,name)=>where.getByRole("button",{name,exact:true});
@@ -117,8 +117,8 @@ await check("files: several at once, each with its own result, order by keyboard
  assert.equal(state.uploads,2);assert.deepEqual(state.uploadTypes,["application/pdf","application/vnd.openxmlformats-officedocument.wordprocessingml.document"]);
  await button(drawer,"Close the message about Too large.pdf").click();assert.equal(await drawer.locator("li[data-state]").count(),0);
  const order=()=>drawer.locator(".file-tiles b").allTextContents();assert.deepEqual(await order(),["Fixture agreement.pdf","Second.pdf","Third.docx"]);
- await drawer.getByRole("button",{name:/^Move Third\.docx/}).focus();await page.keyboard.press("ArrowLeft");assert.deepEqual(await order(),["Fixture agreement.pdf","Third.docx","Second.pdf"]);await focusOn(page,/^Move Third\.docx/);await page.waitForTimeout(450);await drawer.getByText("Third.docx is now file 2 of 3.").waitFor({state:"attached"});
- const from=await drawer.getByRole("button",{name:/^Move Second\.pdf/}).boundingBox(),to=await drawer.getByRole("button",{name:/^Move Fixture agreement/}).boundingBox();
+ await drawer.getByRole("button",{name:"View Third.docx"}).focus();await page.keyboard.press("ArrowLeft");assert.deepEqual(await order(),["Fixture agreement.pdf","Third.docx","Second.pdf"]);await focusOn(page,"View Third.docx");await page.waitForTimeout(450);await drawer.getByText("Third.docx is now file 2 of 3.").waitFor({state:"attached"});
+ const from=await drawer.getByRole("button",{name:"View Second.pdf"}).boundingBox(),to=await drawer.getByRole("button",{name:"View Fixture agreement.pdf"}).boundingBox();
  await page.mouse.move(...at(from,.5,.5));await page.mouse.down();await page.mouse.move(...at(to,.6,.5),{steps:8});await page.mouse.move(...at(to,.3,.5),{steps:4});await page.mouse.up();
  assert.deepEqual(await order(),["Second.pdf","Fixture agreement.pdf","Third.docx"]);await wait(()=>draft.documents.map(one=>one.name).join()==="Second.pdf,Fixture agreement.pdf,Third.docx","the order was not saved");
  // A file with fields asks, one without does not.
@@ -167,14 +167,36 @@ for(const [width,dark] of [[1440,false],[390,true],[320,false]])await check(`peo
  }await look("2-review");
  await button(drawer,"Change copies").click();await focusOn(page,"Name");await button(drawer,"Remove Rui Costa").click();await button(drawer,"Remove records@client.test").click();await focusOn(page,"add-copy");await wait(()=>draft.copies.length===0,"the copies were not removed");
 },()=>({width,dark,touch:width<500,list:[envelope("Fixture agreement")]}));
-await check("a document opens in a window of its own, from its card and from the review",async({page,list,show})=>{
- const drawer=await show(),[draft]=list,name=draft.documents[0].name,window=page.getByRole("dialog",{name,exact:true});
- const buttons=drawer.locator(".file-buttons").first();assert.equal(await buttons.evaluate(node=>getComputedStyle(node).opacity),"0");
- await drawer.locator(".file-tiles>li").first().hover();await wait(async()=>await buttons.evaluate(node=>getComputedStyle(node).opacity)==="1","the buttons do not appear");
- await button(drawer,`View ${name}`).click();await drawn(window);assert.equal(await window.locator(".document-page").count(),draft.documents[0].geometry.length);assert.equal(await window.locator(".place-shown").count(),2);
- await page.keyboard.press("Escape");await window.waitFor({state:"detached"});await focusOn(page,`View ${name}`);assert.equal(await page.getByRole("dialog").count(),1,"only the window closes");
- await cont(drawer);await drawn(drawer);await cont(drawer);await drawer.getByRole("button",{name:`View ${name}`}).click();await drawn(window);await button(window,"Close").click();await window.waitFor({state:"detached"});await drawer.locator(".draft-summary").waitFor();
-},()=>{const draft=two();draft.fields=[signature(draft),{...signature(draft),id:"00000000-0000-4000-8000-0000000000f2",recipientId:draft.recipients[1].id,x:300}];return {list:[draft]};});
+for(const [width,dark] of [[1440,false],[1440,true],[390,false],[320,true]])await check(`a document opens from anywhere on its card and its line in the review (${width}px${dark?", dark":""})`,async({page,list,show})=>{
+ const drawer=await show(),[draft]=list,[first,second]=draft.documents,window=page.getByRole("dialog",{name:first.name,exact:true}),card=drawer.locator(".file-tiles>li").first();
+ // The eye looks like a button and is there without pointing at the card.
+ await page.mouse.move(1,1);assert.deepEqual(await card.locator(".lucide-eye").evaluate(eye=>{const {width,height}=eye.parentElement.getBoundingClientRect(),{borderTopWidth}=getComputedStyle(eye.parentElement);let seen=1;for(let up=eye;up;up=up.parentElement)seen*=Number(getComputedStyle(up).opacity);return [width,height,borderTopWidth,seen];}),[32,32,"1px",1]);
+ await opensAnywhere(page,card,first.name);
+ const line=drawer.locator(".draft-summary li").filter({hasText:first.name}),look=()=>card.locator("button").first().evaluate(node=>{const {borderTopColor,outlineStyle}=getComputedStyle(node);return [borderTopColor,outlineStyle];});
+ if(width>=1440){const [rest]=await look();await page.mouse.move(...at(await card.boundingBox(),.5,.9));await wait(async()=>(await look())[0]!==rest,"the card does not answer to the pointer");await page.mouse.move(1,1);}
+ await button(drawer,`Remove ${second.name}`).focus();await page.keyboard.press("Shift+Tab");await focusOn(page,`View ${second.name}`);assert.equal(await drawer.locator(".file-tiles>li").nth(1).locator(":focus-visible").evaluate(node=>{const box=node.getBoundingClientRect(),card=node.closest("li").getBoundingClientRect();return getComputedStyle(node).outlineStyle!=="none"&&Math.abs(box.width-card.width)<3&&Math.abs(box.height-card.height)<3;}),true,"the focus is not shown around the card");
+ await button(drawer,`View ${first.name}`).click();await drawn(window);assert.equal(await window.locator(".document-page").count(),first.geometry.length);assert.equal(await window.locator(".place-shown").count(),2);
+ await page.keyboard.press("Escape");await window.waitFor({state:"detached"});await focusOn(page,`View ${first.name}`);assert.equal(await page.getByRole("dialog").count(),1,"only the window closes");
+ await cont(drawer);await drawn(drawer);await cont(drawer);await opensAnywhere(page,line,first.name);
+},()=>{const draft=two();draft.documents.push(file("Fixture schedule.pdf"));draft.fields=[signature(draft),{...signature(draft),id:"00000000-0000-4000-8000-0000000000f2",recipientId:draft.recipients[1].id,x:300},{...signature(draft),id:"00000000-0000-4000-8000-0000000000f3",documentId:draft.documents[1].id}];return {width,dark,touch:width<500,list:[draft]};});
+await check("a press that moves changes the order and opens nothing, a press that stays opens, and a finger can scroll from the card",async({page,context,list,show})=>{
+ const drawer=await show(),names=list[0].documents.map(one=>one.name),order=()=>drawer.locator(".file-tiles b").allTextContents(),cards=drawer.locator(".file-tiles>li"),none=async()=>{await page.waitForTimeout(200);assert.equal(await page.locator(".document-preview").count(),0,"dragging opened the document");};
+ // From the size line, which is not the picture.
+ const drag=async(from,to,drop=true)=>{const a=await cards.nth(from).locator("small").boundingBox(),b=await cards.nth(to).locator("small").boundingBox();await page.mouse.move(a.x+5,a.y+5);await page.mouse.down();await page.mouse.move(b.x+5,b.y+5,{steps:10});if(drop)await page.mouse.up();};
+ await drag(0,1);assert.deepEqual(await order(),[names[1],names[0]]);await none();await page.waitForTimeout(450);
+ await drag(0,1,false);await page.keyboard.press("Escape");await page.mouse.move(...at(await cards.nth(0).boundingBox(),.5,.8));await page.mouse.up();assert.deepEqual(await order(),[names[1],names[0]]);await none();await page.waitForTimeout(450);
+ await page.mouse.click(...at(await cards.nth(0).locator("small").boundingBox(),.5,.5));await page.locator(".document-preview").waitFor();await page.keyboard.press("Escape");await page.locator(".document-preview").waitFor({state:"detached"});
+ assert.match(await button(drawer,`View ${names[0]}`).evaluate(node=>document.getElementById(node.getAttribute("aria-describedby")).textContent),/2 pages.*arrow keys/);
+ // The picture is dragged by a finger; everywhere else the finger scrolls.
+ const touch=await context.newCDPSession(page),swipe=async(x,y,dx,dy)=>{await touch.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x,y}]});for(let i=1;i<=8;i++){await touch.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x:x+dx*i/8,y:y+dy*i/8}]});await page.waitForTimeout(16);}await touch.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});await page.waitForTimeout(500);};
+ const [one,two]=[await cards.nth(0).boundingBox(),await cards.nth(1).boundingBox()],top=()=>drawer.locator(".draft-body").evaluate(node=>node.scrollTop);
+ await swipe(one.x+50,one.y+60,two.x-one.x,0);assert.deepEqual(await order(),names,"a finger on the picture does not drag");await none();
+ const line=await cards.nth(0).locator("small").boundingBox();await swipe(line.x+5,line.y+5,0,-120);assert.ok(await top()>40,"a finger on the text does not scroll the page");assert.deepEqual(await order(),names);await none();
+},()=>{const draft=two();draft.documents.push(file("Fixture schedule.pdf"));return {width:390,height:600,touch:true,list:[draft]};});
+await check("what cannot be viewed has no eye and no hand",async({page,state,show})=>{
+ const drawer=await show();state.answers.set("POST documents",{status:400,body:{error:"“Broken.pdf” is damaged or not a PDF.",code:"PDF_INVALID"}});await drawer.locator("#pdf-upload").setInputFiles(upload("Broken.pdf"));const card=drawer.locator("li[data-state=refused]");await card.waitFor();
+ assert.equal(await card.locator(".lucide-eye").count(),0);assert.equal(await card.getByRole("button",{name:/^View/}).count(),0);assert.equal(await card.evaluate(node=>getComputedStyle(node).cursor),"auto");
+});
 
 // Placing fields
 await check("a tool follows the pointer, lands where the page is pressed and is put away with Escape",async f=>{

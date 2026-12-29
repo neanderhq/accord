@@ -12,7 +12,7 @@ import type { EnvelopeView } from "@/lib/ui-types";
 import { counted } from "@/lib/utils";
 import { AnswerInk } from "./answer-ink";
 import { Choice } from "./app-kit";
-import { DocumentPages } from "./document-pages";
+import { DocumentPages,toLookAt } from "./document-pages";
 import { PersonDot } from "./draft-details";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
@@ -190,7 +190,7 @@ export function DraftFields({draft,placing,onPlacing,onFields,say}:{draft:Envelo
     </aside>
     <div ref={desk} className="place-desk" style={{"--zoom":zoom.zoom/100} as CSSProperties}>
       {documents.length>1&&<nav className="place-jump" aria-label="Documents">{documents.map(file=><button key={file.id} type="button" title={file.name} onClick={()=>document.getElementById(`draft-document-${file.id}`)?.scrollIntoView({block:"start",behavior:matchMedia("(prefers-reduced-motion:reduce)").matches?"auto":"smooth"})}>{file.name}</button>)}</nav>}
-      {documents.map(file=><DocumentPages key={file.id} id={`draft-document-${file.id}`} name={file.name} url={`/api/envelopes/${draft.id}/documents?file=${file.id}`} geometry={file.geometry}>{page=><div className="place-layer" data-place={layerId(file.id,page)} onClick={event=>{if(tool)place(tool,event.currentTarget,event.clientX,event.clientY);else if(event.target===event.currentTarget&&!held.current)onPlacing({selected:""});}}>
+      {documents.map(file=><DocumentPages key={file.id} id={`draft-document-${file.id}`} name={file.name} url={toLookAt(`/api/envelopes/${draft.id}/documents?file=${file.id}`)} geometry={file.geometry}>{page=><div className="place-layer" data-place={layerId(file.id,page)} onClick={event=>{if(tool)place(tool,event.currentTarget,event.clientX,event.clientY);else if(event.target===event.currentTarget&&!held.current)onPlacing({selected:""});}}>
         {fields.filter(field=>field.documentId===file.id&&field.page===page).map(field=>{
           const index=recipients.findIndex(other=>other.id===field.recipientId),{icon:Icon}=fieldKinds[field.type],label=fieldName(field),mine=bySender(field),{left,top,width,height}=placeOnPage(field,file.geometry[page]),open=field.id===placing.selected;
           return <div key={field.id} className="place-box" data-open={open||undefined} data-mine={mine||undefined} style={{...(mine?{}:colours(index)),left:`${left*100}%`,top:`${top*100}%`,width:`${width*100}%`,height:`${height*100}%`}}>

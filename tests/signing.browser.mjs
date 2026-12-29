@@ -1,9 +1,11 @@
 // The signer's page: agree at the bottom, fill in on the document, finish. All answers of
 // the server are made up; nothing reaches a database.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { PDFDocument } from "pdf-lib";
 import { browserChecks, choice, gate, pdf } from "./helpers/browser-checks.mjs";
+import { opensAnywhere, wait } from "./helpers/envelopes.mjs";
 
 const token="fictional-signing-token",submit=`POST /api/sign/${token}/submit`,documentPath=`GET /api/sign/${token}/document`,closedLink={error:"Signing is closed for this recipient or envelope.",code:"SIGNING_CLOSED"};
 const maybe=/couldn’t confirm your signature, but it may have been recorded/;
@@ -231,11 +233,18 @@ await check("signing: a first refusal reads as before, and a lost decline explai
  await context.setOffline(true);await send.click();await page.waitForTimeout(200);await dialog.getByText(/your decline may have been recorded/).waitFor();await context.setOffline(false);set(decline,closedLink,{status:410});await send.click();await dialog.getByText(/Your decline may have been recorded\. Ask the sender/).waitFor();
 });
 // ---- Around the page
-for(const width of [1440,390])await check(`a copy without signing: says what it is and offers the documents (${width}px)`,async f=>{
- const {page,set}=f;set(`GET /api/complete/${token}`,()=>({title:"Fictional agreement",sender:"Alex Rivera",asSent:true,outputs:[{id:"d1",name:"Agreement.pdf",kind:"sent_pdf",sha256:"0".repeat(64),size:1200}]}));
- await page.goto(`${origin}/complete/${token}`);await page.getByText("Alex Rivera sent these documents to be signed. This is your copy, before anyone’s signature. You don’t have to do anything.",{exact:false}).waitFor();await page.getByText("Agreement.pdf",{exact:true}).waitFor();
- if(process.env.SHOTS)await page.screenshot({path:`${process.env.SHOTS}/copy-page-${width}.png`});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-},{width});
+const copied=await pdf(),digest=createHash("sha256").update(copied).digest("hex"),sheet=(n=1)=>Array.from({length:n},()=>({x:0,y:0,width:612,height:792,rotation:0}));
+for(const [width,dark] of [[1440,false],[390,false],[320,true]])for(const asSent of [true,false])await check(`${asSent?"a copy without signing":"the finished files"}: says what it is, every document opens from its card and downloads beside it (${width}px${dark?", dark":""})`,async f=>{
+ const {page,set}=f,read=[];set(`GET /api/complete/${token}`,()=>({title:"Fictional agreement",sender:"Alex Rivera",asSent,outputs:asSent?[{id:"d1",name:"Agreement.pdf",kind:"sent_pdf",sha256:digest,size:copied.length,geometry:sheet()}]
+  :[{id:"d1",name:"Agreement-signed.pdf",kind:"signed_pdf",sha256:digest,size:copied.length,geometry:sheet()},{id:"d2",name:"certificate-of-completion.pdf",kind:"certificate",sha256:digest,size:copied.length,geometry:sheet()},{id:"d3",name:"completion-receipt.json",kind:"receipt",sha256:"0".repeat(64),size:1200}]}));
+ await page.route("**/api/complete/*?file=*",route=>{read.push(new URL(route.request().url()).searchParams.get("for"));return route.fulfill({contentType:"application/pdf",body:Buffer.from(copied)});});
+ await page.goto(`${origin}/complete/${token}`);if(asSent)await page.getByText("Alex Rivera sent these documents to be signed. This is your copy, before anyone’s signature. You don’t have to do anything.",{exact:false}).waitFor();
+ const name=asSent?"Agreement.pdf":"Agreement-signed.pdf",cards=page.locator(".file-tiles>li"),card=cards.filter({hasText:name});await card.waitFor();if(process.env.SHOTS)await page.screenshot({path:`${process.env.SHOTS}/copy-page-${asSent?"sent":"done"}-${width}.png`});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ await opensAnywhere(page,card,name);assert.ok(read.length>0&&read.every(use=>use==="view"));
+ read.length=0;const [download]=await Promise.all([page.waitForEvent("download"),card.getByRole("button",{name:`Download ${name}`}).click()]);assert.equal(download.suggestedFilename(),name);await card.getByText("Checked and saved").waitFor();assert.deepEqual(read,[null]);assert.equal(await page.locator(".document-preview").count(),0);
+ if(!asSent){await opensAnywhere(page,cards.filter({hasText:"Certificate of completion"}),"Certificate of completion");assert.equal(await cards.filter({hasText:"Completion receipt"}).locator(".lucide-eye").count(),0);await cards.filter({hasText:"Completion receipt"}).getByRole("button").click();await page.getByText("File integrity mismatch. Download stopped.").waitFor();}
+ await page.getByText("Fingerprints of the files (SHA-256)").click();await page.getByText(digest,{exact:false}).first().waitFor();
+},{width,dark,touch:width<500});
 await check("public signing: the one-time email link waits for its answer",async f=>{
  const {page,set}=f,path="/start/verify/fictional-verify-token",hold=gate();await signingAnswers(f);set("POST /api/public-signing/verify/fictional-verify-token",{path:"/sign/fictional-signing-token"},{hold});const asked=[];page.on("dialog",box=>{asked.push(box.type());void box.accept();});
  await page.goto(origin+path);await page.getByRole("button",{name:"Continue to signing"}).click();assert.equal(await page.locator("[data-ui=auth-brand] a,a[data-ui=auth-brand]").count(),0);await page.waitForTimeout(500);assert.equal(new URL(page.url()).pathname,path,"the page left before its answer");
