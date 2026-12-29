@@ -58,7 +58,7 @@ import DeliveryLogSettingsPage from "../app/(workspace)/settings/delivery-log/pa
 import WebhookSettingsPage from "../app/(workspace)/settings/webhook/page";
 import TemplatesSettingsPage from "../app/(workspace)/settings/templates/page";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
-import { detailsProblems,draftStepOf,emptyDraft,envelopeDraftPayload,envelopePermissions,missingFields,namedByFile,openDraft,opensEnvelopeDrawer,sameSaved,signingTurn,unsaved } from "../lib/envelope-wizard";
+import { addPerson,detailsProblems,draftStepOf,emptyDraft,envelopeDraftPayload,envelopePermissions,missingFields,namedByFile,opensEnvelopeDrawer,sameSaved,signingTurn,unsaved } from "../lib/envelope-wizard";
 import type { EnvelopeView,RecipientView,WorkspaceView } from "../lib/ui-types";
 import { signingPdfFixture, assertPdfMatchesScreen, assertTypedPdfMatchesScreen, drawnValue, paintedPages, pdfTextItems } from "./helpers/signing-pdf";
 import { placeScript,scriptCode,scriptWidths } from "../lib/script-font";
@@ -1219,6 +1219,7 @@ test("motion uses shared eased durations and reduced motion removes animations a
 test("the steps of a draft ask for files, reachable people, a name, and a signature field for everyone",()=>{
  const messages=(envelope:EnvelopeView,test=false)=>detailsProblems(envelope,test).map(([,message])=>message);
  assert.deepEqual(messages(drawerEnvelope),[]);
+ assert.deepEqual(detailsProblems(emptyDraft()),[["choose-files","Add at least one file."],["add-person","Add at least one person who signs."],["envelope-title","Enter a name for the envelope."]]);
  assert.deepEqual(detailsProblems({...emptyDraft(),recipients:[{...drawerEnvelope.recipients[0],id:"one",name:" ",email:"avery@"}]}),[["choose-files","Add at least one file."],["name-one","Enter a name."],["email-one","Enter a full email address."],["envelope-title","Enter a name for the envelope."]]);
  const person=drawerEnvelope.recipients[0],withPerson=(change:Partial<typeof person>)=>({...drawerEnvelope,recipients:[{...person,...change}]});
  assert.deepEqual(messages(withPerson({email:"avery@example.com"})),[]);assert.equal(messages(withPerson({email:"avery@example.com"}),true).length,1);
@@ -1358,7 +1359,7 @@ test("drawer links keep modified clicks and new-tab behavior while ordinary clic
 
 test("a draft saves what can be kept, leaves the rest on the screen and sends an access code only once",()=>{
  const person=drawerEnvelope.recipients[0],saved:EnvelopeView={...drawerEnvelope,note:"",copies:[{id:"c",name:"",email:"records@client.test",gets:"signed"}],folder:"Old",lifecycle:{reminder_days:3}};
- assert.equal(unsaved(saved,saved),false);assert.equal(unsaved(openDraft({...saved,recipients:[]}),{...saved,recipients:[]}),false,"an empty row is not a change");
+ assert.equal(unsaved(saved,saved),false);assert.deepEqual(emptyDraft().recipients,[]);assert.equal(unsaved({...saved,recipients:addPerson({...saved,recipients:[]})},{...saved,recipients:[]}),false,"an empty row is not a change");
  // Unfinished names and addresses are kept. A name or tag that can't be saved yet keeps its saved value.
  const typing:EnvelopeView={...saved,title:" ",tags:["x".repeat(31)],copies:[{id:"c",name:" Rui ",email:"Records@",gets:"both"},{id:"d",name:" ",email:"",gets:"signed"}],note:" Hello ",recipients:[{...person,name:"",email:"Avery@"}]},payload=envelopeDraftPayload(typing,saved);
  assert.deepEqual([payload.title,payload.tags,payload.copies,payload.note],[saved.title,[],[{id:"c",name:"Rui",email:"records@",gets:"both"}],"Hello"]);

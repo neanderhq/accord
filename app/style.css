@@ -986,7 +986,10 @@ main.content-area .draft-editor{border:1px solid var(--border);border-radius:12p
 .person-grip svg{width:18px;height:18px}
 .person-buttons{display:flex;justify-content:flex-end}
 .person-buttons [data-slot=button][data-locked]{color:var(--link)}
-.add-person[data-slot=button]{justify-self:start;min-height:var(--control);padding:0}
+.people-head{display:flex;flex-wrap:wrap;gap:0 16px;align-items:center;justify-content:space-between}
+.add-person[data-slot=button]{min-height:var(--control);padding:0}
+/* A line parts who signs from who only gets a copy. */
+.draft-form>.copy-people{margin-top:-8px;padding-top:24px;border-top:1px solid var(--border)}
 .person-buttons [data-slot=button]{width:var(--icon);height:var(--control);color:var(--muted-foreground)}
 /* What else belongs to a person: one quiet line under the fields. */
 .person-extra{display:grid;gap:8px;padding-top:10px}

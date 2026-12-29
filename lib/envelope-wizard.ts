@@ -22,9 +22,7 @@ export function envelopePermissions(workspace:WorkspaceView,envelope:EnvelopeVie
 
 const newPerson = ():RecipientView => ({id:crypto.randomUUID(),name:"",email:"",routing_order:1,status:"pending"});
 export const REMINDER_DAYS = 3;
-export const emptyDraft = ():EnvelopeView => ({id:"",title:"",state:"draft",version:0,routing:"parallel",folder:"",tags:[],note:"",subject:"",copies:[],fields:[],created_at:"",documents:[],recipients:[newPerson()],events:[],outputs:[],deliveries:[]});
-/** A saved draft as the steps show it: there is always a row to type the first person in. */
-export const openDraft = (saved:EnvelopeView):EnvelopeView => saved.recipients.length?saved:{...saved,recipients:[newPerson()]};
+export const emptyDraft = ():EnvelopeView => ({id:"",title:"",state:"draft",version:0,routing:"parallel",folder:"",tags:[],note:"",subject:"",copies:[],fields:[],created_at:"",documents:[],recipients:[],events:[],outputs:[],deliveries:[]});
 export const addPerson = (draft:EnvelopeView):RecipientView[] => [...draft.recipients,newPerson()];
 export const newCopy = ():CopyPerson => ({id:crypto.randomUUID(),name:"",email:"",gets:"signed"});
 export const copyTimeNames:Record<CopyTime,string> = {signed:"When everyone has signed",sent:"When I send it",both:"Both times"};
@@ -78,6 +76,7 @@ export function sameSaved(payload:ReturnType<typeof envelopeDraftPayload>,now:En
 export function detailsProblems(draft:EnvelopeView,testAddresses=false):[string,string][] {
   const problems:[string,string][]=[];
   if(!draft.documents.length)problems.push(["choose-files","Add at least one file."]);
+  if(!draft.recipients.length)problems.push(["add-person","Add at least one person who signs."]);
   for(const person of draft.recipients) {
     if(!person.name.trim())problems.push([`name-${person.id}`,"Enter a name."]);
     if(!isEmail(person.email))problems.push([`email-${person.id}`,"Enter a full email address."]);

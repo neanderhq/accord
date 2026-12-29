@@ -46,8 +46,6 @@ export function DraftDetails({draft,mine,problems,busy,uploads,fileProblems,emai
   // Nobody is offered twice, except in the row where they already are.
   const {contacts,load}=useContacts(),suggest=(own:string)=>({contacts,onFocus:load,taken:[...recipients,...copies].map(person=>person.email).filter(email=>email!==own)});
   const patch=(id:string,change:Partial<RecipientView>)=>onChange({recipients:recipients.map(person=>person.id===id?{...person,...change}:person)});
-  // Somebody has to sign, so the only row is emptied. It stays the same person for the fields already placed.
-  const clear=(person:RecipientView,name:string)=>{focusAfter(()=>patch(person.id,{name:"",email:"",accessCode:person.has_access_code?null:undefined}),`name-${person.id}`);say(`${name} cleared.`);};
   const problem=(id:string)=>problems[id]?{"aria-invalid":true,"aria-describedby":`${id}-problem`}:{};
   const said=(id:string)=>problems[id]&&<p className="draft-problem" id={`${id}-problem`}>{problems[id]}</p>;
   const shown=documents.length+uploads.length,choose=()=>input.current?.click(),days=String(reminderDays(draft));
@@ -75,15 +73,17 @@ export function DraftDetails({draft,mine,problems,busy,uploads,fileProblems,emai
       {documents.map(file=>pdfNotice(file.converter)&&<p key={file.id} className="draft-help"><b>{file.name}:</b> {pdfNotice(file.converter)}</p>)}
       {documents.some(fromDocx)&&<details className="draft-more"><summary><ChevronDown aria-hidden="true"/>What changes when Word files are converted</summary><p className="draft-help">{DOCX_NOTICE}</p></details>}
     </section>
-    <section aria-labelledby="draft-people"><h2 id="draft-people">Who needs to sign?</h2>
-      <ul className="people-rows" data-sort-list="">{recipients.map((person,index)=>{
+    <section aria-labelledby="draft-people">
+      <div className="people-head"><h2 id="draft-people">Who needs to sign?</h2><Button type="button" id="add-person" variant="link" className="add-person" disabled={recipients.length>=10} onClick={()=>{const next=addPerson(draft);focusAfter(()=>onChange({recipients:next}),`name-${next.at(-1)!.id}`);}} {...problem("add-person")}><Plus/>Add another person</Button></div>
+      {said("add-person")}
+      {recipients.length>0&&<ul className="people-rows" data-sort-list="">{recipients.map((person,index)=>{
         const name=personLabel(person,index),typed=typeof person.accessCode==="string",kept=!!person.has_access_code&&person.accessCode===undefined;
         return <li key={person.id} role="group" aria-label={name} data-sort={person.id}>
           <PersonRow id={field=>`${field}-${person.id}`} person={person} suggest={suggest(person.email)} problem={problem} said={said} onChange={change=>patch(person.id,change)}
             lead={ordered&&<><button type="button" className="person-grip" aria-label={`Move ${name}, signs as number ${index+1}. Use the arrow keys.`} {...people.grip(person.id)}><GripVertical aria-hidden="true"/></button><PersonDot person={person} index={index} ordered/></>}
             lock={typed||kept?<Button type="button" variant="ghost" size="icon" data-locked="" aria-label={`Remove the access code for ${name}`} title="Remove the access code" onClick={()=>patch(person.id,{accessCode:person.has_access_code?null:undefined})}><Lock/></Button>
               :<Button type="button" variant="ghost" size="icon" aria-label={`Protect with an access code for ${name}`} title="Protect with an access code" onClick={()=>focusAfter(()=>patch(person.id,{accessCode:""}),`code-${person.id}`)}><LockOpen/></Button>}
-            remove={recipients.length>1?{label:`Remove ${name}`,title:"Remove",onClick:()=>onRemovePerson(person,index)}:{label:`Clear ${name}`,title:"Clear",disabled:!person.name&&!person.email&&!typed&&!kept,onClick:()=>clear(person,name)}}>
+            remove={{label:`Remove ${name}`,onClick:()=>onRemovePerson(person,index)}}>
             {(typed||kept)&&<>
               <div>{typed?<Label htmlFor={`code-${person.id}`}>Access code</Label>:<p>Protected with an access code</p>}
                 {typed?<Input id={`code-${person.id}`} autoComplete="off" spellCheck={false} maxLength={64} placeholder="6 characters or more" value={person.accessCode??""} onChange={event=>patch(person.id,{accessCode:event.target.value})} {...problem(`code-${person.id}`)}/>
@@ -92,20 +92,18 @@ export function DraftDetails({draft,mine,problems,busy,uploads,fileProblems,emai
               {typed&&<p className="draft-help">Tell {name} this code yourself, for example by phone.</p>}
             </>}
           </PersonRow>
-        </li>;})}</ul>
-      <Button type="button" variant="link" className="add-person" disabled={recipients.length>=10} onClick={()=>{const next=addPerson(draft);focusAfter(()=>onChange({recipients:next}),`name-${next.at(-1)!.id}`);}}><Plus/>Add another person</Button>
+        </li>;})}</ul>}
       {recipients.length>1&&<div className="draft-order"><Checkbox id="signing-order" checked={ordered} aria-describedby="signing-order-help" onCheckedChange={checked=>onChange({routing:checked===true?"sequential":"parallel"})}/><div><Label htmlFor="signing-order">They sign one after another, in this order</Label><p id="signing-order-help" className="draft-help">{ordered?"Each person is asked when the one before has signed. Drag people to change the order.":"Everyone is asked at the same time."}</p></div></div>}
-      {!copies.length&&<Button type="button" id="add-copy" variant="link" className="add-person" onClick={addCopy}><Plus/>Add someone who only gets a copy</Button>}
     </section>
-    {copies.length>0&&<section aria-labelledby="draft-copies"><h2 id="draft-copies">Who only gets a copy?</h2>
-      <ul className="people-rows">{copies.map((copy,index)=>{const name=copy.name.trim()||copy.email.trim()||`Copy ${index+1}`;return <li key={copy.id} role="group" aria-label={`Copy for ${name}`}>
-        <PersonRow id={field=>`copy-${field}-${copy.id}`} person={copy} placeholder="Name (optional)" suggest={suggest(copy.email)} problem={problem} said={said} onChange={change=>patchCopy(copy.id,change)} remove={{label:`Remove ${name}`,title:"Remove",onClick:()=>removeCopy(copy,index)}}>
+    <section className="copy-people" aria-labelledby="draft-copies">
+      <div className="people-head"><h2 id="draft-copies">Who only gets a copy?</h2><Button type="button" id="add-copy" variant="link" className="add-person" disabled={copies.length>=MAX_COPIES} onClick={addCopy}><Plus/><span>Add another person<span className="sr-only"> who only gets a copy</span></span></Button></div>
+      {copies.length>0&&<><ul className="people-rows">{copies.map((copy,index)=>{const name=copy.name.trim()||copy.email.trim()||`Copy ${index+1}`;return <li key={copy.id} role="group" aria-label={`Copy for ${name}`}>
+        <PersonRow id={field=>`copy-${field}-${copy.id}`} person={copy} placeholder="Name (optional)" suggest={suggest(copy.email)} problem={problem} said={said} onChange={change=>patchCopy(copy.id,change)} remove={{label:`Remove ${name}`,onClick:()=>removeCopy(copy,index)}}>
           <div><p>Gets it</p><Choice label={`When ${name} gets it`} value={copy.gets} onChange={value=>patchCopy(copy.id,{gets:value as CopyTime})} options={copyTimes.map(value=>({value,label:copyTimeNames[value]}))}/></div>
         </PersonRow>
       </li>;})}</ul>
-      <Button type="button" variant="link" className="add-person" disabled={copies.length>=MAX_COPIES} onClick={addCopy}><Plus/><span>Add another person<span className="sr-only"> who only gets a copy</span></span></Button>
-      <p className="draft-help">They get the documents by email and can’t sign or change anything.{emailOff&&" Email is switched off in this workspace, so you pass on their link yourself after sending."}</p>
-    </section>}
+      <p className="draft-help">They get the documents by email and can’t sign or change anything.{emailOff&&" Email is switched off in this workspace, so you pass on their link yourself after sending."}</p></>}
+    </section>
     <section aria-labelledby="draft-message"><h2 id="draft-message">Message</h2>
       <div className="draft-field"><Label htmlFor="envelope-title">Envelope name</Label><Input id="envelope-title" maxLength={160} placeholder="Filled in from your first file" value={draft.title} onChange={event=>onTitle(event.target.value)} {...problem("envelope-title")}/>{said("envelope-title")}<p className="draft-help">People see this name in their email and when they sign.</p></div>
       <div className="draft-field"><Label htmlFor="envelope-subject">Email subject <span>(optional)</span></Label><Input id="envelope-subject" autoComplete="off" maxLength={MAX_SUBJECT} placeholder={usualSubject(draft.title.trim()||"your envelope name")} value={draft.subject??""} onChange={event=>onChange({subject:event.target.value})}/><p className="draft-help">Replies to the email go to {mine?"you":"the envelope’s owner"}.</p></div>

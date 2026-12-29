@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { Check,Send } from "lucide-react";
 import { savedNotRefreshed } from "@/lib/client-api";
 import { envelopeStep,replaceAddress,withEnvelopeStep } from "@/lib/envelope-address";
-import { changedParts,detailsProblems,draftStepNames,draftStepOf,draftSteps,emptyDraft,envelopeDraftPayload,missingFields,namedByFile,openDraft,personLabel,reminderDays,sameSaved,unsaved,type DraftStep } from "@/lib/envelope-wizard";
+import { changedParts,detailsProblems,draftStepNames,draftStepOf,draftSteps,emptyDraft,envelopeDraftPayload,missingFields,namedByFile,personLabel,reminderDays,sameSaved,unsaved,type DraftStep } from "@/lib/envelope-wizard";
 import { titleFromFile } from "@/lib/file-name";
 import type { DocumentView,EnvelopeView,RecipientView,WorkspaceView } from "@/lib/ui-types";
 import { uploadEach,type UploadResult } from "@/lib/uploads";
@@ -29,7 +29,7 @@ const uploadType=(file:File)=>file.name.toLowerCase().endsWith(".docx")?"applica
 
 /** Makes a new envelope or finishes a draft, in three steps. The draft saves itself. */
 export function DraftEditor({initial,workspace,onSent,onDeleted,...session}:{initial?:EnvelopeView;workspace:WorkspaceView;onSent:(envelope:EnvelopeView,problem:Error|null)=>void;onDeleted:()=>void}&EditorSession) {
-  const query=useSearchParams(),[view,setView]=useState(()=>{const saved=initial??emptyDraft();return {draft:openDraft(saved),saved};}),{draft,saved}=view,live=useRef(view);
+  const query=useSearchParams(),[view,setView]=useState(()=>{const saved=initial??emptyDraft();return {draft:saved,saved};}),{draft,saved}=view,live=useRef(view);
   const [step,setStep]=useState<DraftStep>(()=>{const asked=initial?draftStepOf(envelopeStep(query)):"details";return asked==="details"||detailsProblems(view.draft,workspace.developmentLinks).length?"details":asked==="review"&&!readyToReview(view.draft)?"fields":asked;}),[entered,setEntered]=useState<"forward"|"back">();
   const [busy,setBusy]=useState<Busy>(""),running=useRef<Busy>(""),[state,setState]=useState<"idle"|"saving"|"saved"|"failed">("idle"),[problem,setProblem]=useState<Error|null>(null);
   // Only what was wrong on the last Continue is marked, not a field that has just appeared.
@@ -92,7 +92,7 @@ export function DraftEditor({initial,workspace,onSent,onDeleted,...session}:{ini
   }
   function takeLatest(latest:EnvelopeView){
     if(latest.state!=="draft"){leaving.current=true;onSent(latest,null);return;}
-    named.current=!namedByFile(latest);put({draft:openDraft(latest),saved:latest});setState("idle");setProblem(null);requestAnimationFrame(()=>heading.current?.focus({preventScroll:true}));
+    named.current=!namedByFile(latest);put({draft:latest,saved:latest});setState("idle");setProblem(null);requestAnimationFrame(()=>heading.current?.focus({preventScroll:true}));
   }
 
   async function upload(files:File[]){
@@ -119,11 +119,11 @@ export function DraftEditor({initial,workspace,onSent,onDeleted,...session}:{ini
   }
   function removePerson(person:RecipientView,index:number){
     const {recipients,fields}=live.current.draft,rest=recipients.filter(other=>other.id!==person.id);
-    // Text that the sender filled in belongs to the document, so it stays.
-    change({recipients:rest,fields:fields.flatMap(field=>field.recipientId!==person.id?[field]:bySender(field)?[{...field,recipientId:rest[0].id}]:[])});setSaid(`${personLabel(person,index)} removed.`);
-    requestAnimationFrame(()=>document.getElementById(`name-${rest[Math.min(index,rest.length-1)].id}`)?.focus());
+    // Text that the sender filled in belongs to the document, so it stays while there is somebody it can be kept with.
+    change({recipients:rest,fields:fields.flatMap(field=>field.recipientId!==person.id?[field]:bySender(field)&&rest.length?[{...field,recipientId:rest[0].id}]:[])});setSaid(`${personLabel(person,index)} removed.`);
+    requestAnimationFrame(()=>document.getElementById(rest.length?`name-${rest[Math.min(index,rest.length-1)].id}`:"add-person")?.focus());
   }
-  const fieldsOf=(what:Removal)=>draft.fields.filter(field=>"document" in what?field.documentId===what.document.id:field.recipientId===what.person.id&&!bySender(field)).length;
+  const fieldsOf=(what:Removal)=>draft.fields.filter(field=>"document" in what?field.documentId===what.document.id:field.recipientId===what.person.id&&!(bySender(field)&&draft.recipients.length>1)).length;
   function remove(what:Removal){if("document" in what)void removeDocument(what.document);else removePerson(what.person,what.index);}
   // Fields take work to place, so what would take them along asks first.
   function askToRemove(what:Removal){if(!fieldsOf(what))return remove(what);asker.current=document.activeElement as HTMLElement;setRemoval(what);setAsking(true);}
