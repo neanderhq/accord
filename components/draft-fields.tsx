@@ -2,7 +2,7 @@
 import { useEffect,useEffectEvent,useLayoutEffect,useRef,useState,type CSSProperties,type KeyboardEvent,type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { Calendar,CaseSensitive,Copy,CopyPlus,PenLine,Signature,SquareCheck,Trash2,UserRound } from "lucide-react";
-import { personColor } from "@/lib/avatar";
+import { personTint } from "@/lib/colors";
 import { missingFields,personLabel } from "@/lib/envelope-wizard";
 import { displayedBox } from "@/lib/field-text";
 import { bySender,MAX_LABEL,type Field,type Geometry } from "@/lib/model";
@@ -27,7 +27,6 @@ export const fieldKinds:Record<Kind,{label:string;icon:typeof Signature}>={signa
 /** What a field is called on the page. */
 export const fieldName=(field:Field)=>bySender(field)?"Your text":field.label?.trim()||fieldKinds[field.type].label;
 const MAX_FIELDS=200,SENDER="sender",layerId=(document:string,page:number)=>`${document}:${page}`;
-const colours=(index:number)=>{const {background,foreground}=personColor(Math.max(0,index));return {"--tint":background,"--ink":foreground} as CSSProperties;};
 const layerAt=(x:number,y:number)=>document.elementFromPoint(x,y)?.closest<HTMLElement>("[data-place]")??null;
 
 export function DraftFields({draft,placing,onPlacing,onFields,say}:{draft:EnvelopeView;placing:Placing;onPlacing:(change:Partial<Placing>)=>void;onFields:(fields:Field[])=>void;say:(text:string)=>void}) {
@@ -176,9 +175,9 @@ export function DraftFields({draft,placing,onPlacing,onFields,say}:{draft:Envelo
     <aside className="place-side" aria-label="People and fields">
       <section className="place-people"><h2>{recipients.length>1?"Fields for":"Fields for this person"}</h2><div>{recipients.map((other,index)=>{
         const count=fields.filter(field=>field.recipientId===other.id&&!bySender(field)).length,ready=!missing.people.includes(other);
-        return <button key={other.id} type="button" aria-pressed={index===active} style={colours(index)} onClick={()=>onPlacing({person:other.id,selected:""})}><PersonDot person={other} index={index} ordered={ordered}/><span><b>{personLabel(other,index)}</b><small data-ready={ready||undefined}>{ready?counted(count,"field"):"Needs a signature"}</small></span></button>;
+        return <button key={other.id} type="button" aria-pressed={index===active} style={personTint(index)} onClick={()=>onPlacing({person:other.id,selected:""})}><PersonDot person={other} index={index} ordered={ordered}/><span><b>{personLabel(other,index)}</b><small data-ready={ready||undefined}>{ready?counted(count,"field"):"Needs a signature"}</small></span></button>;
       })}</div></section>
-      <section className="place-tools"><h2>Pick a field</h2><div style={colours(active)}>{(Object.keys(fieldKinds) as Kind[]).map(kind=>{const {label,icon:Icon}=fieldKinds[kind];return <button key={kind} type="button" data-tool={kind} aria-pressed={tool===kind} onPointerDown={event=>takeTool(kind,event)} onClick={event=>pickTool(kind,event.detail===0)}><Icon aria-hidden="true"/>{label}</button>;})}</div></section>
+      <section className="place-tools"><h2>Pick a field</h2><div style={personTint(active)}>{(Object.keys(fieldKinds) as Kind[]).map(kind=>{const {label,icon:Icon}=fieldKinds[kind];return <button key={kind} type="button" data-tool={kind} aria-pressed={tool===kind} onPointerDown={event=>takeTool(kind,event)} onClick={event=>pickTool(kind,event.detail===0)}><Icon aria-hidden="true"/>{label}</button>;})}</div></section>
       {selected&&<section className="place-field" aria-label={`${fieldKinds[selected.type].label} field`}>
         <div><h2>{fieldKinds[selected.type].label} field</h2><Button type="button" variant="link" onClick={()=>onPlacing({selected:""})}>Done</Button></div>
         <div className="draft-field"><Label>{selected.type==="text"?"Filled in by":"For"}</Label><Choice label={selected.type==="text"?"Filled in by":"For"} value={bySender(selected)?SENDER:selected.recipientId} onChange={recipientId=>{if(recipientId===SENDER)return change(selected.id,{value:""});change(selected.id,{recipientId,value:undefined});onPlacing({person:recipientId});}} options={[...recipients.map((other,index)=>({value:other.id,label:personLabel(other,index)})),...(selected.type==="text"?[{value:SENDER,label:"Me, before sending"}]:[])]}/></div>
@@ -193,7 +192,7 @@ export function DraftFields({draft,placing,onPlacing,onFields,say}:{draft:Envelo
       {documents.map(file=><DocumentPages key={file.id} id={`draft-document-${file.id}`} name={file.name} url={toLookAt(`/api/envelopes/${draft.id}/documents?file=${file.id}`)} geometry={file.geometry}>{page=><div className="place-layer" data-place={layerId(file.id,page)} onClick={event=>{if(tool)place(tool,event.currentTarget,event.clientX,event.clientY);else if(event.target===event.currentTarget&&!held.current)onPlacing({selected:""});}}>
         {fields.filter(field=>field.documentId===file.id&&field.page===page).map(field=>{
           const index=recipients.findIndex(other=>other.id===field.recipientId),{icon:Icon}=fieldKinds[field.type],label=fieldName(field),mine=bySender(field),{left,top,width,height}=placeOnPage(field,file.geometry[page]),open=field.id===placing.selected;
-          return <div key={field.id} className="place-box" data-open={open||undefined} data-mine={mine||undefined} style={{...(mine?{}:colours(index)),left:`${left*100}%`,top:`${top*100}%`,width:`${width*100}%`,height:`${height*100}%`}}>
+          return <div key={field.id} className="place-box" data-open={open||undefined} data-mine={mine||undefined} style={{...(mine?{}:personTint(index)),left:`${left*100}%`,top:`${top*100}%`,width:`${width*100}%`,height:`${height*100}%`}}>
             <button type="button" data-field={field.id} aria-pressed={open} aria-label={`${mine?`Your text: ${field.value||"empty"}`:`${label} for ${nameOf(field.recipientId)}`}. Arrow keys move it, with Shift they change its size, Delete removes it.`} onPointerDown={event=>grab(field,event)} onClick={event=>{if(event.detail===0)onPlacing({selected:field.id,person:field.recipientId});}} onKeyDown={event=>press(field,event)}>{field.value?<AnswerInk type="text" value={field.value} box={displayedBox(field,file.geometry[page].rotation)}/>:<><Icon aria-hidden="true"/>{field.type!=="checkbox"&&<span>{label}</span>}</>}</button>
             {open&&<span className="place-resize" aria-hidden="true" onPointerDown={event=>resize(field,event)}/>}
           </div>;
@@ -202,6 +201,6 @@ export function DraftFields({draft,placing,onPlacing,onFields,say}:{draft:Envelo
       {hint&&<p className="place-hint" role="status">{hint}</p>}
     </div>
     <ZoomControl {...zoom}/>
-    {tool&&Ghost&&createPortal(<div ref={ghost} hidden className="place-box place-ghost" data-paper="" data-kind={tool} style={colours(active)} aria-hidden="true"><Ghost/>{tool!=="checkbox"&&<span>{fieldKinds[tool].label}</span>}</div>,document.body)}
+    {tool&&Ghost&&createPortal(<div ref={ghost} hidden className="place-box place-ghost" data-paper="" data-kind={tool} style={personTint(active)} aria-hidden="true"><Ghost/>{tool!=="checkbox"&&<span>{fieldKinds[tool].label}</span>}</div>,document.body)}
   </div>;
 }

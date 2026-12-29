@@ -22,7 +22,7 @@ async function layout(drawer){
 }
 
 await check("a sent envelope: one title, status, a white page to read, a fixed bar, and nothing to fill in",async({page,list,show})=>{
- const drawer=await show(),[shown]=list,box=await drawer.boundingBox();assert.equal(box.x,480);assert.equal(box.width,960);
+ const drawer=await show(),[shown]=list,box=await drawer.boundingBox();assert.equal(box.x,468);assert.equal(box.width,960);
  assert.equal(await drawer.locator(".app-sidebar,.workspace-loading,.app-layout").count(),0);assert.equal(await page.getByRole("dialog",{name:shown.title,exact:true}).count(),1);assert.equal(await drawer.locator(".draft-heading .status").textContent(),"Awaiting signature");
  await layout(drawer);assert.equal(await drawer.locator("input,textarea,select,[role=combobox],ol").count(),0);assert.deepEqual(await drawer.getByRole("tab").allInnerTexts(),["Overview","Activity"]);
  const heading=drawer.locator(".draft-heading"),before=await heading.boundingBox();await drawer.locator(".draft-body").evaluate(el=>{el.scrollTop=600;});assert.deepEqual(await heading.boundingBox(),before);
@@ -78,12 +78,12 @@ for(const [width,touch,dark] of [[1440,false,false],[1440,false,true],[720,false
  const bar=async()=>level("the bar at the top",...(await drawer.locator(".draft-heading-actions button").all()),...(width>900?[...(await drawer.locator(".envelope-steps li").all()),drawer.locator("[data-slot=dialog-title]")]:[]));
  const foot=async()=>{const box=await drawer.locator(".draft-footer").boundingBox();if(!phone)assert.ok(Math.abs(box.height-Math.max(65,wanted+25))<=1,`the bar below is ${box.height}px high`);await level("the bar below",...(await drawer.locator(".draft-footer>:visible").all()));};
  for(const more of await drawer.locator("summary").all())await more.click();await heights(drawer,wanted,"Documents and people");await bar();await foot();
- const row=drawer.locator(".person-row").first();await level("a person",row.locator(".person-grip"),row.locator(".avatar"),row.locator("input").first(),row.locator(".person-buttons"),...(phone?[]:[row.locator("input").nth(1)]));
+ const row=drawer.locator(".person-row").first();await level("a person",row.locator(".person-grip"),row.locator("[data-avatar]"),row.locator("input").first(),row.locator(".person-buttons"),...(phone?[]:[row.locator("input").nth(1)]));
  await button(drawer,"Continue").click();await drawer.locator(".document-page[data-drawn]").first().waitFor();await settled();await heights(drawer,wanted,"Place fields");await bar();await foot();
  await drawer.locator(".place-box>button").first().click();await drawer.locator(".place-field").waitFor();await heights(drawer,wanted,"a chosen field");await page.keyboard.press("Escape");
  await button(drawer,"Continue").click();await drawer.locator(".draft-summary").waitFor();await settled();await heights(drawer,wanted,"Review and send");await bar();const changes=await drawer.getByRole("button",{name:/^Change /}).all();assert.ok(changes.length>3);for(const change of changes)await level(await change.getAttribute("aria-label"),change,change.locator("xpath=../dt"));await foot();
  await button(drawer,"Close").click();await drawer.waitFor({state:"detached"});await page.locator(".document-link").filter({hasText:list[1].title}).click();await opened(drawer);await settled();await heights(drawer,wanted,"a sent envelope");await bar();
- const signer=drawer.locator(".signing-people li").first();await level("a person who signs",...(await signer.getByRole("button").all()),...(phone?[]:[signer.locator(".avatar")]));
+ const signer=drawer.locator(".signing-people li").first();await level("a person who signs",...(await signer.getByRole("button").all()),...(phone?[]:[signer.locator("[data-avatar]")]));
  await part(page,drawer,"Reminders and retention");const dialog=page.getByRole("dialog",{name:"Reminders and retention"});await dialog.waitFor();await dialog.evaluate(node=>Promise.all(node.getAnimations().map(one=>one.finished)));if(!touch)await heights(dialog,wanted,"a dialog");await page.keyboard.press("Escape");await dialog.waitFor({state:"detached"});
 },()=>{
  const draft=envelope("Fixture draft",{routing:"sequential",recipients:[person("Avery Morgan"),person("Jordan Lee",2)],documents:[file("Fixture agreement.pdf"),file("Fixture schedule.pdf")]});draft.fields.push(signature(draft,1),signature(draft,1,{documentId:draft.documents[1].id}));

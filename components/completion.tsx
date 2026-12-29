@@ -9,7 +9,7 @@ import { DocumentPreview } from "./document-preview";
 import { outputName,outputPages,outputPicture,useSaving } from "./downloads";
 import { SigningHeader } from "./signing";
 import { Button } from "./ui/button";
-import { Input } from "./ui/input";
+import { SecretInput } from "./secret-input";
 import { Label } from "./ui/label";
 import { TaskAnswer,useTask } from "./use-task";
 
@@ -57,7 +57,7 @@ function CompletionAccess({token}:{token:string}) {
    {value?<CopyFiles outputs={value.outputs} url={o=>`${base}?file=${o.id}`} code={value.code}/>:needsCode?
      <form method="post" className="form-stack" onSubmit={event=>{event.preventDefault();if(!busy)void load(String(new FormData(event.currentTarget).get("code")??""));}}>
        <Label htmlFor="completion-code">Recipient access code</Label>
-       <Input id="completion-code" name="code" type="password" maxLength={64} autoComplete="off" required/>
+       <SecretInput what="access code" id="completion-code" name="code" maxLength={64} autoComplete="off" required/>
        <Button disabled={busy}>{busy?"Checking…":"Open completed documents"}</Button>
      </form>:busy&&<p role="status">Checking your download link…</p>}
  </main></div>;
