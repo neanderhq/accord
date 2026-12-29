@@ -87,7 +87,7 @@ await check("an older list answer does not replace a newer one",async f=>{
 await check("first file: the drawer stays while the draft is made, and typing goes on",async f=>{
  const {page,set,state}=f;await f.start();await page.getByRole("link",{name:"Create envelope"}).click();const open=page.locator(".envelope-drawer"),hold=gate();
  set("POST /api/envelopes",()=>{const created={...structuredClone(state.envelopes[0]),id:"fixture-draft",title:"held",documents:[{id:"d1",name:"held.pdf",size:1,geometry:[{x:0,y:0,width:600,height:800,rotation:0}]}]};state.envelopes.push(created);return created;},{hold});
- await open.locator("#pdf-upload").setInputFiles({name:"held.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-1.4")});await f.staysOpen(open,{typing:true});await open.getByLabel("Name",{exact:true}).fill("Typed meanwhile");hold.release();
+ await open.locator("#pdf-upload").setInputFiles({name:"held.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-1.4")});await f.staysOpen(open,{typing:true});await open.getByRole("button",{name:"Add another person",exact:true}).click();await open.getByLabel("Name",{exact:true}).fill("Typed meanwhile");hold.release();
  await open.getByRole("button",{name:"Remove held.pdf"}).waitFor();assert.equal(await open.getByLabel("Name",{exact:true}).inputValue(),"Typed meanwhile");assert.equal(await open.locator("#envelope-title").inputValue(),"held");await page.waitForURL("**/envelopes?envelope=fixture-draft");
  set("PATCH /api/envelopes/fixture-draft",request=>({...structuredClone(state.envelopes[0]),id:"fixture-draft",...request.postDataJSON(),version:2}));await open.getByRole("button",{name:"Close",exact:true}).click();await open.waitFor({state:"detached"});
 });
