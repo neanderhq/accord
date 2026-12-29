@@ -779,16 +779,20 @@ test("loopback origin aliases are trusted only outside production; foreign origi
  assert.equal(originTrusted(null,"http://localhost:3000","development"),false);
  assert.deepEqual(trustedOrigins("https://esign.example.com","development"),["https://esign.example.com"]);
 });
-test("status filter options use sentence-case labels and preserve list and CSV filter values",()=>{
+test("status filter options use sentence-case labels, and one or several of them filter the list and the CSV file",()=>{
  assert.deepEqual(statusFilterOptions,[
-  {value:"all",label:"All statuses"},{value:"draft",label:"Draft"},{value:"sent",label:"Sent"},
+  {value:"draft",label:"Draft"},{value:"sent",label:"Sent"},
   {value:"viewed",label:"Viewed"},{value:"part-signed",label:"Part signed"},{value:"completed",label:"Completed"},
   {value:"declined",label:"Declined"},{value:"voided",label:"Voided"},{value:"expired",label:"Expired"},
  ]);
- for(const {value:state} of statusFilterOptions.slice(1)){
+ for(const {value:state} of statusFilterOptions){
   const e={title:"Supplier NDA",owner_name:"Sam",state,folder:"",tags:[],created_at:"2026-11-10T09:00:00Z"};
-  for(const {value:status} of statusFilterOptions)assert.equal(envelopeFilter({status})(e),status==="all"||status===state);
+  for(const {value:status} of statusFilterOptions)assert.equal(envelopeFilter({status})(e),status===state);
+  assert.equal(envelopeFilter({status:"all"})(e),true);assert.equal(envelopeFilter({status:"draft,part-signed"})(e),["draft","part-signed"].includes(state));
  }
+ // The address keeps the order of the list, and only statuses the list knows.
+ const read=(status:string)=>listFilters(new URLSearchParams({status})).status;
+ assert.deepEqual(["sent,draft","draft,other,draft","other",statusFilterOptions.map(option=>option.value).reverse().join(",")].map(read),["draft,sent","draft","all",statusFilterOptions.map(option=>option.value).join(",")]);
 });
 
 test("status export filters treat 'all' as unset and match recipients like the dashboard",()=>{

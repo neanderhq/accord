@@ -60,11 +60,13 @@ export const noFilters={search:"",status:"all",visibility:"active",folder:"all",
 export type ListFilters=typeof noFilters;
 const filterNames=Object.keys(noFilters) as (keyof ListFilters)[];
 const privateNames=["search","recipient","folder","tag"] as const;
+// Several statuses stand in one value, "draft,sent", in the order of the list.
+export function chosenStatuses(value:string):string[]{const asked=value.split(",");return envelopeStates.filter(state=>asked.includes(state));}
 // Values the list does not know fall back to showing everything. Older links still carry the private ones.
 export function listFilters(query:Query,kept:Partial<PrivateFilters>={}):ListFilters{
  const read=Object.fromEntries(filterNames.map(name=>[name,query?.get(name)||noFilters[name]])) as ListFilters;
  for(const name of privateNames)if(!query?.get(name)&&typeof kept[name]==="string")read[name]=kept[name]||noFilters[name];
- return {...read,status:envelopeStates.includes(read.status)?read.status:"all",visibility:["archived","deleted"].includes(read.visibility)?read.visibility:"active",from:parseCalendarDay(read.from),to:parseCalendarDay(read.to)};
+ return {...read,status:chosenStatuses(read.status).join(",")||"all",visibility:["archived","deleted"].includes(read.visibility)?read.visibility:"active",from:parseCalendarDay(read.from),to:parseCalendarDay(read.to)};
 }
 export function sameFilters(a:ListFilters,b:ListFilters){return filterNames.every(name=>a[name]===b[name]);}
 export function withFilters(href:string,filters:ListFilters):string{

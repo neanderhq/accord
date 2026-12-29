@@ -10,7 +10,9 @@ const theirs={id:"t2",name:"Photo release",owner_id:"u2",created_at:made,can_man
 const colleagues=[["fixture-owner","Alex Rivera","admin"],["u2","Jordan Lee","sender"],["u3","Riley Brooks","sender"]].map(([id,name,role])=>({id,name,role,email:`${id}@accord.test`}));
 const contacts=[{id:"c1",name:"Avery Morgan",email:"avery@client.test"},{id:"c2",name:"Dana Okafor",email:"dana@client.test"}];
 const mail=(id,values)=>({id,envelope_id:"fixture-envelope",title:"Fixture agreement",name:"Avery Morgan",email:"avery@client.test",kind:"signing_request",status:"pending",attempts:0,last_error:null,created_at:made,...values});
-const look=async({page},name)=>{await page.waitForTimeout(250);if(process.env.SHOTS)await page.screenshot({path:`${process.env.SHOTS}/${name}.png`});await fits(page,name);};
+// Measured once everything has come to rest: a drawer that still slides in stands partly outside.
+const rest=page=>page.evaluate(()=>Promise.all(document.getAnimations().filter(move=>move.effect?.getComputedTiming().iterations!==Infinity).map(move=>move.finished.catch(()=>{}))));
+const look=async({page},name)=>{await page.waitForTimeout(250);await rest(page);if(process.env.SHOTS)await page.screenshot({path:`${process.env.SHOTS}/${name}.png`});await fits(page,name);};
 const save="POST /api/manage/settings";
 const check=(name,work,options)=>run(name,async f=>{f.go=async section=>{await f.page.goto(`${origin}/${section==="team"?section:`settings/${section}`}`);await f.page.locator('main[aria-busy="false"]').waitFor();};await work(f);},options);
 /** Answers with a list that a request can change, and keeps what was asked. */
@@ -159,7 +161,7 @@ for(const [width,dark] of [[1440,false],[1440,true],[390,false]])await check(`sa
 },{width,dark});
 await check("while email is off the note leads to a guide, and no signing link can be published",async f=>{
   const {page,set,go}=f;templates(f,[theirs]);await go("templates");await page.getByText("You can publish a link once it is on.",{exact:false}).waitFor();assert.equal(await page.getByRole("button",{name:"Publish signing link"}).count(),0);
-  await page.getByRole("link",{name:"What to do while email is off"}).click();await page.getByRole("heading",{name:"Until then"}).waitFor();assert.equal(await page.locator(".email-guide li").count(),4);await look(f,"email-guide");
+  await page.getByRole("link",{name:"What to do while email is off"}).click();await page.getByRole("group",{name:"Until then"}).waitFor();assert.equal(await page.locator(".email-guide li").count(),4);await look(f,"email-guide");
   set("GET /api/manage/signing-links",[{id:"l1",template_id:"t2",template_name:"Photo release",title:"Fictional link",active:true,publisher_active:true,titleHint:null}]);await go("templates");await page.getByText("nobody can finish it while email is off",{exact:false}).waitFor();
   f.state.email=true;set("GET /api/manage/signing-links",[]);await go("templates");await page.getByRole("button",{name:"Publish signing link"}).waitFor();
 });

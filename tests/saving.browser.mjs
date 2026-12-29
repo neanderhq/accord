@@ -168,7 +168,7 @@ await check("search: a refused history write does not stop the page",async f=>{
 });
 await check("history: filters, menu links and opening an envelope work while the browser refuses writes",async f=>{
  const {page,state,start}=f;state.envelopes.push({...structuredClone(state.envelopes[0]),id:"second",title:"Other fictional title",state:"completed"});await refusing(page);await start();await page.evaluate(()=>{window.refuse=true;});
- await page.getByRole("combobox",{name:"Status"}).click();await page.getByRole("option",{name:"Completed"}).click();await page.waitForTimeout(500);assert.equal(await page.locator(".document-link").count(),1);
+ await page.getByRole("button",{name:/^Status: /}).click();await page.getByRole("menuitemcheckbox",{name:"Completed"}).click();await page.keyboard.press("Escape");await page.waitForTimeout(500);assert.equal(await page.locator(".document-link").count(),1);
  await page.getByRole("link",{name:"Team",exact:true}).first().click();await page.getByRole("heading",{name:"Team",exact:true}).first().waitFor();
  await page.goto(`${origin}/envelopes`);await page.locator(".document-link").first().waitFor();await page.evaluate(()=>{window.refuse=true;});await page.locator(".document-link").first().click();await page.locator("#envelope-title").waitFor();
 });
@@ -185,7 +185,7 @@ await check("search: choosing Envelopes clears the list, also when the browser r
  await search.fill("Fictional nav");await page.waitForTimeout(500);assert.equal(await rows.count(),1);await menu.click();await page.waitForTimeout(500);assert.equal(await search.inputValue(),"");assert.equal(await rows.count(),2);
  await page.evaluate(()=>{window.refuse=false;});await page.waitForTimeout(3300);assert.equal(await search.inputValue(),"");await page.reload();await rows.first().waitFor();assert.equal(await search.inputValue(),"");
  // A status in the address goes too, and Back still returns to it.
- await page.getByRole("combobox",{name:"Status"}).click();await page.getByRole("option",{name:"Completed"}).click();await page.waitForURL("**status=completed");await search.fill("Other");await page.waitForTimeout(500);await menu.click();await page.waitForURL(url=>!url.search);assert.equal(await rows.count(),2);
+ await page.getByRole("button",{name:/^Status: /}).click();await page.getByRole("menuitemcheckbox",{name:"Completed"}).click();await page.keyboard.press("Escape");await page.waitForURL("**status=completed");await search.fill("Other");await page.waitForTimeout(500);await menu.click();await page.waitForURL(url=>!url.search);assert.equal(await rows.count(),2);
  await page.goBack();await page.waitForURL("**status=completed");await page.waitForTimeout(300);assert.equal(await search.inputValue(),"Other");
  await page.evaluate(()=>{window.refuse=true;});await menu.click();await page.waitForTimeout(500);assert.equal(await search.inputValue(),"");assert.equal(await rows.count(),2);
 });
