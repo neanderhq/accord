@@ -147,18 +147,18 @@ await check("people: order by keyboard and by dragging, access codes, and removi
  await wait(()=>draft.recipients[1].has_access_code,"the code was not saved");const count=state.saves;await named(drawer).fill("Avery Kept");await saved(state,count+1);assert.equal("accessCode" in state.patches.at(-1).recipients[1],false,"a saved code is not sent again");
  await button(drawer,"Remove the access code for Jordan Lee").click();await wait(()=>!draft.recipients[1].has_access_code,"the code was not removed");
  await button(drawer,"Remove Avery Kept").click();const ask=page.getByRole("alertdialog",{name:"Remove Avery Kept?"});await ask.getByText("1 field placed for this person will be removed too.").waitFor();await button(ask,"Remove").click();
- assert.deepEqual(await order(),["Jordan Lee"]);assert.equal(await button(drawer,"Remove Jordan Lee").count(),0,"someone has to sign");await wait(()=>draft.recipients.length===1&&!draft.fields.length,"the person was not removed");
+ assert.deepEqual(await order(),["Jordan Lee"]);assert.equal(await button(drawer,"Remove Jordan Lee").count(),0,"someone has to sign");await button(drawer,"Clear Jordan Lee").waitFor();await wait(()=>draft.recipients.length===1&&!draft.fields.length,"the person was not removed");
 },()=>{const draft=two();draft.fields=[signature(draft)];return {list:[draft]};});
 
 for(const [width,dark] of [[1440,false],[390,true],[320,false]])await check(`people who only get a copy: added below, chosen when, checked and reviewed (${width}px)`,async f=>{
  const {page,list,show}=f,drawer=await show(),[draft]=list,look=async name=>{await page.waitForTimeout(250);if(process.env.SHOTS)await page.screenshot({path:`${process.env.SHOTS}/copies-${width}-${name}.png`});await fits(page,name);},row=name=>drawer.getByRole("group",{name:`Copy for ${name}`,exact:true}),field=(where,name)=>where.getByLabel(name,{exact:true});
  assert.equal(await drawer.getByRole("heading",{name:"Who only gets a copy?"}).count(),0,"nothing to read before it is needed");
- await button(drawer,"Add someone who only gets a copy").click();await page.keyboard.type("Rui Costa");await field(row("Rui Costa"),"Email").fill("rui@");await button(drawer,"Add another copy").click();
+ await button(drawer,"Add someone who only gets a copy").click();await page.keyboard.type("Rui Costa");await field(row("Rui Costa"),"Email").fill("rui@");await button(drawer,"Add another person who only gets a copy").click();
  // A row nobody typed in is no problem; an unfinished address is.
  await cont(drawer);await drawer.getByText("Enter a full email address.",{exact:true}).waitFor();assert.equal(await drawer.locator(".draft-problem").count(),1);await focusOn(page,"Email");await page.keyboard.press("End");await page.keyboard.type("client.test");
  await field(row("Copy 2"),"Email").fill("RUI@client.test");await cont(drawer);await drawer.getByText("This address is listed twice.").waitFor();await field(row("RUI@client.test"),"Email").fill("records@client.test");
  await drawer.getByRole("combobox",{name:"When Rui Costa gets it"}).click();await page.getByRole("option",{name:"Both times"}).click();await look("1-people");
- await button(drawer,"Add another copy").click();await button(drawer,"Remove Copy 3").click();await focusOn(page,"Name");
+ await button(drawer,"Add another person who only gets a copy").click();await button(drawer,"Remove Copy 3").click();await focusOn(page,"Name");
  await wait(()=>draft.copies.length===2&&draft.copies[0].gets==="both","the copies were not saved");assert.deepEqual(draft.copies.map(({name,email,gets})=>[name,email,gets]),[["Rui Costa","rui@client.test","both"],["","records@client.test","signed"]]);
  await cont(drawer);await drawn(drawer);await cont(drawer);const review=drawer.locator(".draft-summary");await review.getByText("Only get a copy").waitFor();await review.getByText("rui@client.test · Both times").waitFor();
  for(const [name,below] of [["Rui Costa","rui@client.test · Both times"],["records@client.test","When everyone has signed"]]){
@@ -167,6 +167,30 @@ for(const [width,dark] of [[1440,false],[390,true],[320,false]])await check(`peo
  }await look("2-review");
  await button(drawer,"Change copies").click();await focusOn(page,"Name");await button(drawer,"Remove Rui Costa").click();await button(drawer,"Remove records@client.test").click();await focusOn(page,"add-copy");await wait(()=>draft.copies.length===0,"the copies were not removed");
 },()=>({width,dark,touch:width<500,list:[envelope("Fixture agreement")]}));
+for(const [width,dark] of [[1440,false],[1440,true],[800,false],[390,false],[390,true],[320,false]])await check(`who signs and who only gets a copy stand in the same row (${width}px, ${dark?"dark":"light"})`,async({page,drawer,list,show})=>{
+ await show();const add=drawer.getByRole("button",{name:/^Add another/}),look=async name=>{await page.waitForTimeout(250);if(process.env.SHOTS)await page.screenshot({path:`${process.env.SHOTS}/rows-${width}${dark?"-dark":""}-${name}.png`});await fits(page,name);};
+ // Left and right edge of the name, the email address and the delete icon, for every row of a list.
+ const edges=at=>drawer.locator(".people-rows").nth(at).evaluate(list=>[...list.querySelectorAll(".person-row")].map(row=>[row.querySelector("[aria-label=Name]"),row.querySelector("[aria-label=Email]"),row.querySelector(".lucide-trash-2")?.closest("button")].map(one=>{if(!one)return "missing";const {left,right}=one.getBoundingClientRect();return `${Math.round(left)}-${Math.round(right)}`;}).join(" ")));
+ const same=async(rows,copies,when)=>{const [signers,others]=[await edges(0),await edges(1)];assert.deepEqual([signers.length,others.length],[rows,copies]);assert.deepEqual([...new Set([...signers,...others])].length,1,`${when}: ${signers.join(" | ")} against ${others.join(" | ")}`);return signers[0];};
+ // From the heading to the first field, and from the last row to the button.
+ const gaps=at=>drawer.locator(".people-rows").nth(at).evaluate(list=>{const box=one=>one.getBoundingClientRect(),row=[...list.children].at(-1);return [box(list.querySelector("input")).top-box(list.previousElementSibling).bottom,box(list.nextElementSibling).top-box(row.lastElementChild).bottom].map(Math.round);});
+ await button(drawer,"Add someone who only gets a copy").click();await page.keyboard.type("Rui Costa");const alone=await same(1,1,"one person");await look("1-one");assert.deepEqual(await gaps(1),await gaps(0),"the lists have different spaces");
+ await add.first().click();assert.equal(await same(2,1,"two people"),alone,"a second person moves the fields");
+ await add.last().click();assert.equal(await same(2,2,"two of each"),alone);assert.deepEqual((await add.allInnerTexts()).map(text=>text.split("\n")[0].trim()),["Add another person","Add another person"]);for(const name of ["Add another person","Add another person who only gets a copy"])assert.equal(await button(drawer,name).count(),1,name);
+ await button(drawer,`Protect with an access code for ${list[0].recipients[0].name}`).click();assert.equal(await same(2,2,"with an access code"),alone);
+ // What belongs to a person stands in the same place under the fields.
+ const under=await drawer.locator(".person-extra").evaluateAll(all=>all.map(one=>{const row=one.previousElementSibling.getBoundingClientRect(),first=one.firstElementChild.getBoundingClientRect(),control=one.querySelector("input,[role=combobox]").getBoundingClientRect();return [first.left-row.left,control.top-row.bottom,control.height].map(Math.round);}));assert.equal(under.length,3);assert.equal(new Set(under.map(String)).size,1,JSON.stringify(under));await look("2-two");
+ // The order pushes the name in and nothing else.
+ await named(drawer,1).fill("Jordan Lee");await drawer.getByRole("checkbox",{name:/one after another/}).click();const parts=text=>text.split(" ").map(one=>one.split("-").map(Number)),[first,other]=[parts((await edges(0))[0]),parts((await edges(1))[0])];
+ assert.ok(first[0][0]>other[0][0]);assert.equal(first[0][1],other[0][1]);assert.equal(first[1][1],other[1][1]);assert.deepEqual(first[2],other[2]);if(width>700)assert.deepEqual(first[1],other[1]);await look("3-order");
+},()=>({width,height:width<500?844:960,dark,touch:width<500,list:[envelope("Fixture agreement")]}));
+await check("the only signer can be cleared, not removed: the row empties, its field stays and there is nothing to clear twice",async({page,list,drawer,show})=>{
+ list[0].recipients[0].has_access_code=true;await show();const [person]=list[0].recipients,remove=button(drawer,"Remove Avery Morgan"),clear=button(drawer,"Clear Avery Morgan");assert.equal(await remove.count(),0);
+ await clear.focus();await page.keyboard.press("Enter");await focusOn(page,"Name");assert.deepEqual([await named(drawer).inputValue(),await mailed(drawer).inputValue()],["",""]);assert.equal(await page.getByRole("alertdialog").count(),0);
+ await wait(()=>!list[0].recipients[0].name&&!list[0].recipients[0].has_access_code,"the empty row was not saved");
+ assert.equal(list[0].recipients[0].id,person.id);assert.equal(list[0].fields.length,1,"the field went with the name");assert.equal(await button(drawer,"Clear Person 1").isDisabled(),true);
+ await named(drawer).pressSequentially("A");assert.equal(await button(drawer,"Clear A").isEnabled(),true);
+},()=>({list:[envelope("Fixture agreement")]}));
 for(const [width,dark] of [[1440,false],[1440,true],[390,false],[320,true]])await check(`a document opens from anywhere on its card and its line in the review (${width}px${dark?", dark":""})`,async({page,list,show})=>{
  const drawer=await show(),[draft]=list,[first,second]=draft.documents,window=page.getByRole("dialog",{name:first.name,exact:true}),card=drawer.locator(".file-tiles>li").first();
  // The eye looks like a button and is there without pointing at the card.

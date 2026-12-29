@@ -970,9 +970,8 @@ main.content-area .draft-editor{border:1px solid var(--border);border-radius:12p
 .people-rows>.sort-slot{position:absolute}
 .people-rows[data-sorting]>li::before{opacity:0}
 .people-rows>[data-dragging]{border-radius:8px;background:var(--card);box-shadow:0 0 0 8px var(--card),0 0 0 9px var(--primary),0 12px 32px 8px rgb(0 0 0/.18)}
-.person-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:10px;align-items:start}
-.person-row[data-ordered]{grid-template-columns:24px 30px minmax(0,1fr) minmax(0,1fr) auto}
-.copy-row{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(0,1fr) auto}
+/* The icons have room for two in every row, so the fields of all lists end at the same place. */
+.person-row{--icon:min(40px,var(--control));display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) calc(2*var(--icon));gap:10px;align-items:start}
 .copy-list{display:grid;margin:0;padding:0;list-style:none}
 .copy-list>li{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;padding:12px 0}
 .copy-list>li+li{border-top:1px solid var(--border)}
@@ -980,17 +979,22 @@ main.content-area .draft-editor{border:1px solid var(--border);border-radius:12p
 .copy-list>li>div:last-child{display:flex;flex-wrap:wrap;gap:8px}
 .copy-list b{font-weight:500}
 .copy-list span{font-size:14px;line-height:20px;color:var(--muted-foreground)}
-.person-row>.avatar{margin-top:calc((var(--control) - 30px)/2)}
-.person-row>div:not(.person-buttons){display:grid;gap:6px}
-.person-grip{display:grid;place-items:center;width:28px;height:var(--control);margin-left:-4px;border-radius:6px;color:var(--muted-foreground);cursor:grab;touch-action:none}
+.person-name{display:flex;gap:10px;min-width:0}
+.person-name>.avatar{flex:none;margin-top:calc((var(--control) - 30px)/2)}
+.person-name>div,.person-email{display:grid;flex:1;gap:6px;min-width:0;align-content:start}
+.person-grip{display:grid;flex:none;place-items:center;width:28px;height:var(--control);margin-left:-4px;border-radius:6px;color:var(--muted-foreground);cursor:grab;touch-action:none}
 .person-grip svg{width:18px;height:18px}
-.person-buttons{display:flex}
+.person-buttons{display:flex;justify-content:flex-end}
 .person-buttons [data-slot=button][data-locked]{color:var(--link)}
 .add-person[data-slot=button]{justify-self:start;min-height:var(--control);padding:0}
-.person-buttons [data-slot=button],.person-code [data-size=icon]{width:min(40px,var(--control));height:var(--control);color:var(--muted-foreground)}
-.person-code{display:grid;gap:8px;padding:12px 0 2px}
-.person-code>div{display:flex;gap:6px;align-items:center}
-.person-code>div>[data-slot=input]{max-width:320px}
+.person-buttons [data-slot=button]{width:var(--icon);height:var(--control);color:var(--muted-foreground)}
+/* What else belongs to a person: one quiet line under the fields. */
+.person-extra{display:grid;gap:8px;padding-top:10px}
+.person-extra>div{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center}
+.person-extra>div>:is(p,label){flex:none;font-size:14px;font-weight:400;line-height:20px;color:var(--muted-foreground)}
+.person-extra [data-slot=input]{flex:1 1 180px;max-width:320px}
+.person-extra [data-slot=select-trigger]{width:auto;max-width:100%;font-size:14px}
+.person-row[data-ordered]+.person-extra{padding-left:74px}
 .draft-order{display:flex;align-items:start;gap:10px}
 .draft-order>div{display:grid;gap:4px}
 .draft-order [data-slot=checkbox]{margin-top:2px}
@@ -1199,11 +1203,10 @@ main.content-area .draft-editor{border:1px solid var(--border);border-radius:12p
  [data-slot=dialog-content].document-preview{width:100vw;height:100dvh;border:0;border-radius:0}
  .document-preview-pages{padding:12px}
  .file-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
- .person-row{grid-template-columns:minmax(0,1fr) auto}
- .person-row[data-ordered]{grid-template-columns:24px 30px minmax(0,1fr) auto}
- .person-email,.copy-time{grid-column:1/-1}
- .person-row[data-ordered] .person-email{grid-column:3/-1}
- .person-buttons{grid-area:1/-2/auto/-1}
+ .person-row{grid-template-columns:minmax(0,1fr) calc(2*var(--icon))}
+ .person-email{grid-column:1/-1}
+ .person-row[data-ordered] .person-email{margin-left:74px}
+ .person-buttons{grid-area:1/2}
  .draft-options{grid-template-columns:minmax(0,1fr)}
  .place{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
  .place-side{gap:12px;max-height:46vh;padding:12px 16px;border-right:0;border-bottom:1px solid var(--border)}
