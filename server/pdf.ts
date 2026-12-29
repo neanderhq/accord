@@ -1,4 +1,5 @@
 import { PDFDocument, PDFName, PDFArray, type PDFRef, StandardFonts, rgb, degrees } from "pdf-lib";
+import { imageFit,isSignatureImage,parseSignatureImage } from "../lib/signature-image";
 import { isDrawing,parseDrawing } from "../lib/drawing";
 import { hash } from "./crypto";
 import { AppError } from "./errors";
@@ -75,6 +76,11 @@ export async function flatten(bytes: Uint8Array, fields: Field[], values: Record
     const v=values[f.id]; if(v === undefined || v === false || v === "") continue;
     const page=pdf.getPage(f.page);
     const rotationValue=((page.getRotation().angle%360)+360)%360;
+    if((f.type==="signature"||f.type==="initials")&&typeof v==="string"&&isSignatureImage(v)){
+      const image=parseSignatureImage(v),placement=textPlacement(f,rotationValue),fit=imageFit(image,placement);
+      page.drawImage(await pdf.embedPng(image.bytes),{...placement.point(fit.x,fit.y),width:fit.width,height:fit.height,rotate:degrees(rotationValue)});
+      continue;
+    }
     if(typeof v==="string" && isDrawing(v)) {
       const placement=textPlacement(f,rotationValue);
       // drawn:v1 already stores bottom-origin y, as required by textPlacement.

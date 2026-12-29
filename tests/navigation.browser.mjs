@@ -8,9 +8,9 @@ import { chromium } from "playwright";
 let debug;
 function gate(){let release;const promise=new Promise(resolve=>{release=resolve;});return {promise,release};}
 
-export async function navigationFixture(browser,origin,{role="admin",width=1440,dark=false,reducedMotion="no-preference"}={}){
+export async function navigationFixture(browser,origin,{role="admin",width=1440,height=960,dark=false,reducedMotion="no-preference"}={}){
  assert.ok(["127.0.0.1","localhost","[::1]"].includes(new URL(origin).hostname));
- const context=await browser.newContext({viewport:{width,height:960},serviceWorkers:"block",reducedMotion,colorScheme:dark?"dark":"light"});
+ const context=await browser.newContext({viewport:{width,height},serviceWorkers:"block",reducedMotion,colorScheme:dark?"dark":"light"});
  const envelope={id:"fixture-envelope",owner_id:"fixture-owner",owner_name:"Alex Rivera",title:"Fictional navigation agreement",state:"draft",version:1,routing:"parallel",folder:"",tags:[],created_at:"2026-11-27T00:00:00Z",documents:[],recipients:[],fields:[],events:[],outputs:[],deliveries:[]};
  const state={role,company:"fixture-company",user:"fixture-owner",status:200,resourceStatus:200,mutationStatus:200,workspaceReads:0,active:0,maxActive:0,requests:[],blocked:[],errors:[],documents:0,saves:0,envelopes:[envelope],gates:new Map()};
  const json=(route,value,status=200)=>route.fulfill({status,contentType:"application/json",body:JSON.stringify(value)});

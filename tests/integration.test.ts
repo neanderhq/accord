@@ -34,6 +34,7 @@ import { GET as publicSigningRoute } from "../app/api/public-signing/[action]/[t
 import { POST as recipientAction } from "../app/api/sign/[token]/[action]/route";
 import { POST as publicSigningAction } from "../app/api/public-signing/[action]/[token]/route";
 import { GET as completionRoute } from "../app/api/complete/[token]/route";
+import { signatureValue,signaturePng } from "./helpers/signature-image.mjs";
 import { signingPdfFixture, assertPdfMatchesScreen, pdfTextItems } from "./helpers/signing-pdf";
 
 // No schema reset, truncation, fake database or network server. Fixtures remain synthetic
@@ -649,6 +650,27 @@ test("two sequential people retain distinct drawn signatures and initials in com
   await assertPdfMatchesScreen(downloaded.bytes,fixture.marks);
   assert.deepEqual((await workflow.senderDocument(owner,e.id,fixture.documentId)).bytes,fixture.bytes,"original remains immutable");
  }
+});
+
+test("uploaded signatures persist through isolated signing handlers and preserve retry and original documents",async()=>{
+ const f=await sent("sequential"),originals=await Promise.all(f.e.documents.map(d=>workflow.senderDocument(f.owner,f.e.id,d.id)));
+ for(let person=0;person<2;person++){
+  const view=await workflow.signingView(f.access[person]),image=signatureValue(120+person*10),values=Object.fromEntries(view.fields.map(field=>[field.id,field.type==="signature"?image:new Date().toISOString().slice(0,10)]));
+  for(const action of ["consent","submit"]){
+   const input=action==="consent"?{accepted:true}:{idempotencyKey:randomUUID(),values};
+   const call=()=>recipientAction(new Request(origin+`/api/sign/${f.access[person].token}/${action}`,{method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify(input)}),{params:Promise.resolve({token:f.access[person].token,action})});
+   if(action==="submit"){
+    const bad={...input,values:{...values,[view.fields.find(field=>field.type==="signature")!.id]:"image:v1:data:image/png;base64,AAAA"}};
+    const response=await recipientAction(new Request(origin+`/api/sign/${f.access[person].token}/submit`,{method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify(bad)}),{params:Promise.resolve({token:f.access[person].token,action})});assert.equal(response.status,400);
+   }
+   assert.equal((await call()).status,200);
+   if(action==="submit"){const again=await call();assert.equal(again.status,200);assert.equal((await again.json()).idempotent,true);}
+  }
+  const stored=(await getPool().query("SELECT values FROM recipients WHERE id=$1",[f.rs[person].id])).rows[0].values;assert.deepEqual(stored,values);
+ }
+ const completed=await workflow.getEnvelope(f.owner,f.e.id);assert.equal(completed.state,"completed");
+ assert.equal(completed.outputs.filter(output=>output.kind==="signed_pdf").length,2);
+ for(let i=0;i<f.e.documents.length;i++)assert.deepEqual((await workflow.senderDocument(f.owner,f.e.id,f.e.documents[i].id)).bytes,originals[i].bytes);
 });
 
 test("completion bounds historical access evidence and preserves each signer's first access and transitions",async t=>{
@@ -2608,4 +2630,30 @@ test("the CSV export and the list agree on what a day is",async()=>{
  const {statusExport}=await import("../server/export"),{id,title}=(await makeDraft("parallel")).e,name=`${title} ${randomUUID()}`;await getPool().query("ALTER TABLE envelopes DISABLE TRIGGER USER");try{await getPool().query("UPDATE envelopes SET created_at='2026-03-10T20:00:00Z',title=$2 WHERE id=$1",[id,name]);}finally{await getPool().query("ALTER TABLE envelopes ENABLE TRIGGER USER");}
  const has=async(day:string,timeZone?:string)=>(await statusExport(sender(),{from:day,to:day,...(timeZone?{timeZone}:{})})).includes(name);
  assert.deepEqual([await has("2026-03-10"),await has("2026-03-11","Asia/Kolkata"),await has("2026-03-10","Asia/Kolkata"),await has("2026-03-10","Not/AZone")],[true,true,false,true]);
+});
+
+
+test("costly image submissions are denied before decoding at signing admission and assignment boundaries",async()=>{
+ const fixture=await sent("sequential",true),image="image:v1:data:image/png;base64,"+signaturePng(512,512,4).toString("base64");
+ const values=Object.fromEntries(Array.from({length:200},()=>[randomUUID(),image]));
+ const input={idempotencyKey:randomUUID(),values},decode=globalThis.atob;let calls=0;
+ globalThis.atob=value=>{calls++;return decode(value);};
+ try{
+  for(const token of ["invalid",newToken()]){
+   const response=await recipientAction(new Request(origin+`/api/sign/${token}/submit`,{method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify(input)}),{params:Promise.resolve({token,action:"submit"})});
+   assert.equal(response.status,404);assert.equal((await response.json()).code,"LINK_INVALID");
+  }
+  await denied(workflow.submit({...fixture.access[0],code:undefined},input),"CODE_REQUIRED");
+  await denied(workflow.submit(fixture.access[1],input),"WAITING_FOR_RECIPIENT");
+  await denied(workflow.submit(fixture.access[0],input),"CONSENT_REQUIRED");
+  await workflow.consent(fixture.access[0]);
+  await assert.rejects(workflow.submit(fixture.access[0],input),{code:"FIELDS_REQUIRED",message:/not assigned/});
+  const tokenKey="token:"+hash(fixture.access[0].token);
+  await getPool().query("UPDATE request_limits SET count=120,window_start=clock_timestamp() WHERE key=$1",[tokenKey]);
+  try{await denied(workflow.submit(fixture.access[0],input),"RATE_LIMIT");}
+  finally{await getPool().query("DELETE FROM request_limits WHERE key=$1",[tokenKey]);}
+  assert.equal(calls,0,"denied submissions must not decode any raster");
+  const stored=(await getPool().query("SELECT status,values FROM recipients WHERE id=$1",[fixture.rs[0].id])).rows[0];
+  assert.notEqual(stored.status,"signed");assert.deepEqual(stored.values,{});
+ }finally{globalThis.atob=decode;}
 });

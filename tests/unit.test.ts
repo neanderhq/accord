@@ -1,3 +1,8 @@
+import { zlibSync } from "fflate";
+import { IMAGE_PREFIX,imageFit,parseSignatureImage,SIGNATURE_FILE_BYTES,signatureSource } from "../lib/signature-image";
+import { pngChunk,signaturePng,signaturePngAtSize,signatureValue } from "./helpers/signature-image.mjs";
+import { answerProblem } from "../lib/signing";
+import { AnswerInk,SenderText } from "../components/answer-ink";
 import { personName } from "../lib/person";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -1463,4 +1468,100 @@ test("replies go to the sender when there is one, and a test address is never wr
  const settings={AWS_REGION:"ap-south-1",AWS_SES_CONFIGURATION_SET:"fixture",NEANDER_EMAIL_FROM:"signed@example.com"},before=Object.fromEntries(Object.keys(settings).map(key=>[key,process.env[key]])),asked:unknown[]=[],send=async(command:{input:{ReplyToAddresses?:string[]}})=>{asked.push(command.input.ReplyToAddresses);return {MessageId:"fictional"};};
  try{Object.assign(process.env,settings);const mail={email:"person@example.com",subject:"Fictional",text:"Fictional",html:"<p>Fictional</p>"};await providerSend({...mail,replyTo:"alex@example.com"},send);await providerSend(mail,send);assert.deepEqual(asked,[["alex@example.com"],undefined]);assert.equal((await providerSend({...mail,email:"person@client.test"},send)).status,"qa_blocked");assert.equal(asked.length,2);}
  finally{for(const [key,value] of Object.entries(before))if(value===undefined)delete process.env[key];else process.env[key]=value;}
+});
+
+
+test("uploaded signatures validate bytes, dimensions and field eligibility; 200 repeated images fit the submit cap",()=>{
+ const image=signatureValue(),parsed=parseSignatureImage(image),field={id:"signature",type:"signature"} as Field;
+ assert.equal(parsed.width,120);assert.equal(parsed.height,40);
+ assert.equal(answerFrom({image},field),image);assert.equal(answerProblem(field,image),null);
+ assert.deepEqual(valuesInput.parse({signature:image}),{signature:image});validateValues([field],{signature:image});
+ assert.throws(()=>validateValues([{...field,type:"text",width:160,height:24}],{signature:image}),/too long/);
+ const repeated=Object.fromEntries(Array.from({length:200},()=>[randomUUID(),IMAGE_PREFIX+"data:image/png;base64,"+"A".repeat(4096)]));
+ assert.ok(Buffer.byteLength(JSON.stringify({idempotencyKey:randomUUID(),values:repeated}))<1024*1024);
+ const source=signaturePng(),boundary=signaturePngAtSize(SIGNATURE_FILE_BYTES);
+ assert.equal(signatureSource(boundary,"image/png").width,120);
+ assert.throws(()=>signatureSource(Buffer.alloc(SIGNATURE_FILE_BYTES+1),"image/png"),/too large/);
+ assert.throws(()=>signatureSource(source,"image/jpeg"),/couldn’t be read/);
+ assert.throws(()=>signatureSource(signaturePng(2049,1),"image/png"),/2048/);
+ for(const bad of [IMAGE_PREFIX+"https://example.test/sign.png",IMAGE_PREFIX+"data:image/svg+xml;base64,AAAA",image.slice(0,-4),image.replace("iVBOR","AAAAA"),signatureValue(513,1),IMAGE_PREFIX+"data:image/png;base64,"+Buffer.alloc(3073).toString("base64")])assert.throws(()=>validateValues([field],{signature:bad}));
+ // Recompute the chunk CRC around invalid/truncated compressed data to exercise raster validation.
+ const header=source.subarray(8,33),badRaster=Buffer.concat([source.subarray(0,8),header,pngChunk("IDAT",Buffer.from([120,156,0,0,0,0])),pngChunk("IEND",Buffer.alloc(0))]);
+ assert.throws(()=>parseSignatureImage(IMAGE_PREFIX+"data:image/png;base64,"+badRaster.toString("base64")));
+ for(const size of [0,513])assert.throws(()=>parseSignatureImage(signatureValue(size,1)));
+ const wide=signaturePng(512,512);assert.ok(parseSignatureImage(IMAGE_PREFIX+"data:image/png;base64,"+wide.toString("base64")).width===512);
+ const chunked=(type:string,contents:Buffer)=>IMAGE_PREFIX+"data:image/png;base64,"+Buffer.concat([source.subarray(0,-12),pngChunk(type,contents),source.subarray(-12)]).toString("base64");
+ assert.throws(()=>parseSignatureImage(chunked("acTL",Buffer.alloc(8))));
+ assert.throws(()=>parseSignatureImage(chunked("sRGB",Buffer.alloc(100))));
+ const invalidScanline=Buffer.concat([source.subarray(0,8),header,pngChunk("IDAT",zlibSync(new Uint8Array(120*40*3+40).fill(255))),pngChunk("IEND",Buffer.alloc(0))]);
+ assert.throws(()=>parseSignatureImage(IMAGE_PREFIX+"data:image/png;base64,"+invalidScanline.toString("base64")));
+ const small=signaturePng(1,1),bomb=Buffer.concat([small.subarray(0,33),pngChunk("IDAT",zlibSync(new Uint8Array(1024*1024))),small.subarray(-12)]);
+ assert.throws(()=>parseSignatureImage(IMAGE_PREFIX+"data:image/png;base64,"+bomb.toString("base64")));
+
+ const markup=renderMarkup(createElement(AnswerInk,{type:"signature",value:image,box:{width:160,height:36}}));
+ assert.match(markup,/<image/);assert.match(markup,/data:image\/png;base64/);assert.doesNotMatch(markup,/<text/);
+ assert.equal(imageFit({width:120,height:40},{width:160,height:36}).width,90);
+});
+
+test("uploaded raster signatures preserve upright orientation, crop offsets and aspect at every PDF rotation",async()=>{
+ for(const rotation of [0,90,180,270]){
+  const fixture=await signingPdfFixture([rotation],"fictional-image",["avery"]),mark=fixture.marks[0],value=signatureValue();
+  const [page]=await paintedPages(await flatten(fixture.bytes,[mark.field],{[mark.field.id]:value}));
+  const fit=imageFit({width:120,height:40},mark.rect);
+  let ink=0,misses=0;
+  // Compare every pixel against the independent top-origin L raster, excluding one pixel of antialiasing.
+  for(let y=0;y<page.height;y++)for(let x=0;x<page.width;x++){
+   const u=(x-mark.rect.x-fit.x)/fit.width,v=(y-mark.rect.y-fit.y)/fit.height;
+   const expected=u>0&&u<1&&v>0&&v<1&&((u<.15&&v<.85)||(v>.65&&u<.75));
+   const near=[u,u-.15,u-.75,u-1].some(n=>Math.abs(n)<2/fit.width)||[v,v-.65,v-.85,v-1].some(n=>Math.abs(n)<2/fit.height);
+   if(near)continue;
+   const at=(y*page.width+x)*4,actual=page.data[at]<100&&page.data[at+1]<100&&page.data[at+2]<100;
+   if(expected)ink++;if(expected!==actual)misses++;
+  }
+  assert.ok(ink>100);assert.ok(misses<5,`rotation ${rotation}: ${misses} mismatched pixels`);
+ }
+});
+
+
+test("submission transport never decodes images; assigned repeats decode once per validation",()=>{
+ const image=IMAGE_PREFIX+"data:image/png;base64,"+signaturePng(512,512,4).toString("base64");
+ const fields=Array.from({length:200},(_,index)=>({id:randomUUID(),type:index%2?"signature":"initials"} as Field));
+ const values=Object.fromEntries(fields.map(field=>[field.id,image]));
+ const decode=globalThis.atob;let calls=0;
+ globalThis.atob=value=>{calls++;return decode(value);};
+ try{
+  valuesInput.parse(values);assert.equal(calls,0,"transport parsing must not decompress images");
+  assert.throws(()=>validateValues(fields,{...values,foreign:image}),/200/);assert.equal(calls,0);
+  assert.throws(()=>validateValues(fields.slice(1),values),/not assigned/);assert.equal(calls,0);
+  validateValues(fields,values);assert.equal(calls,1,"200 applications of one image decode only once");
+  validateValues(fields,values);assert.equal(calls,2,"validation cache must not outlive a request");
+  assert.throws(()=>validateValues(fields,{...values,[fields[1].id]:image.slice(0,-4)}),/couldn’t be read/);
+  assert.throws(()=>validateValues(fields,{...values,[fields[0].id]:"drawn:v1:invalid"}));
+  assert.throws(()=>validateValues(fields,{...values,[fields[0].id]:"A".repeat(20001)}));
+ }finally{globalThis.atob=decode;}
+});
+
+test("image-prefixed signer and sender text stays literal in previews and PDFs",async()=>{
+ const literal="image:v1: invoice reference",box={width:240,height:36};
+ const field={id:randomUUID(),documentId:randomUUID(),recipientId:randomUUID(),type:"text",page:0,x:40,y:50,...box,required:true} as Field;
+ const page={x:0,y:0,width:600,height:800,rotation:0};
+ for(const type of ["text","name"] as const){
+  const own={...field,type};validateValues([own],{[own.id]:literal});
+  const markup=renderMarkup(createElement(AnswerInk,{type,value:literal,box}));
+  assert.equal(markupText(markup),literal);assert.doesNotMatch(markup,/<image/);
+  const pdf=await flatten(await syntheticPdf("Fictional prefix text"),[own],{[own.id]:literal});
+  assert.ok((await pdfTextItems(pdf)).some(item=>item.text===literal));
+ }
+ const sender={...field,value:literal};
+ assert.equal(markupText(renderMarkup(createElement(SenderText,{field:sender,page}))),literal);
+ assert.equal(senderTextProblem(sender),null);assert.equal(answerProblem(field,literal),null);
+ assert.ok(answerProblem({...field,width:12,height:12},literal));
+ assert.ok(senderTextProblem({...sender,width:12,height:12}));
+ assert.ok(answerProblem(field,"image:v1:😀"));
+ assert.ok(senderTextProblem({...sender,value:"image:v1:😀"}));
+ for(const type of ["signature","initials"] as const){
+  assert.equal(renderMarkup(createElement(AnswerInk,{type,value:"image:v1:invalid",box})),"");
+  assert.match(answerProblem({...field,type},"image:v1:invalid")!,/couldn’t be read/);
+  assert.throws(()=>validateValues([{...field,type}],{[field.id]:"image:v1:invalid"}),/couldn’t be read/);
+ }
 });
