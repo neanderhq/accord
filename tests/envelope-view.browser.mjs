@@ -226,6 +226,13 @@ await check("what was done a moment ago is there when Activity is opened",async(
 await check("the activity of a draft is the same table, in its own window",async({page,drawer,show})=>{
   await show();await button(drawer,"More for this draft").click();await page.getByRole("menuitem",{name:"Activity",exact:true}).click();const dialog=page.getByRole("dialog",{name:"Activity",exact:true});await activity(dialog).waitFor();assert.deepEqual(await activity(dialog).getByRole("columnheader").allInnerTexts(),["What happened","Who","Details","Time (UTC)"]);await look(page,"activity-draft");
 },()=>({list:[envelope("Fixture draft",{events:[{id:"d1",event:"draft_created",actor:"u1",actor_name:"Alex Rivera",created_at:"2026-12-20T09:00:00Z",data:{}},{id:"d2",event:"document_added",actor:"u1",actor_name:"Alex Rivera",file:"Fixture agreement.pdf",created_at:"2026-12-20T09:01:00Z",data:{}}]})]}));
+await check("an envelope opened before is there at once, and what changed meanwhile follows",async({page,drawer,list,show})=>{
+  const link=page.locator(".document-link").first(),close=async()=>{await page.keyboard.press("Escape");await drawer.waitFor({state:"detached"});};
+  await show();const whole=await drawer.innerText();await close();
+  let open;const held=new Promise(resolve=>{open=resolve;});await page.route("**/api/envelopes/*",async route=>{await held;await route.fallback();});
+  await link.click();await drawer.locator("#envelope-now").waitFor();assert.equal(await drawer.locator(".content-loading").count(),0);assert.equal(await drawer.innerText(),whole);
+  Object.assign(list[0],{state:"part-signed",version:list[0].version+1,recipients:[signed("Avery Morgan",1),list[0].recipients[1]]});open();await wait(async()=>/^Waiting for Jordan Lee\./.test(await sentence(drawer)),"the newer state did not follow");
+},()=>({list:[sentEnvelope("sent")]}));
 await check("while people sign, the page keeps up by itself and leaves an open dialog alone",async({page,list,show})=>{
   await page.clock.install();const drawer=await show(),dialog=await part(page,drawer,"Void envelope","Void this envelope?");await dialog.getByLabel("Reason",{exact:true}).fill("Still typing");
   Object.assign(list[0],{state:"part-signed",version:4,recipients:[signed("Avery Morgan",1),list[0].recipients[1]]});await page.clock.runFor(21000);await wait(async()=>/^Waiting for Jordan Lee\./.test(await sentence(drawer)),"the page did not keep up");

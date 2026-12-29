@@ -6,6 +6,7 @@ import "./motion.css"; // Before the app styles, so Accord keeps its own overlay
 import "./globals.css";
 import "./style.css";
 import "./auth.css";
+import "./focus.css";
 import type { ReactNode } from "react";
 import { themeScript } from "@/lib/theme";
 export const metadata = { title: "Neander E-Signatures", referrer: "no-referrer", icons: { icon: "/product-mark.svg" } };

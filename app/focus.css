@@ -1,0 +1,24 @@
+/* Focus looks like hover. The keyboard also gets a thin soft ring, a field only a darker border.
+   Loaded last, but without weight: a control that needs the ring closer sets its own offset. */
+:root { --focus-soft: rgb(37 99 235 / 45%); }
+.dark { --focus-soft: rgb(96 165 250 / 55%); }
+@media (forced-colors: none) {
+  /* It has its color from the start, or it would fade in from the text color. */
+  :where(button, a[href], summary, [role="button"], [role="tab"]) { outline-color: var(--focus-soft); }
+  :where(button, a[href], summary, [role="button"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"]):where(:not([data-slot="select-trigger"], [role="option"], [role^="menuitem"])):focus-visible {
+    outline: 2px solid var(--focus-soft);
+    outline-offset: 2px;
+    box-shadow: none;
+  }
+  /* A link in a text or a list is underlined, as on hover. */
+  :where(main, [role="dialog"]) :where(a[href]:not([aria-label], [data-slot="button"], [role], nav a)):focus-visible {
+    outline: 2px solid transparent;
+    text-decoration: underline 2px;
+    text-underline-offset: 3px;
+  }
+  /* A choice in a menu or list has its hover background only. */
+  :where([role="option"], [role^="menuitem"]):is(:focus, :focus-visible) { outline: 2px solid transparent; box-shadow: none; }
+  [data-slot="button"][data-variant="default"]:focus-visible { background-color: var(--primary-hover); }
+  [data-slot="button"]:is([data-variant="outline"], [data-variant="secondary"]):focus-visible { background-color: var(--button-hover, var(--secondary)); }
+  [data-slot="button"][data-variant="ghost"]:focus-visible { background-color: var(--accent); }
+}

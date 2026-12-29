@@ -72,7 +72,7 @@
   h2 { font-size: 1.5rem; line-height: 1.25; }
   h3 { font-size: 1.125rem; line-height: 1.4; }
   button:not(:disabled), [role="button"]:not([aria-disabled="true"]) { cursor: pointer; }
-  a:focus-visible, button:focus-visible { outline: 2px solid var(--ring); outline-offset: 4px; }
+  a:focus-visible, button:focus-visible { outline: 2px solid var(--focus-soft); outline-offset: 4px; }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
   }
