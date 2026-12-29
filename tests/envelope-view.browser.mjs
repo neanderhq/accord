@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { unzipSync } from "fflate";
 import { choice } from "./helpers/browser-checks.mjs";
-import { bytes,envelope,envelopeChecks,file,fits,gate,person,wait } from "./helpers/envelopes.mjs";
+import { bytes,envelope,envelopeChecks,file,fits,gate,opensAnywhere,person,wait } from "./helpers/envelopes.mjs";
 import { outputsOf,sentEnvelope,sentStates,signed } from "./helpers/sent-envelopes.mjs";
 
 const {check,finish}=await envelopeChecks(process.env.ACCORD_VIEW_ORIGIN||"http://127.0.0.1:56327",choice(process.argv[2]));
@@ -14,6 +14,7 @@ const part=async(page,where,name,title=name)=>{await button(where,"More for this
 const focusOn=(page,what)=>wait(()=>page.evaluate(what=>[document.activeElement?.getAttribute("aria-label"),document.activeElement?.id,document.activeElement?.textContent].includes(what),what),`the focus is not on ${what}`);
 const sentence=drawer=>drawer.locator("#envelope-now").innerText().then(text=>text.replaceAll("\u00a0"," "));
 const look=async(page,name)=>{await page.waitForTimeout(250);if(process.env.SHOTS)await page.screenshot({path:`${process.env.SHOTS}/${name}.png`});await fits(page,name);};
+const tab=(drawer,name)=>drawer.getByRole("tab",{name,exact:true}),activity=where=>where.getByRole("table",{name:"Envelope activity",exact:true});
 const bottom=drawer=>drawer.locator(".draft-body").evaluate(el=>{el.scrollTop=el.scrollHeight;});
 /** Signed files whose fingerprint fits what the fictional server gives back. */
 const real=documents=>outputsOf(documents).map(output=>({...output,size:bytes.length,sha256:createHash("sha256").update(bytes).digest("hex")}));
@@ -25,15 +26,15 @@ const expected={
   declined:["Jordan Lee declined to sign on Dec 23, 2026. 1 of 2 people had signed.","Make a corrected copy"],expired:[/^The time to sign ended on Dec 27, 2026 at .* 1 of 2 people had signed\.$/,"Make a corrected copy"],
   voided:["This envelope was voided on Dec 23, 2026. Nobody can sign it any more.","Make a corrected copy"],
 };
-/** Every card has the same size and holds its own text. */
-const cards=async drawer=>{const all=await drawer.locator(".file-tiles>li").evaluateAll(all=>all.map(one=>{const {width,height}=one.getBoundingClientRect();return {size:`${Math.round(width)}x${Math.round(height)}`,fits:one.scrollHeight<=one.clientHeight&&one.scrollWidth<=one.clientWidth};}));assert.equal(new Set(all.map(one=>one.size)).size,1,"the cards differ");assert.equal(all.every(one=>one.fits),true,"a card is too small for its text");};
+/** Every card has the same size and holds its own text. The button that opens it lies on its border too, which is one pixel more. */
+const cards=async drawer=>{const all=await drawer.locator(".file-tiles>li").evaluateAll(all=>all.map(one=>{const {width,height}=one.getBoundingClientRect();return {size:`${Math.round(width)}x${Math.round(height)}`,fits:one.scrollHeight<=one.clientHeight+1&&one.scrollWidth<=one.clientWidth+1};}));assert.equal(new Set(all.map(one=>one.size)).size,1,"the cards differ");assert.equal(all.every(one=>one.fits),true,"a card is too small for its text");};
 const waiting=["sent","viewed","part-signed"],offers=(state,role)=>role==="read-only"?["Evidence details"]:["Share with a colleague","Save as a template","Reminders and retention","Evidence details",...(waiting.includes(state)?["Test links","Void envelope"]:[...(state==="completed"?["Test links"]:[]),"Archive",...(role==="admin"?["Delete"]:[])])];
 for(const [width,dark] of [[1440,false],[1440,true],[390,false],[390,true],[320,false]])for(const state of sentStates)await check(`${state}: says what is happening, has the one action that fits, and stays in its place (${width}px, ${dark?"dark":"light"})`,async({page,show})=>{
   const drawer=await show(),[text,action]=expected[state],said=await sentence(drawer);if(text instanceof RegExp)assert.match(said,text);else assert.equal(said,text);
   assert.deepEqual(await drawer.locator(".envelope-now>button").allInnerTexts(),[action]);await look(page,`${width}${dark?"-dark":""}-${state}`);await bottom(drawer);await look(page,`${width}${dark?"-dark":""}-${state}-end`);
   assert.deepEqual(await menuOf(page,drawer),offers(state,"admin"));
   assert.equal(await drawer.evaluate(el=>[el,...el.querySelectorAll(".envelope-drawer-body,.draft-editor")].every(one=>one.scrollHeight<=one.clientHeight+1)),true,"the drawer itself can scroll");
-  const small=await drawer.locator("button:visible").evaluateAll(all=>all.filter(one=>!one.matches("[data-variant=link]")&&one.getBoundingClientRect().height+(one.closest(".file-buttons")?12:0)<(innerWidth<700?44:36)).map(one=>one.getAttribute("aria-label")??one.textContent));assert.deepEqual(small,[],"too small to press");
+  const small=await drawer.locator("button:visible").evaluateAll(all=>all.filter(one=>!one.matches("[data-variant=link],[role=tab]")&&one.getBoundingClientRect().height+(one.closest(".file-buttons")?12:0)<(innerWidth<700?44:36)).map(one=>one.getAttribute("aria-label")??one.textContent));assert.deepEqual(small,[],"too small to press");
   await cards(drawer);
 },()=>({width,height:width<500?844:960,dark,touch:width<500,email:true,list:[sentEnvelope(state)]}));
 
@@ -57,6 +58,17 @@ for(const [width,dark] of [[1440,false],[390,true],[320,false]])for(const routin
 },()=>({width,height:width<500?844:960,dark,touch:width<500,email:true,list:[sentEnvelope("part-signed",{title:long,routing,documents:[file(`${long}a.pdf`),file(`${long}b.pdf`)],recipients:crowd(),folder:long.slice(0,60),tags:["averylongtagwithoutanyspaces12","averylongtagwithoutanyspaces13"],note:`${long} `.repeat(3)})]}));
 
 // Files
+for(const [width,dark] of [[1440,false],[1440,true],[390,false],[320,true]])for(const state of ["part-signed","completed"])await check(`${state}: a document opens from anywhere on its card, and only that (${width}px${dark?", dark":""})`,async({page,show})=>{
+  const read=[];await signedFiles(page);page.on("request",request=>{const url=new URL(request.url());if(/\/(documents|outputs)$/.test(url.pathname))read.push(url.searchParams.get("for"));});
+  const drawer=await show(),done=state==="completed",cards=drawer.locator(".file-tiles>li"),eye=cards.first().locator(".lucide-eye"),card=text=>cards.filter({hasText:text}),places=await cards.evaluateAll(all=>[...new Set(all.map(one=>one.querySelector(".lucide-eye")).filter(Boolean).map(eye=>{const a=eye.parentElement.getBoundingClientRect(),b=eye.closest("li").getBoundingClientRect();return `${Math.round(b.right-a.right)} ${Math.round(a.top-b.top)} ${a.width}`;}))]);
+  assert.deepEqual(places,["17 17 32"],"the eyes are not in one place");await eye.waitFor();
+  await opensAnywhere(page,card("Price list 2027.pdf"),"Price list 2027.pdf",done?"Price list 2027-signed.pdf":"Price list 2027.pdf");assert.ok(read.length>0&&read.every(use=>use==="view"),"looking at a file asks for a download");
+  if(!done)return;
+  await opensAnywhere(page,card("Certificate of completion"),"Certificate of completion");
+  // The receipt has no pages: nothing to open, no eye, no hand. Its download still works beside it.
+  const receipt=card("Completion receipt");assert.equal(await receipt.locator(".lucide-eye").count(),0);assert.deepEqual(await receipt.getByRole("button").evaluateAll(all=>all.map(one=>one.getAttribute("aria-label"))),["Download completion-receipt.json"]);assert.equal(await receipt.evaluate(node=>getComputedStyle(node).cursor),"auto");
+  read.length=0;await card("Price list 2027.pdf").getByRole("button",{name:/^Download/}).click();await wait(()=>read.length===1,"nothing was asked for");assert.deepEqual(read,[null]);assert.equal(await page.locator(".document-preview").count(),0,"downloading opened the document");
+},()=>({width,height:width<500?844:960,dark,touch:width<500,list:[sentEnvelope(state)]}));
 await check("a file opens large with every page and its fields, as signed or as sent, and gives the focus back",async({page,show})=>{
   await signedFiles(page);const drawer=await show();await button(drawer,"View Studio services agreement.pdf").click();const view=page.locator(".document-preview");await view.locator(".document-page[data-drawn]").first().waitFor();
   assert.equal(await button(view,"Signed").getAttribute("aria-pressed"),"true");assert.equal(await view.locator(".place-box").count(),0,"the signed file shows no boxes");assert.equal(await view.locator(".document-page").count(),2);
@@ -138,7 +150,7 @@ for(const width of [1440,390])await check(`the certificate has a name people und
   assert.equal(await view.locator(".document-page").count(),1);assert.equal(await view.locator(".place-box,.file-version").count(),0);await page.keyboard.press("Escape");await view.waitFor({state:"detached"});await focusOn(page,"View Certificate of completion");await button(drawer,"Download certificate-of-completion.pdf").waitFor();
 },()=>({width,touch:width<500,list:[sentEnvelope("completed")]}));
 await check("the activity says who was corrected, from what to what",async({page,drawer,show})=>{
-  await show();await bottom(drawer);await drawer.getByText("Jordan Le → Jordan Lee · jordn@client.test → jordan@client.test").waitFor();await look(page,"activity-corrected");
+  await show();await tab(drawer,"Activity").click();const cells=await activity(drawer).getByRole("row").nth(1).getByRole("cell").all();assert.deepEqual([await cells[0].innerText(),await cells[1].innerText(),(await cells[2].innerText()).split("\n")],["Changed who signs","Alex Rivera",["Jordan Le → Jordan Lee","jordn@client.test → jordan@client.test"]]);await look(page,"activity-corrected");
 },()=>{const one=sentEnvelope("sent");return {list:[{...one,events:[...one.events,{id:"e8",event:"recipient_corrected",actor:"Alex Rivera",created_at:"2026-12-22T15:00:00Z",data:{from:{name:"Jordan Le",email:"jordn@client.test"},to:{name:"Jordan Lee",email:"jordan@client.test"}}}]}]};});
 
 // Corrected copies
@@ -158,11 +170,62 @@ await check("archived and deleted envelopes say so and come back from the page o
   const dialog=await part(page,drawer,"Restore","Restore this envelope?");await button(dialog,"Restore").click();await drawer.getByText("Envelope restored. Its retention date is still Dec 20, 2027 at 9:05 AM UTC.").waitFor();
   list[0].lifecycle={deleted_at:"2026-12-24T10:00:00Z"};await page.reload();await drawer.getByText("This envelope was deleted. The signed originals are kept.").waitFor();assert.deepEqual(await drawer.locator(".envelope-now>button").allInnerTexts(),["Restore"]);assert.equal((await menuOf(page,drawer)).includes("Delete"),false);
 },()=>({list:[sentEnvelope("completed",{lifecycle:{archived_at:"2026-12-24T10:00:00Z",retention_at:"2027-12-20T09:05:00Z"}})]}));
-await check("activity: the newest first, five at the start, all on request, older ones below",async({page,drawer,show})=>{
+await check("activity: one table with the newest first, everything at once, and older entries below",async({page,drawer,show})=>{
   await page.route("**/api/envelopes/*/activity?*",route=>route.fulfill({contentType:"application/json",body:JSON.stringify({events:[{id:"old",event:"template_used",actor:"Alex Rivera",created_at:"2026-12-01T00:00:00Z",data:{}}],nextActivityCursor:null})}));
-  await show();const list=drawer.getByRole("list",{name:"Envelope activity"}),names=()=>list.locator("strong").allInnerTexts();assert.deepEqual(await names(),["Everyone has signed, and the signed files were made","Avery Morgan signed","Avery Morgan agreed to sign electronically","Avery Morgan saw the documents for the first time","Alex Rivera sent the envelope"]);assert.equal(await list.locator("time").first().getAttribute("title"),"2026-12-23T14:12:01.000Z");
-  await button(drawer,"Show all").click();assert.equal((await names()).length,7);assert.equal(new URL(page.url()).searchParams.get("tab"),"activity");await button(drawer,"Load older activity").click();await wait(async()=>(await names()).at(-1)==="Alex Rivera made this from a template","older entries are not at the end");
+  await show();await tab(drawer,"Activity").click();const rows=async()=>(await activity(drawer).getByRole("row").all()).slice(1),what=async()=>Promise.all((await rows()).map(row=>row.getByRole("cell").first().innerText()));
+  assert.deepEqual(await activity(drawer).getByRole("columnheader").allInnerTexts(),["What happened","Who","Details","Time (UTC)"]);
+  assert.deepEqual(await what(),["Everyone has signed, and the signed files were made","Signed","Agreed to sign electronically","Saw the documents for the first time","Sent the envelope","Added a file","Made the draft"]);assert.equal(await activity(drawer).locator("time").first().getAttribute("title"),"2026-12-23T14:12:01.000Z");
+  assert.equal(await button(drawer,"Show all").count(),0);await button(drawer,"Load older activity").click();await wait(async()=>(await what()).at(-1)==="Made this from a template","older entries are not at the end");await wait(()=>activity(drawer).evaluate(node=>node===document.activeElement),"the focus is lost with the button");
 },()=>({list:[sentEnvelope("completed",{nextActivityCursor:"fixture-cursor"})]}));
+const told=()=>{const one=sentEnvelope("completed"),alex={actor:"u1",actor_name:"Alex Rivera"},add=(id,event,time,values)=>({id,event,created_at:`2026-12-23T${time}Z`,data:{},...values});return {...one,events:[...one.events,
+  add("f1","recipient_corrected","15:00:00",{...alex,data:{from:{name:"Jordan Le",email:"a-rather-long-address-with-a-mistake@client.test"},to:{name:"Jordan Lee",email:"a-rather-long-address-without-one@client.test"}}}),
+  add("f2","sender_downloaded","15:01:00",{...alex,file:"Price list 2027.pdf"}),add("f3","sender_downloaded","15:02:00",{...alex,file:"Price list 2027.pdf",data:{purpose:"download"}}),add("f4","sender_opened","15:03:00",{...alex,file:"Price list 2027.pdf"}),add("f5","voided","15:04:00",{...alex,data:{reason:"The wrong price list was attached, so everyone gets a new envelope."}})]};};
+for(const [width,dark] of [[1440,false],[1440,true],[800,false],[390,false],[390,true],[320,false]])await check(`activity reads like the other tables: normal weight, muted details, and blocks where it is narrow (${width}px, ${dark?"dark":"light"})`,async({page,drawer,show})=>{
+  await show();await tab(drawer,"Activity").click();const table=activity(drawer),looks=await table.locator("td,td *").evaluateAll(all=>[...new Set(all.map(one=>getComputedStyle(one).fontWeight))]);assert.deepEqual(looks,["400"],"something in the table is bold");
+  const colour=at=>table.locator("tbody tr").first().locator("td").nth(at).evaluate(node=>getComputedStyle(node).color);assert.notEqual(await colour(2),await colour(0),"the details are as strong as what happened");
+  const rows=await table.locator("tbody tr").evaluateAll(all=>all.slice(0,4).map(row=>[...row.cells].slice(0,3).map(cell=>cell.innerText.trim())));
+  assert.deepEqual(rows,[["Voided the envelope","Alex Rivera","Reason: The wrong price list was attached, so everyone gets a new envelope."],["Opened a file","Alex Rivera","Price list 2027.pdf"],["Downloaded a file","Alex Rivera","Price list 2027.pdf"],["Opened or downloaded a file","Alex Rivera","Price list 2027.pdf"]]);
+  // Still a table for a screen reader when its rows are blocks.
+  assert.equal(await table.getByRole("columnheader").count(),4);assert.equal(await table.getByRole("row").count(),13);
+  const stacked=await table.locator("tbody tr").first().evaluate(row=>row.cells[3].getBoundingClientRect().top>row.cells[0].getBoundingClientRect().bottom-1);assert.equal(stacked,width<700);assert.equal(await table.evaluate(node=>node.parentElement.scrollWidth<=node.parentElement.clientWidth),true,"the table scrolls sideways");
+  await look(page,`activity-${width}${dark?"-dark":""}`);
+},()=>({width,height:width<500?844:960,dark,touch:width<500,list:[told()]}));
+
+// Overview and Activity
+for(const place of ["drawer","page"])await check(`overview and activity are tabs: by click, keyboard, address, reload and Back, in the ${place}`,async({page,drawer,list,show,start})=>{
+  const where=place==="drawer"?drawer:page.locator("main"),asked=()=>new URL(page.url()).searchParams.get("tab"),on=async name=>{await wait(async()=>await tab(where,name).getAttribute("aria-selected")==="true",`${name} is not open`);assert.equal(await where.getByRole("tabpanel",{name,exact:true}).count(),1);assert.equal(await where.getByRole("tabpanel").count(),1);assert.equal(await where.locator("#envelope-now").isVisible(),name==="Overview");assert.equal(await activity(where).isVisible(),name==="Activity");await wait(()=>asked()===(name==="Activity"?"activity":null),"the address does not follow");};
+  await start();if(place==="drawer")await show();else{await page.goto(new URL(`/envelopes/${list[0].id}`,page.url()).href);await page.locator("#envelope-now").waitFor();}
+  await on("Overview");const before=await page.evaluate(()=>history.length);
+  await tab(where,"Activity").click();await on("Activity");for(const [key,name] of [["ArrowLeft","Overview"],["ArrowRight","Activity"],["Home","Overview"],["End","Activity"]]){await page.keyboard.press(key);await on(name);assert.equal(await tab(where,name).evaluate(node=>node===document.activeElement),true);}
+  await page.reload();await activity(where).waitFor();await on("Activity");await focusOn(page,"envelope-activity");assert.equal(await page.evaluate(()=>history.length),before,"changing the tab adds steps for Back");
+  // The head stays while the content scrolls, and each tab keeps its place.
+  await tab(where,"Overview").click();await on("Overview");const body=where.locator(".draft-body"),scroll=to=>body.evaluate((el,to)=>{if(to!==undefined)el.scrollTop=to;return el.scrollTop;},to),head=await tab(where,"Overview").boundingBox();await scroll(300);await page.waitForTimeout(100);assert.deepEqual(await tab(where,"Overview").boundingBox(),head);
+  await tab(where,"Activity").click();await on("Activity");assert.equal(await scroll(),0);await tab(where,"Overview").click();await on("Overview");assert.equal(await scroll(),300,"the overview lost its place");
+  for(const what of ["Completed"])assert.equal(await where.locator(".draft-heading .status").innerText(),what);assert.equal(await button(where,"More for this envelope").count(),1);
+  if(place==="page")return;
+  await tab(where,"Activity").click();await on("Activity");await button(drawer,"Close").click();assert.equal(await tab(drawer,"Activity").getAttribute("aria-selected"),"true","the tab jumps while the drawer leaves");await drawer.waitFor({state:"detached"});assert.equal(asked(),null);
+  await show();await tab(where,"Activity").click();await on("Activity");await page.goBack();await drawer.waitFor({state:"detached"});assert.equal(new URL(page.url()).searchParams.get("envelope"),null);await page.goForward();await activity(where).waitFor();await on("Activity");
+},()=>({height:600,list:[sentEnvelope("completed")]}));
+for(const [width,dark] of [[1440,false],[800,false],[390,false],[390,true],[320,false],[320,true]])await check(`the name, the status, both tabs, the menu and Close fit in the head (${width}px, ${dark?"dark":"light"})`,async({page,drawer,show})=>{
+  await show();const boxes=()=>drawer.locator(".draft-heading").evaluate(head=>[...head.querySelectorAll("[data-slot=dialog-title],.status,[role=tab],.draft-heading-actions button")].map(one=>{const {left,right,top,bottom}=one.getBoundingClientRect();return {left,right,top,bottom,tall:bottom-top,name:one.getAttribute("aria-label")??one.textContent};}));
+  for(const name of ["Overview","Activity"]){await tab(drawer,name).click();await page.waitForTimeout(350);const all=await boxes();assert.equal(all.length,6);
+    for(const [index,one] of all.entries()){assert.ok(one.left>=0&&one.right<=width,`${one.name} leaves the window`);for(const other of all.slice(index+1))assert.ok(one.right<=other.left+.5||other.right<=one.left+.5||one.bottom<=other.top+.5||other.bottom<=one.top+.5,`${one.name} and ${other.name} lie on each other`);}
+    const mark=await drawer.locator(".envelope-tabs").evaluate(list=>{const a=list.querySelector("[data-slide-mark]").getBoundingClientRect(),b=list.querySelector("[aria-selected=true]").getBoundingClientRect();return Math.abs(a.left-b.left)+Math.abs(a.width-b.width);});assert.ok(mark<1.5,"the mark is not under the open tab");await look(page,`tabs-${width}${dark?"-dark":""}-${name}`);}
+  assert.equal(await drawer.locator(".envelope-tabs").evaluate(node=>node.getBoundingClientRect().height),width<500?44:36);
+  // A press on the very edge of the bar counts too.
+  for(const [name,edge] of [["Overview",1],["Activity",-1]]){const bar=await drawer.locator(".envelope-tabs").boundingBox(),one=await tab(drawer,name).boundingBox();await page.mouse.click(one.x+one.width/2,edge>0?bar.y+1:bar.y+bar.height-1);assert.equal(await tab(drawer,name).getAttribute("aria-selected"),"true",`the edge of ${name} does nothing`);}
+},()=>({width,height:width<500?844:960,dark,touch:width<500,list:[sentEnvelope("part-signed",{title:"Fictional studio services and equipment agreement for the whole year"})]}));
+await check("the tabs slide in from their side, and stand still for whoever asked for less motion",async({page,drawer,show})=>{
+  const moving=()=>drawer.evaluate(el=>el.getAnimations({subtree:true}).filter(one=>/^ui-from/.test(one.animationName??"")).map(one=>one.animationName));
+  await show();assert.deepEqual(await moving(),[]);await tab(drawer,"Activity").click();assert.deepEqual(await moving(),["ui-from-end"]);await tab(drawer,"Overview").click();assert.deepEqual(await moving(),["ui-from-start"]);
+  await page.emulateMedia({reducedMotion:"reduce"});await tab(drawer,"Activity").click();assert.deepEqual(await moving(),[]);assert.equal(await drawer.locator("[data-slide-mark]").evaluate(node=>getComputedStyle(node).transitionDuration),"0s");
+},()=>({list:[sentEnvelope("completed")]}));
+await check("what was done a moment ago is there when Activity is opened",async({page,drawer,list,show})=>{
+  await show();list[0].events.push({id:"late",event:"sender_opened",actor:"u1",actor_name:"Alex Rivera",file:"Price list 2027.pdf",created_at:"2026-12-24T10:00:00Z",data:{}});await tab(drawer,"Activity").click();await activity(drawer).getByRole("cell",{name:"Opened a file"}).waitFor();void page;
+},()=>({list:[sentEnvelope("completed")]}));
+await check("the activity of a draft is the same table, in its own window",async({page,drawer,show})=>{
+  await show();await button(drawer,"More for this draft").click();await page.getByRole("menuitem",{name:"Activity",exact:true}).click();const dialog=page.getByRole("dialog",{name:"Activity",exact:true});await activity(dialog).waitFor();assert.deepEqual(await activity(dialog).getByRole("columnheader").allInnerTexts(),["What happened","Who","Details","Time (UTC)"]);await look(page,"activity-draft");
+},()=>({list:[envelope("Fixture draft",{events:[{id:"d1",event:"draft_created",actor:"u1",actor_name:"Alex Rivera",created_at:"2026-12-20T09:00:00Z",data:{}},{id:"d2",event:"document_added",actor:"u1",actor_name:"Alex Rivera",file:"Fixture agreement.pdf",created_at:"2026-12-20T09:01:00Z",data:{}}]})]}));
 await check("while people sign, the page keeps up by itself and leaves an open dialog alone",async({page,list,show})=>{
   await page.clock.install();const drawer=await show(),dialog=await part(page,drawer,"Void envelope","Void this envelope?");await dialog.getByLabel("Reason",{exact:true}).fill("Still typing");
   Object.assign(list[0],{state:"part-signed",version:4,recipients:[signed("Avery Morgan",1),list[0].recipients[1]]});await page.clock.runFor(21000);await wait(async()=>/^Waiting for Jordan Lee\./.test(await sentence(drawer)),"the page did not keep up");
@@ -171,7 +234,7 @@ await check("while people sign, the page keeps up by itself and leaves an open d
 
 // Addresses and keyboard
 for(const place of ["drawer","page"])await check(`older addresses still lead to the right part, in the ${place}`,async({page,list,state,start})=>{
-  await start();const {origin}=new URL(page.url()),[one]=list,go=async query=>{await page.goto(place==="drawer"?`${origin}/envelopes?envelope=${one.id}&${query}`:`${origin}/envelopes/${one.id}?${query}`);await page.locator("#envelope-now").waitFor();};
+  await start();const {origin}=new URL(page.url()),[one]=list,go=async query=>{await page.goto(place==="drawer"?`${origin}/envelopes?envelope=${one.id}&${query}`:`${origin}/envelopes/${one.id}?${query}`);await page.locator(".envelope-view").waitFor();};
   for(const [query,area] of [["step=recipients","people"],["step=signing","people"],["step=fields","documents"],["tab=activity","activity"]]){await go(query);await focusOn(page,`envelope-${area}`);await page.waitForTimeout(350);const box=await page.locator(`#envelope-${area}`).boundingBox();assert.ok(box.y>=0&&box.y<900,`${query} is not in view (${box.y})`);if(place==="drawer")assert.equal(await page.evaluate(()=>window.scrollY),0);}
   for(const [query,title] of [["step=sharing","Share with a colleague"],["step=lifecycle","Reminders and retention"]]){await go(query);const dialog=page.getByRole("dialog",{name:title,exact:true});await dialog.waitFor();await page.keyboard.press("Escape");await dialog.waitFor({state:"detached"});assert.equal(new URL(page.url()).searchParams.get("step"),null);await focusOn(page,"More for this envelope");}
   await go("step=review");assert.equal(await page.getByRole("dialog",{name:"Share with a colleague"}).count(),0);state.role="read-only";await go("step=sharing");await page.waitForTimeout(300);assert.equal(await page.getByRole("dialog",{name:"Share with a colleague"}).count(),0);
@@ -179,7 +242,7 @@ for(const place of ["drawer","page"])await check(`older addresses still lead to 
 await check("by keyboard: every action is reached in reading order, and the menu opens, chooses and closes",async({page,drawer,show})=>{
   await show();await button(drawer,"More for this envelope").focus();const passed=[];
   for(let i=0;i<9;i++){await page.keyboard.press("Tab");passed.push(await page.evaluate(()=>{const {activeElement:at}=document,{outlineWidth,boxShadow}=getComputedStyle(at);return [at.getAttribute("aria-label")??at.textContent,outlineWidth!=="0px"||boxShadow!=="none"];}));}
-  assert.deepEqual(passed.map(([name])=>name),["Close","Send a reminder","Send a reminder to Jordan Lee","More for Jordan Lee","View Studio services agreement.pdf","View Price list 2027.pdf","Change reminders and retention","Show all","More for this envelope"]);assert.ok(passed.every(([,seen])=>seen),`focus is not visible: ${JSON.stringify(passed)}`);
+  assert.deepEqual(passed.map(([name])=>name),["Close","Send a reminder","Send a reminder to Jordan Lee","More for Jordan Lee","View Studio services agreement.pdf","View Price list 2027.pdf","Change reminders and retention","Overview","More for this envelope"]);assert.ok(passed.every(([,seen])=>seen),`focus is not visible: ${JSON.stringify(passed)}`);
   await page.keyboard.press("Enter");await focusOn(page,"Share with a colleague");await page.keyboard.press("End");await focusOn(page,"Void envelope");await page.keyboard.press("Enter");const dialog=page.getByRole("dialog",{name:"Void this envelope?"});await dialog.waitFor();await focusOn(page,"part-reason");await page.keyboard.press("Escape");await dialog.waitFor({state:"detached"});await focusOn(page,"More for this envelope");
 },()=>({email:true,list:[sentEnvelope("part-signed")]}));
 await check("nothing on the page runs twice: every action waits while one is running",async({page,state,show})=>{

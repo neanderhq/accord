@@ -1,11 +1,11 @@
 "use client";
-import { useEffect,useRef,useState,type Dispatch,type ReactNode,type SetStateAction } from "react";
+import { useEffect,useLayoutEffect,useRef,useState,type Dispatch,type ReactNode,type SetStateAction } from "react";
 import { Bell,Copy,Download,FilePlus2,RotateCcw,Send } from "lucide-react";
 import { useRouter,useSearchParams } from "next/navigation";
 import { savedNotRefreshed } from "@/lib/client-api";
 import { copyText } from "@/lib/copy-text";
 import { formatMinute,formatMinuteUtc } from "@/lib/dates";
-import { envelopeStep,pushOpenedAddress,replaceAddress,withEnvelope,withEnvelopeStep,withEnvelopeTab } from "@/lib/envelope-address";
+import { envelopeStep,openEnvelope,pushOpenedAddress,replaceAddress,withEnvelope,withEnvelopeStep,withEnvelopeTab } from "@/lib/envelope-address";
 import { canSignNow,envelopeArrival,envelopeParts,envelopeStory,names,underWay,type EnvelopePart } from "@/lib/envelope-story";
 import { copyTimeAfter,envelopePermissions,finishedStates,reminderDays,reminderText } from "@/lib/envelope-wizard";
 import type { EnvelopeView as Envelope,RecipientView,WorkspaceView } from "@/lib/ui-types";
@@ -19,14 +19,21 @@ import { EnvelopeMenu,EnvelopePartDialog } from "./envelope-parts";
 import { MailProblems } from "./mail-problems";
 import { remind,signingLinkOf,SigningPeople } from "./signing-progress";
 import { Button } from "./ui/button";
+import { Tabs,TabsContent,TabsList,TabsTrigger } from "./ui/tabs";
 import { TaskAnswer,useTask } from "./use-task";
 
-/** An envelope after it was sent, on one page: what is happening, who signs, the files, and what was done. */
+type Tab="overview"|"activity";
+/** An envelope after it was sent. The overview says what is happening, who signs and which files there are; the activity what was done. */
 export function EnvelopeView({envelope,setEnvelope,workspace,addressed,arrived=false,onSaved,onGuardChange,onConfirmationPresence,onDismiss}:{envelope:Envelope;setEnvelope:Dispatch<SetStateAction<Envelope|null>>;workspace:WorkspaceView;addressed:boolean;arrived?:boolean}&EditorSession) {
   const id=envelope.id,query=useSearchParams(),router=useRouter(),{refreshError}=useWorkspace();
-  const [arrival]=useState(()=>envelopeArrival(query,workspace,envelope)),[allActivity,setAllActivity]=useState(arrival.area==="activity");
+  const [arrival]=useState(()=>envelopeArrival(query,workspace,envelope));
   const [part,setPart]=useState<{name:EnvelopePart;person?:string;open:boolean;session:number}|null>(arrival.part?{name:arrival.part,open:true,session:0}:null);
   const [childBusy,setChildBusy]=useState(false),[dirty,setDirty]=useState(false),[stale,setStale]=useState<Error|null>(null),[copied,setCopied]=useState<(CopiedLink&{person:string})|null>(null);
+  // The address names the tab. It is followed for as long as it is about this envelope: a drawer that closes has let go of it.
+  const named:Tab=query?.get("tab")==="activity"?"activity":"overview",own=addressed&&(!onDismiss||openEnvelope(query)===id);
+  const [shown,setShown]=useState({tab:named,named,from:""}),{tab}=shown,places=useRef({overview:0,activity:0});
+  const moved=(old:typeof shown,tab:Tab)=>tab===old.tab?old:{...old,tab,from:tab==="overview"?"back":"forward"};
+  if(own&&shown.named!==named)setShown(old=>({...moved(old,named),named}));
   const body=useRef<HTMLDivElement>(null),heading=useRef<HTMLHeadingElement>(null),menu=useRef<HTMLButtonElement>(null),opener=useRef<HTMLElement|null>(null);
   const task=useTask({onSaved}),busy=task.busy||childBusy;
   const {canManage}=envelopePermissions(workspace,envelope),emailOff=workspace.verificationOnly,{documents,recipients,lifecycle,state}=envelope,open=underWay(envelope),finished=finishedStates.includes(state),deleted=!!lifecycle?.deleted_at;
@@ -38,9 +45,18 @@ export function EnvelopeView({envelope,setEnvelope,workspace,addressed,arrived=f
   // An address can lead to one part of the page. Only the page itself scrolls, whatever moves around it.
   useEffect(()=>{
     const target=arrival.area?document.getElementById(`envelope-${arrival.area}`):null;
-    if(target&&body.current)body.current.scrollTop+=target.getBoundingClientRect().top-body.current.getBoundingClientRect().top-20;
+    if(target&&body.current&&arrival.area!=="activity")body.current.scrollTop+=target.getBoundingClientRect().top-body.current.getBoundingClientRect().top-20;
     if(target||arrived)(target??heading.current)?.focus({preventScroll:true});
   },[arrival,arrived]);
+
+  // Each tab keeps its place.
+  useLayoutEffect(()=>{if(shown.from)body.current!.scrollTop=places.current[tab];},[tab,shown.from]);
+  function openTab(next:Tab) {
+    setShown(old=>moved(old,next));
+    if(own)replaceAddress(withEnvelopeTab(location.href,next));
+    // What this person did on this page a moment ago is in the list too.
+    if(next==="activity"&&!busy)api<Envelope>(`/api/envelopes/${id}`).then(fresh=>setEnvelope(old=>old&&fresh.version>=old.version?fresh:old)).catch(()=>{/* What was known stays. */});
+  }
 
   // A saved change is read back, so the page always shows what is saved. When only that
   // fails, the change still counts: say so, and keep what is already known.
@@ -70,11 +86,12 @@ export function EnvelopeView({envelope,setEnvelope,workspace,addressed,arrived=f
     :asked.length>0&&<Button type="button" disabled={busy} onClick={()=>remindAll(asked)}><Bell/>{asked.length>1?`Remind ${asked.length} people`:"Send a reminder"}</Button>;
   const ordered=recipients.length>1&&envelope.routing==="sequential",days=reminderDays(envelope);
   const change=<Button type="button" variant="link" disabled={busy} aria-label="Change reminders and retention" onClick={event=>show("schedule",event.currentTarget)}>Change</Button>;
-  return <div className="draft-editor envelope-view" aria-busy={busy}>
-    <EnvelopeTopBar title={envelope.title} description={`${counted(documents.length,"document")}, ${recipients.length===1?"1 person":`${recipients.length} people`}`} busy={busy} onDismiss={onDismiss} actions={<EnvelopeMenu groups={envelopeParts(workspace,envelope)} busy={busy} triggerRef={menu} onChoose={name=>show(name,menu.current)}/>}><Status state={state}/></EnvelopeTopBar>
+  return <Tabs value={tab} onValueChange={next=>openTab(next as Tab)} className="draft-editor envelope-view gap-0" aria-busy={busy}>
+    <EnvelopeTopBar title={envelope.title} description={`${counted(documents.length,"document")}, ${recipients.length===1?"1 person":`${recipients.length} people`}`} busy={busy} onDismiss={onDismiss} actions={<EnvelopeMenu groups={envelopeParts(workspace,envelope)} busy={busy} triggerRef={menu} onChoose={name=>show(name,menu.current)}/>}><Status state={state}/><TabsList className="envelope-tabs" aria-label="Parts of this envelope"><TabsTrigger value="overview">Overview</TabsTrigger><TabsTrigger value="activity">Activity</TabsTrigger></TabsList></EnvelopeTopBar>
     <div className="envelope-answer">{current&&<TaskAnswer task={task} at={task.at}/>}
       {/* The list’s own notice is behind the drawer. */}<ErrorNotice error={stale??(onDismiss&&!task.error&&refreshError?.code==="SAVED_NOT_REFRESHED"?refreshError:null)}/></div>
-    <div ref={body} className="draft-body"><div className="draft-form" data-content-enter={onDismiss?"":undefined}>
+    <div ref={body} className="draft-body" onScroll={event=>{places.current[tab]=event.currentTarget.scrollTop;}}>
+    <TabsContent value="overview" forceMount tabIndex={-1}><div className="draft-form" data-panel-enter={shown.from||undefined} data-content-enter={onDismiss&&!shown.from?"":undefined}>
       <section className="envelope-now" aria-labelledby="envelope-now" data-task-area="" tabIndex={-1}>
         <div><h2 id="envelope-now" ref={heading} tabIndex={-1}>{story}</h2>
           {envelope.reason&&["declined","voided"].includes(state)&&<p className="draft-help envelope-reason">Reason: {envelope.reason}</p>}
@@ -99,9 +116,10 @@ export function EnvelopeView({envelope,setEnvelope,workspace,addressed,arrived=f
           </>}
         </dl>
         {state!=="draft"&&<p className="draft-help">{open&&canManage&&!envelope.started_by_signer?"The documents and fields can’t be changed after sending. A name or email can, until that person has signed.":"The documents, fields and people can’t be changed after sending."}</p>}</section>
-      <section id="envelope-activity" tabIndex={-1} aria-labelledby="activity-title"><h2 id="activity-title">Activity <span>in UTC</span></h2>
-        <EnvelopeActivity id={id} initial={{events:envelope.events,nextActivityCursor:envelope.nextActivityCursor??null}} all={allActivity} onAll={()=>{setAllActivity(true);if(addressed)replaceAddress(withEnvelopeTab(location.href,"activity"));}}/></section>
-    </div></div>
+    </div></TabsContent>
+    <TabsContent value="activity" forceMount tabIndex={-1}><div className="draft-form" data-panel-enter={shown.from||undefined}>
+      <section id="envelope-activity" tabIndex={-1} aria-label="Activity"><EnvelopeActivity id={id} initial={{events:envelope.events,nextActivityCursor:envelope.nextActivityCursor??null}}/></section>
+    </div></TabsContent></div>
     {part&&<EnvelopePartDialog key={part.session} part={part.name} person={recipients.find(person=>person.id===part.person)} emailOff={emailOff} open={part.open} envelope={envelope} disabled={task.busy} onClose={closePart} onClosed={()=>{const from=opener.current;(from?.isConnected?from:menu.current??heading.current)?.focus({preventScroll:true});}} onBusy={setChildBusy} onDirty={setDirty} onDone={task.say} onSaved={onSaved} onVersion={version=>setEnvelope(old=>old&&{...old,version})} onConfirmationPresence={onConfirmationPresence} reread={reread} onCopy={openCopy}/>}
-  </div>;
+  </Tabs>;
 }

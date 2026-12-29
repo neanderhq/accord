@@ -14,17 +14,17 @@ const painted=(locator,color)=>locator.evaluate((_,value)=>{const paint=new Offs
 
 async function layout(drawer){
  const result=await drawer.evaluate(el=>{
-  const rect=node=>node.getBoundingClientRect(),close=rect([...el.querySelectorAll(".envelope-close")].at(-1)),title=rect(el.querySelector('[data-slot="dialog-title"]')),sections=[...el.querySelectorAll(".draft-form>section")];
+  const rect=node=>node.getBoundingClientRect(),close=rect([...el.querySelectorAll(".envelope-close")].at(-1)),title=rect(el.querySelector('[data-slot="dialog-title"]')),sections=[...el.querySelectorAll(".draft-form>section")].filter(one=>one.checkVisibility());
   return {gaps:sections.slice(1).map((one,at)=>rect(one).top-rect(sections[at]).bottom),insets:sections.map(one=>rect(one).left),beside:close.top<title.bottom&&close.left>=title.right-1,headings:el.querySelectorAll('[data-slot="dialog-title"]').length,overflow:el.scrollWidth>el.clientWidth||el.querySelector(".draft-body").scrollWidth>el.querySelector(".draft-body").clientWidth,background:getComputedStyle(el).backgroundColor};
  });
  assert.equal(result.headings,1);assert.equal(result.beside,true,"Close is not beside the title");assert.equal(result.overflow,false);assert.deepEqual(await painted(drawer,result.background),[255,255,255,255]);
- assert.equal(result.gaps.length,4);assert.ok(result.gaps.every(gap=>gap>=24),JSON.stringify(result.gaps));assert.ok(result.insets.every(inset=>inset===result.insets[0]));
+ assert.equal(result.gaps.length,3);assert.ok(result.gaps.every(gap=>gap>=24),JSON.stringify(result.gaps));assert.ok(result.insets.every(inset=>inset===result.insets[0]));
 }
 
 await check("a sent envelope: one title, status, a white page to read, a fixed bar, and nothing to fill in",async({page,list,show})=>{
  const drawer=await show(),[shown]=list,box=await drawer.boundingBox();assert.equal(box.x,480);assert.equal(box.width,960);
  assert.equal(await drawer.locator(".app-sidebar,.workspace-loading,.app-layout").count(),0);assert.equal(await page.getByRole("dialog",{name:shown.title,exact:true}).count(),1);assert.equal(await drawer.locator(".draft-heading .status").textContent(),"Awaiting signature");
- await layout(drawer);assert.equal(await drawer.locator("input,textarea,select,[role=combobox],[role=tab],ol").count(),0);
+ await layout(drawer);assert.equal(await drawer.locator("input,textarea,select,[role=combobox],ol").count(),0);assert.deepEqual(await drawer.getByRole("tab").allInnerTexts(),["Overview","Activity"]);
  const heading=drawer.locator(".draft-heading"),before=await heading.boundingBox();await drawer.locator(".draft-body").evaluate(el=>{el.scrollTop=600;});assert.deepEqual(await heading.boundingBox(),before);
  for(const text of ["Fixture folder","fixture","A fictional note","avery@client.test","Fixture agreement.pdf"])await drawer.getByText(text,{exact:true}).first().waitFor();assert.doesNotMatch(await drawer.evaluate(el=>el.textContent),/routing|freeze|frozen|crop box/i);
 },()=>({list:[sent()]}));
@@ -100,7 +100,7 @@ await check("on a phone the drawer fills the screen, scrolls inside and never si
 for(const role of ["read-only","sender"])await check(`${role==="sender"?"a colleague’s draft":"a draft without the right to send"} can be read, not changed`,async({page,state,drawer,start,show})=>{
  await start();assert.equal(await page.getByRole("link",{name:"Create envelope",exact:true}).count(),role==="sender"?1:0);await show();
  assert.equal(await drawer.locator("input").count(),0);await drawer.getByText("This draft hasn’t been sent yet.").waitFor();for(const name of ["Continue","Send","Add file","More for this draft","More for this envelope"])assert.equal(await button(drawer,name).count(),0,name);
- await drawer.getByText("envelope created").waitFor();assert.equal(state.calls.some(call=>!call.startsWith("GET")),false);
+ await drawer.getByRole("tab",{name:"Activity",exact:true}).click();await drawer.getByText("envelope created").waitFor();assert.equal(state.calls.some(call=>!call.startsWith("GET")),false);
 },()=>({role,list:[envelope("Fixture draft",role==="sender"?{owner_id:"another-fixture-owner"}:{})]}));
 
 await check("a draft that was deleted can only be brought back, by an administrator",async({state,list,drawer,show})=>{

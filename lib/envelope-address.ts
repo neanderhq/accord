@@ -3,7 +3,7 @@ import { parseCalendarDay } from "./dates";
 import { refusedWrites } from "./history-guard";
 import { envelopeStates } from "./ui-types";
 
-// An envelope opened over a list is ?envelope=<id> on that list. All of its activity
+// An envelope opened over a list is ?envelope=<id> on that list. Its Activity tab
 // adds &tab=activity and the open step of a draft &step=<name>, on the full page too.
 // The list keeps its status, visibility and dates beside them, named as in the CSV
 // export. Search text, recipient, folder and tag can name a client, so they stay out
