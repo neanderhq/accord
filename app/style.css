@@ -1305,3 +1305,12 @@ main.content-area .draft-editor{border:1px solid var(--border);border-radius:12p
  .settings-table .settings-row-actions{margin-left:-12px}
 }
 .section-actions{flex-wrap:wrap}
+/* Show or hide a password or secret inside its field. */
+[data-secret]{position:relative;display:grid;min-width:0}
+[data-secret] > input{padding-right:44px}
+[data-secret] > input::-ms-reveal{display:none}
+[data-secret] > button{position:absolute;inset-block:0;right:0;display:grid;place-items:center;width:44px;min-height:0;padding:0;border:0;border-radius:8px;background:none;color:var(--muted-foreground);cursor:pointer}
+[data-secret] > button:is(:hover, :focus-visible){color:var(--foreground)}
+[data-secret] > button:focus-visible{outline:2px solid transparent;box-shadow:inset 0 -2px currentColor}
+[data-secret] > button:disabled{opacity:.5;cursor:default}
+[data-secret] > button > svg{width:16px;height:16px}

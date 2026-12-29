@@ -190,6 +190,13 @@ await check("search: choosing Envelopes clears the list, also when the browser r
  await page.evaluate(()=>{window.refuse=true;});await menu.click();await page.waitForTimeout(500);assert.equal(await search.inputValue(),"");assert.equal(await rows.count(),2);
 });
 // ---- Lost and late connections
+await check("typed while the sign-in page is loading: the fields keep it and the button waits",async f=>{
+ const {page,state}=f;state.status=401;let arrive;const loaded=new Promise(resolve=>{arrive=resolve;});
+ await page.route("**/_next/static/**/*.js*",async route=>{await loaded;await route.continue();});await page.goto(`${origin}/login`,{waitUntil:"commit"});
+ const email=page.getByLabel("Email address"),password=page.getByLabel("Password",{exact:true}),go=page.getByRole("button",{name:"Sign in",exact:true});
+ await email.fill("alex@accord.test");await password.fill("typed-early");assert.equal(await go.isDisabled(),true);arrive();
+ await page.waitForFunction(()=>!document.querySelector("[data-action=primary]").disabled);await page.getByRole("button",{name:"Show password",exact:true}).click();assert.equal(await email.inputValue(),"alex@accord.test");assert.equal(await password.inputValue(),"typed-early");
+});
 await check("no connection: signing in says so plainly and keeps the email",async f=>{
  const {page,set,state}=f;state.status=401;set("GET /api/auth/managed","offline");await page.goto(`${origin}/envelopes`);await page.getByLabel(/email/i).fill("alex@accord.test");await page.getByLabel("Password",{exact:true}).fill("fictional-value");await page.getByRole("button",{name:"Sign in",exact:true}).click();
  await page.getByText("We couldn’t reach the server. Check your connection and try again.").waitFor();assert.equal(await page.getByLabel(/email/i).inputValue(),"alex@accord.test");
@@ -326,11 +333,11 @@ async function signInAnswers({page,set,context},{person="alex@accord.test"}={}){
 for(const width of [1440,390])await check(`ended session: the page and typed text stay until the same person signs in (${width}px)`,async f=>{
  const {page,set,state}=f;await signInAnswers(f);const open=await drawer(f),title=open.locator("#envelope-title");await title.fill("Typed before the session ended");
  state.status=401;set("PATCH /api/envelopes/fixture-envelope",{error:"Sign in to your workspace.",code:"SIGN_IN_REQUIRED"},{status:401});
- const dialog=page.getByRole("dialog",{name:"You were signed out"}),password=dialog.getByLabel("Password");await dialog.getByText("Sign in to continue. Your work is still here.").waitFor();
+ const dialog=page.getByRole("dialog",{name:"You were signed out"}),password=dialog.getByLabel("Password",{exact:true});await dialog.getByText("Sign in to continue. Your work is still here.").waitFor();
  assert.equal(await dialog.getByLabel("Email address").inputValue(),"alex@accord.test");await page.waitForFunction(()=>document.activeElement?.id==="session-password");
  await page.keyboard.press("Escape");await page.mouse.click(4,4);await page.evaluate(()=>window.dispatchEvent(new Event("focus")));await page.waitForTimeout(400);assert.equal(await dialog.count(),1);assert.equal(await title.inputValue(),"Typed before the session ended");
  const box=await dialog.boundingBox();assert.ok(box.x>=0&&box.x+box.width<=width);
- await password.fill("wrong password");await page.keyboard.press("Enter");await dialog.getByText(/Email or password could not be verified/).waitFor();assert.equal(await password.inputValue(),"");
+ await password.fill("wrong password");await dialog.getByRole("button",{name:"Show password",exact:true}).click();assert.equal(await password.getAttribute("type"),"text");assert.equal(await password.inputValue(),"wrong password");await dialog.getByRole("button",{name:"Hide password",exact:true}).click();assert.equal(await password.getAttribute("type"),"password");await password.press("Enter");await dialog.getByText(/The email or password is wrong/).waitFor();assert.equal(await password.inputValue(),"");
  state.status=200;const writes=state.saves;await password.fill("a fictional password");await page.keyboard.press("Enter");await dialog.waitFor({state:"hidden"});assert.equal(await title.inputValue(),"Typed before the session ended");
  await page.waitForTimeout(300);assert.equal(f.sent.filter(key=>key.startsWith("PATCH")).length,1,"the draft was saved by itself");assert.equal(state.saves,writes);await open.getByText("You were signed out, so this wasn’t saved. Save it again.").waitFor();await open.getByText("Not saved yet.").waitFor();
  f.answers.delete("PATCH /api/envelopes/fixture-envelope");await open.getByRole("button",{name:"Try again"}).click();await open.getByText("Your draft is saved.").waitFor();assert.equal(state.saves,writes+1);
@@ -339,7 +346,7 @@ await check("ended session: another person gets a fresh app without the typed te
  const {page,state}=f,asked=[];page.on("dialog",box=>{asked.push(box.type());void box.accept();});await signInAnswers(f,{person:"sam@accord.test"});const open=await drawer(f);
  // Nothing typed reaches the list, so it can only be seen when the app keeps it.
   f.set("PATCH /api/envelopes/fixture-envelope",{error:"Sign in to your workspace.",code:"SIGN_IN_REQUIRED"},{status:401});await open.locator("#envelope-title").fill("Private words");
- state.status=401;await page.evaluate(()=>window.dispatchEvent(new Event("focus")));const dialog=page.getByRole("dialog",{name:"You were signed out"});await dialog.getByLabel("Email address").fill("sam@accord.test");await dialog.getByLabel("Password").fill("a fictional password");
+ state.status=401;await page.evaluate(()=>window.dispatchEvent(new Event("focus")));const dialog=page.getByRole("dialog",{name:"You were signed out"});await dialog.getByLabel("Email address").fill("sam@accord.test");await dialog.getByLabel("Password",{exact:true}).fill("a fictional password");
  state.status=200;state.user="fixture-second-person";const before=(await f.identity()).timeOrigin;await dialog.getByRole("button",{name:"Sign in"}).click();await page.waitForURL(`${origin}/`);await page.locator(".app-sidebar").waitFor();
  assert.notEqual((await f.identity()).timeOrigin,before,"the page was not loaded again");assert.equal(await page.getByText("Private words").count(),0);assert.deepEqual(asked,[]);
 });

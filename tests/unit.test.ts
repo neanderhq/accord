@@ -33,7 +33,7 @@ import { activityRow } from "../lib/activity-text";
 import { plainProblems } from "../lib/plain-problem";
 import { matchContacts } from "../components/person-input";
 import { providerSend } from "../server/managed-mail";
-import { accountMessage, ORIGIN_MESSAGE, recoveryMessage, RequestTimeout, signInMessage, withLoginTimeout } from "../lib/login-feedback";
+import { RequestTimeout, withLoginTimeout } from "../lib/login-feedback";
 import { originTrusted, trustedOrigins } from "../server/origins";
 import { envelopeFilter,type Filters } from "../lib/filters";
 import { personColor,SOFT_PALETTE } from "../lib/colors";
@@ -152,7 +152,7 @@ test("signed-out workspace opens the sign-in form in place without errors or pri
   assert.match(markup,/<label for="email">Email address<\/label><input id="email" type="email"/);assert.match(markup,/<label for="password">Password<\/label>/);
   assert.match(markup,/<input\b[^>]*id="password" type="password"[^>]*><button type="button" data-auth-reveal="" aria-controls="password" aria-label="Show password"><svg\b/);assert.equal((markup.match(/<svg\b/g)??[]).length,1);
   assert.match(markup,/<button type="button" data-auth-link="">Forgot password\?<\/button>/);
-  assert.match(markup,/<button data-action="primary" aria-busy="false">Sign in<\/button>/);
+  assert.match(markup,/<button data-action="primary" style="opacity:1" disabled="" aria-busy="false">Sign in<\/button>/);
   assert.match(markup,/<div data-auth-options=""><button type="button" data-action="secondary">Set up a new company<\/button><button type="button" data-action="secondary">Set up staff sign-in<\/button><\/div>/);
   assert.match(markup,/<p data-auth-footer="">Private documents\. Clear evidence\.<\/p>/);
   assert.equal(markup.includes(message),false);
@@ -643,25 +643,17 @@ test("the signature font's numbers cover every character that can be typed",()=>
  for(const character of "\u2018\u2019\u201c\u201d\u2013\u2014\u2026\u20ac")assert.ok(scriptWidths[scriptCode(character)-32]>0,character);
  assert.ok(placeScript("AM",{width:200,height:60},36).letter>0);assert.equal(placeScript("Al",{width:200,height:60},36).letter,0);
 });
-test("sign-in distinguishes incorrect credentials from service errors without exposing details",()=>{
- assert.match(signInMessage("INVALID_EMAIL_OR_PASSWORD"),/Email or password is incorrect/);
- assert.match(signInMessage("TOO_MANY_REQUESTS"),/Too many attempts/);
- assert.match(signInMessage(null),/temporarily unavailable/);
- assert.match(signInMessage("unexpected internal detail"),/temporarily unavailable/);
- assert.equal(signInMessage("INVALID_ORIGIN"),ORIGIN_MESSAGE);
- assert.equal(recoveryMessage("ORIGIN_REJECTED"),ORIGIN_MESSAGE);
- assert.equal(accountMessage(Object.assign(new Error("x"),{code:"ORIGIN_REJECTED"})),ORIGIN_MESSAGE);
- assert.equal(accountMessage(Object.assign(new Error("Invitation expired."),{code:"INVITE_INVALID"})),"Invitation expired.");
- assert.match(accountMessage(new RequestTimeout()),/took too long/);
- assert.match(accountMessage(new TypeError("Failed to fetch")),/couldn.t reach the server/);
- assert.match(recoveryMessage("REQUEST_TIMEOUT"),/may still be processed/);
-});
 test("login requests time out, abort, and preserve completed results and failures",async()=>{
  let signal:AbortSignal|undefined;
  await assert.rejects(withLoginTimeout(value=>{signal=value;return new Promise(()=>{});},10),RequestTimeout);
  assert.equal(signal?.aborted,true);
  assert.equal(await withLoginTimeout(async()=>"done",100),"done");
  await assert.rejects(withLoginTimeout(async()=>{throw new Error("failure");},100),/failure/);
+});
+test("a wrong sign-in, a lost connection and a turned-off account each say what happened",()=>{
+ const said=(code:string)=>managedSignInError(Object.assign(new Error("Firebase: internal detail"),{code}));
+ for(const code of ["auth/invalid-credential","auth/wrong-password","auth/user-not-found"])assert.equal(said(code),"The email or password is wrong. Check both and try again.");
+ assert.match(said("auth/network-request-failed"),/Check your connection/);assert.match(said("auth/user-disabled"),/turned off/);assert.match(said("auth/something-new"),/Try again in a few minutes/);
 });
 test("a sign-in that times out says so",()=>{assert.match(managedSignInError(new RequestTimeout()),/answer didn.t reach us/);});
 test("requests and sign-in work without the newest browser features",async t=>{
@@ -764,7 +756,7 @@ test("bounded HTTP reader rejects excess bytes even without content-length",asyn
  await assert.rejects(body(new Request("http://localhost/api",{method:"POST",body:"{"})),{code:"JSON_INVALID"});
 });
 test("mutations reject foreign origins; private downloads expose digest and no-store",()=>{
- const origin=process.env.BETTER_AUTH_URL??"http://localhost:3000";assert.throws(()=>sameOrigin(new Request(origin+"/api",{headers:{origin:"https://attacker.invalid"}})),{code:"ORIGIN_REJECTED"});
+ const origin=process.env.BETTER_AUTH_URL??"http://localhost:3000";assert.throws(()=>sameOrigin(new Request(origin+"/api",{headers:{origin:"https://attacker.invalid"}})),{code:"ORIGIN_REJECTED",message:`This app only works at ${new URL(origin).origin}. Open it there and try again.`});
  assert.doesNotThrow(()=>sameOrigin(new Request(origin+"/api",{headers:{origin:new URL(origin).origin}})));
  const response=file({bytes:Buffer.from("abc"),sha256:hash("abc"),name:'bad"\r\n.pdf'});assert.equal(response.headers.get("cache-control"),"no-store, private");assert.equal(response.headers.get("x-content-sha256"),hash("abc"));assert.ok(!response.headers.get("content-disposition")?.includes("\r"));
 });

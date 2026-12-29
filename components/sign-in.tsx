@@ -2,9 +2,11 @@
 
 import { useEffect,useRef,useState } from "react";
 import { AuthFrame } from "./auth-frame";
+import { AuthMessage } from "./auth-message";
 import { PasswordField } from "./password-field";
 import { api } from "@/lib/client-api";
 import { managedSignInError,recoverStaff,staffProof } from "@/lib/managed-auth-client";
+import { useEarlyTyping } from "@/lib/early-typing";
 import { withLoginTimeout } from "@/lib/login-feedback";
 import { parseUrl } from "@/lib/login-return";
 
@@ -13,6 +15,7 @@ export function SignIn({onSignedIn}:{onSignedIn:()=>void}){
   const [mode,setMode]=useState<"login"|"staff"|"setup">("login");
   const [company,setCompany]=useState(""),[name,setName]=useState(""),[code,setCode]=useState("");
   const [busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null),[status,setStatus]=useState("");
+  const {form,ready}=useEarlyTyping({email:setEmail,password:setPassword});
   const emailRef=useRef<HTMLInputElement>(null);
   const titleRef=useRef<HTMLHeadingElement>(null);
   const errorRef=useRef<HTMLParagraphElement>(null);
@@ -54,7 +57,7 @@ export function SignIn({onSignedIn}:{onSignedIn:()=>void}){
       <button type="button" data-action="secondary" disabled={busy} onClick={()=>toggle("setup")}>{setup?"Back to sign in":"Set up a new company"}</button>
       {!setup&&<button type="button" data-action="secondary" disabled={busy} onClick={()=>toggle("staff")}>{mode==="staff"?"Back to sign in":"Set up staff sign-in"}</button>}
     </>}>
-    <form method="post" data-auth-form="" onInput={()=>{chosen.current=true;}} onSubmit={async event=>{
+    <form ref={form} method="post" data-auth-form="" onInput={()=>{chosen.current=true;}} onSubmit={async event=>{
       event.preventDefault();chosen.current=true;setBusy(true);setError(null);setStatus("");
       try{
         if(setup){
@@ -89,9 +92,9 @@ export function SignIn({onSignedIn}:{onSignedIn:()=>void}){
           catch(error){setError(managedSignInError(error));}finally{setBusy(false);}
         }}>Forgot password?</button>}
       </PasswordField>}
-      {error&&<p ref={errorRef} tabIndex={-1} data-auth-message="error" role="alert">{error}</p>}
-      {status&&<p data-auth-message="notice" role="status">{status}</p>}
-      <button data-action="primary" disabled={busy} aria-busy={busy}>{busy?"Checking…":setup?(code?"Create company and admin":"Send sign-in link"):mode==="staff"?"Continue with work email":"Sign in"}</button>
+      {error&&<AuthMessage ref={errorRef} tabIndex={-1}>{error}</AuthMessage>}
+      {status&&<AuthMessage kind="notice">{status}</AuthMessage>}
+      <button data-action="primary" style={ready?undefined:{opacity:1}} disabled={busy||!ready} aria-busy={busy}>{busy?"Checking…":setup?(code?"Create company and admin":"Send sign-in link"):mode==="staff"?"Continue with work email":"Sign in"}</button>
     </form>
   </AuthFrame>;
 }

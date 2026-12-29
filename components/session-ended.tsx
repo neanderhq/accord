@@ -3,6 +3,7 @@ import { useRef,useState } from "react";
 import { Button } from "./ui/button";
 import { Dialog,DialogContent,DialogDescription,DialogFooter,DialogHeader,DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
+import { SecretInput } from "./secret-input";
 import { Label } from "./ui/label";
 import { useWorkspace } from "./workspace-context";
 import { api } from "@/lib/client-api";
@@ -27,7 +28,7 @@ export function SessionEnded(){
   <DialogHeader><DialogTitle>You were signed out</DialogTitle><DialogDescription>Sign in to continue. Your work is still here.</DialogDescription></DialogHeader>
   <form className="form-stack" onSubmit={event=>{event.preventDefault();if(!busy)void signIn();}}>
    <div className="team-field"><Label htmlFor="session-email">Email address</Label><Input id="session-email" type="email" autoComplete="username" required disabled={busy} value={email} onChange={event=>setEmail(event.target.value)}/></div>
-   <div className="team-field"><Label htmlFor="session-password">Password</Label><Input ref={passwordInput} id="session-password" type="password" autoComplete="current-password" required disabled={busy} value={password} onChange={event=>setPassword(event.target.value)}/></div>
+   <div className="team-field"><Label htmlFor="session-password">Password</Label><SecretInput ref={passwordInput} id="session-password" autoComplete="current-password" required disabled={busy} value={password} onChange={event=>setPassword(event.target.value)}/></div>
    {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
    <DialogFooter><Button type="submit" disabled={busy}>{busy?"Signing in…":"Sign in"}</Button></DialogFooter>
   </form>

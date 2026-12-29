@@ -23,7 +23,8 @@ export function metadata(req:Request) {
 }
 export function sameOrigin(req:Request) {
   const expected=process.env.BETTER_AUTH_URL||(process.env.NODE_ENV!=="production"?new URL(req.url).origin:undefined);
-  if(!expected || !originTrusted(req.headers.get("origin"),expected)) fail(403,"ORIGIN_REJECTED","The request origin could not be verified. Reload the application.");
+  if(!expected) return fail(403,"ORIGIN_REJECTED","The address of this app is not set up yet. Ask the person who runs it to add it.");
+  if(!originTrusted(req.headers.get("origin"),expected)) fail(403,"ORIGIN_REJECTED",`This app only works at ${new URL(expected).origin}. Open it there and try again.`);
 }
 export async function principal(req:Request):Promise<Principal> {
   getPool();const session=await getAuth().api.getSession({headers:req.headers});if(!session) fail(401,"SIGN_IN_REQUIRED","Sign in to your workspace.");
