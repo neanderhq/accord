@@ -49,7 +49,9 @@ export async function uploadedFile(req:Request) {
 export const uploadKind=/^application\/(pdf|vnd\.openxmlformats-officedocument\.wordprocessingml\.document)$/;
 // Browsers save under the second, exact name; the plain one is for programs that cannot read it (RFC 6266).
 const encodedName=(name:string)=>encodeURIComponent(name.toWellFormed().replace(/\p{Cc}/gu,"_")).replace(/['()*]/g,character=>`%${character.charCodeAt(0).toString(16).toUpperCase()}`);
-export function file(d:{bytes:Buffer;name:string;sha256:string;kind?:string}) {
+/** Only the app's own pages say that a file is to be looked at. Any other request is a download, and the browser saves it. */
+export const fileUse=(url:URL)=>url.searchParams.getAll("for").join()==="view"?"view" as const:"download" as const;
+export function file(d:{bytes:Buffer;name:string;sha256:string;kind?:string},use:"view"|"download"="view") {
   const contentType=d.kind==="receipt"?"application/json":"application/pdf";
-  return new Response(new Uint8Array(d.bytes),{headers:{...noStore,"Content-Type":contentType,"Content-Length":String(d.bytes.length),"Content-Disposition":`inline; filename="${d.name.replace(/[^a-zA-Z0-9 ._-]/g,"_")}"; filename*=UTF-8''${encodedName(d.name)}`,"X-Content-SHA256":d.sha256,"Content-Security-Policy":"sandbox"}});
+  return new Response(new Uint8Array(d.bytes),{headers:{...noStore,"Content-Type":contentType,"Content-Length":String(d.bytes.length),"Content-Disposition":`${use==="view"?"inline":"attachment"}; filename="${d.name.replace(/[^a-zA-Z0-9 ._-]/g,"_")}"; filename*=UTF-8''${encodedName(d.name)}`,"X-Content-SHA256":d.sha256,"Content-Security-Policy":"sandbox"}});
 }

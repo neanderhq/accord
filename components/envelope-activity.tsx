@@ -1,20 +1,20 @@
 "use client";
 import { useEffect,useRef,useState } from "react";
-import { activityDetail,activityText } from "@/lib/activity-text";
+import { activityRow } from "@/lib/activity-text";
 import { formatSecondUtc } from "@/lib/dates";
 import type { ActivityPage } from "@/lib/ui-types";
 import { api,ApiError,ErrorNotice } from "./app-kit";
 import { Button } from "./ui/button";
+import { Table,TableBody,TableCell,TableHead,TableHeader,TableRow } from "./ui/table";
 
-const FEW=5;
-/** What happened, newest first. With `onAll` only the last few show until the person asks for the rest. */
-export function EnvelopeActivity({id,initial,all=true,onAll}:{id:string;initial:ActivityPage;all?:boolean;onAll?:()=>void}) {
+/** What happened, newest first, as a table. In a narrow place each entry is a block of its own. */
+export function EnvelopeActivity({id,initial}:{id:string;initial:ActivityPage}) {
   const [activity,setActivity]=useState<ActivityPage|null>(initial);
   const [loading,setLoading]=useState(false);
   const [error,setError]=useState<Error|null>(null);
   const [status,setStatus]=useState("");
   const request=useRef<AbortController|null>(null);
-  const list=useRef<HTMLUListElement>(null);
+  const table=useRef<HTMLTableElement>(null);
   useEffect(()=>()=>request.current?.abort(),[]);
   const newest=initial.events.at(-1)?.id,seen=useRef(newest);
   // New entries join what is already shown. When they don't meet it, the list starts again rather than hide a gap.
@@ -35,7 +35,7 @@ export function EnvelopeActivity({id,initial,all=true,onAll}:{id:string;initial:
       const query=new URLSearchParams({before:activity.nextActivityCursor});
       const older=await api<ActivityPage>(`/api/envelopes/${id}/activity?${query}`,{signal:controller.signal});
       if(controller.signal.aborted)return;
-      if(!older.nextActivityCursor)list.current?.focus({preventScroll:true});
+      if(!older.nextActivityCursor)table.current?.focus({preventScroll:true});
       setActivity({events:[...older.events,...activity.events],nextActivityCursor:older.nextActivityCursor});
       setStatus(`${older.events.length} older activity entries loaded.`);
     } catch(err) {
@@ -48,15 +48,14 @@ export function EnvelopeActivity({id,initial,all=true,onAll}:{id:string;initial:
     }
   }
 
-  const entries=activity?.events.toReversed()??[],few=!all&&(entries.length>FEW||!!activity?.nextActivityCursor);
-  return <>
-      {activity&&<>
-        <ul ref={list} tabIndex={-1} className="audit-list" aria-label="Envelope activity">{(few?entries.slice(0,FEW):entries).map(v=><li key={v.id}><strong>{activityText(v)}</strong>{activityDetail(v)&&<span className="audit-detail">{activityDetail(v)}</span>}<time dateTime={v.created_at} title={new Date(v.created_at).toISOString()}>{formatSecondUtc(v.created_at)}</time></li>)}</ul>
-        {!entries.length&&<p>No recorded activity yet.</p>}
-        {few&&<Button type="button" variant="outline" className="activity-more" onClick={()=>{onAll?.();list.current?.focus({preventScroll:true});}}>Show all</Button>}
-      </>}
-      {!few&&activity?.nextActivityCursor&&<Button type="button" variant="outline" className="activity-more" aria-disabled={loading} onClick={loadOlder}>{loading?"Loading older activity…":"Load older activity"}</Button>}
+  const entries=activity?.events.toReversed()??[];
+  return <div className="activity">
+      {/* The roles stay when the rows are drawn as blocks, which would otherwise end the table for a screen reader. */}
+      {entries.length>0&&<Table ref={table} role="table" tabIndex={-1} className="settings-table activity-table" aria-label="Envelope activity"><TableHeader role="rowgroup"><TableRow role="row"><TableHead role="columnheader">What happened</TableHead><TableHead role="columnheader">Who</TableHead><TableHead role="columnheader">Details</TableHead><TableHead role="columnheader">Time (UTC)</TableHead></TableRow></TableHeader>
+        <TableBody role="rowgroup">{entries.map(entry=>{const {what,who,details}=activityRow(entry);return <TableRow role="row" key={entry.id}><TableCell role="cell">{what}</TableCell><TableCell role="cell">{who}</TableCell><TableCell role="cell">{details.map(detail=><span key={detail}>{detail}</span>)}</TableCell><TableCell role="cell"><time dateTime={entry.created_at} title={new Date(entry.created_at).toISOString()}>{formatSecondUtc(entry.created_at)}<span className="activity-utc"> UTC</span></time></TableCell></TableRow>;})}</TableBody></Table>}
+      {activity&&!entries.length&&<p className="draft-help">No recorded activity yet.</p>}
+      {activity?.nextActivityCursor&&<Button type="button" variant="outline" className="activity-more" aria-disabled={loading} onClick={loadOlder}>{loading?"Loading older activity…":"Load older activity"}</Button>}
       <span className="sr-only" role="status">{loading?"Loading older activity":status}</span>
       <ErrorNotice error={error}/>
-  </>;
+  </div>;
 }
