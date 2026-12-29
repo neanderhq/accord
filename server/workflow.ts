@@ -10,7 +10,7 @@ import { preparePdf, flatten } from "./pdf";
 import { CERTIFICATE_NAME,certificatePdf,pageCount } from "./certificate";
 import { checkFileName, titleFromFile } from "../lib/file-name";
 import { senderTextProblem } from "../lib/signing";
-import { bySender, copyInput, draftInput, recipientInput, fieldInside, terminal, CONSENT_STATEMENT, CONSENT_TEXT, isTodaySomewhere, validateValues, valuesInput, type CopyTime, type Field, type Geometry } from "../lib/model";
+import { bySender, CERTIFICATE_PAGE, copyInput, draftInput, recipientInput, fieldInside, terminal, CONSENT_STATEMENT, CONSENT_TEXT, isTodaySomewhere, validateValues, valuesInput, type CopyTime, type Field, type Geometry } from "../lib/model";
 import type { ReissueCodeRequirement } from "../lib/ui-types";
 
 export type Principal = { userId: string; companyId: string; ip?: string; ua?: string };
@@ -65,14 +65,24 @@ async function reissueCodeRequirements(c:PoolClient,e:Envelope) {
 }
 const activityPageSize=50;
 type ActivityRow={actor:string;event:string;data:Record<string,unknown>;created_at:Date};
+type Someone={name:string|null;email:string|null};
 /** Adds the names behind the ids. Someone who was corrected later keeps the name they had at that moment. */
 async function named<T extends ActivityRow>(c:PoolClient,envelopeId:string,events:T[]) {
-  const people=new Map((await c.query<{id:string;name:string}>("SELECT id::text,name FROM recipients WHERE envelope_id=$1 UNION ALL SELECT id::text,coalesce(nullif(name,''),email) FROM completion_copies WHERE envelope_id=$1",[envelopeId])).rows.map(r=>[r.id,r.name]));
-  const changes=(await c.query<{at:Date;id:string;name:string|null}>("SELECT created_at AS at,data->>'recipientId' AS id,data->'from'->>'name' AS name FROM audit_events WHERE envelope_id=$1 AND event='recipient_corrected' ORDER BY created_at,id",[envelopeId])).rows;
-  const other=(e:ActivityRow)=>e.data?.recipientId??e.data?.userId??(e.event==="owner_reassigned"?e.data?.to:undefined);
+  const people=new Map((await c.query<Someone&{id:string}>("SELECT id::text,name,email FROM recipients WHERE envelope_id=$1 UNION ALL SELECT id::text,coalesce(nullif(name,''),email),email FROM completion_copies WHERE envelope_id=$1",[envelopeId])).rows.map(r=>[r.id,r]));
+  const files=new Map((await c.query<{id:string;name:string}>("SELECT id::text,name FROM documents WHERE envelope_id=$1 UNION ALL SELECT id::text,CASE kind WHEN 'certificate' THEN 'Certificate of completion' WHEN 'receipt' THEN 'Completion receipt' ELSE name END FROM outputs WHERE envelope_id=$1",[envelopeId])).rows.map(r=>[r.id,r.name]));
+  const changes=(await c.query<Someone&{at:Date;id:string}>("SELECT created_at AS at,data->>'recipientId' AS id,data->'from'->>'name' AS name,data->'from'->>'email' AS email FROM audit_events WHERE envelope_id=$1 AND event='recipient_corrected' ORDER BY created_at,id",[envelopeId])).rows;
+  const other=(e:ActivityRow)=>e.data?.recipientId??e.data?.copyId??e.data?.userId??(e.event==="owner_reassigned"?e.data?.to:undefined);
   const staff=new Map((await c.query<{id:string;name:string}>('SELECT id,name FROM "user" WHERE id=ANY($1::text[])',[events.flatMap(e=>[e.actor,other(e)]).filter(id=>typeof id==="string")])).rows.map(u=>[u.id,u.name]));
-  const name=(id:unknown,at:Date)=>typeof id!=="string"?null:changes.find(change=>change.id===id&&change.at>at)?.name??people.get(id)??staff.get(id)??null;
-  return events.map(e=>({...e,actor_name:name(e.actor.replace(/^(recipient|copy|completion):/,""),e.created_at),about:name(other(e),e.created_at)}));
+  // Colleagues are named without their address, which this page has never shown.
+  const who=(id:unknown,at:Date):Someone=>{
+    if(typeof id!=="string")return {name:null,email:null};
+    const then=changes.find(change=>change.id===id&&change.at>at),now=people.get(id);
+    return {name:then?.name??now?.name??staff.get(id)??null,email:then?.email??now?.email??null};
+  };
+  return events.map(e=>{
+    const actor=who(e.actor.replace(/^(recipient|copy|completion):/,""),e.created_at),about=who(other(e),e.created_at),file=[e.data?.documentId,e.data?.outputId,e.data?.id].find(id=>typeof id==="string");
+    return {...e,actor_name:actor.name,actor_email:actor.email,about:about.name,about_email:about.email,file:files.get(String(file).toLowerCase())??null};
+  });
 }
 async function activityPage(c:PoolClient,envelopeId:string,before:string|null=null) {
   // Resolve the cursor in PostgreSQL so the timestamp retains microsecond precision.
@@ -630,26 +640,36 @@ export async function submit(a:Access,input:unknown) {
 export async function decline(a:Access,reason:string) {z.string().trim().min(3).max(500).parse(reason);return signing(a,async(c,e,r)=>{
   await c.query("UPDATE recipients SET status='declined' WHERE id=$1",[r.id]);await c.query("UPDATE envelopes SET state='declined',reason=$2,version=version+1 WHERE id=$1",[e.id,reason]);await audit(c,e,{...a,userId:`recipient:${r.id}`},"declined",{reason});return {state:"declined"};
 });}
-export async function senderDocument(p:Principal,envelopeId:string,documentId:string,output=false) {return transaction(async c=>{
+/** What a file is wanted for: to look at in the app, or to take away. Whoever doesn't say takes it away. */
+export type FileUse="view"|"download";
+/** Opening and downloading are told apart. Somebody who opens the same file again within the hour, on the same device, is not noted twice; every download is.
+ * Entries from before this difference was made have no purpose: those of senders were either. */
+async function recordFile(c:PoolClient,e:Envelope,p:{userId?:string;ip?:string;ua?:string},of:"sender"|"copy"|"completion",use:FileUse,data:object) {
+  if(use==="download"){await audit(c,e,p,`${of}_downloaded`,{...data,purpose:"download"});return;}
+  const event=`${of}_opened`,again=await c.query(`SELECT 1 FROM audit_events WHERE envelope_id=$1 AND event=$2 AND actor=$3 AND data=$4
+    AND ip IS NOT DISTINCT FROM $5 AND ua IS NOT DISTINCT FROM $6 AND created_at>clock_timestamp()-interval '1 hour' LIMIT 1`,[e.id,event,p.userId??"recipient",JSON.stringify(data),p.ip??null,p.ua?.slice(0,512)??null]);
+  if(!again.rowCount)await audit(c,e,p,event,data);
+}
+export async function senderDocument(p:Principal,envelopeId:string,documentId:string,output=false,use:FileUse="download") {return transaction(async c=>{
   const e=await envelope(c,p,envelopeId);const d=(await c.query(output?"SELECT name,bytes,sha256,kind FROM outputs WHERE id=$1 AND envelope_id=$2":"SELECT name,original AS bytes,sha256,'original' AS kind FROM documents WHERE id=$1 AND envelope_id=$2",[id(documentId),e.id])).rows[0];
-  if(!d) fail(404,"NOT_FOUND","File not found.");if(hash(d.bytes)!==d.sha256) fail(500,"INTEGRITY_FAILED","Stored file hash verification failed.");await audit(c,e,p,"sender_downloaded",{documentId,sha256:d.sha256,kind:d.kind});return d;
+  if(!d) fail(404,"NOT_FOUND","File not found.");if(hash(d.bytes)!==d.sha256) fail(500,"INTEGRITY_FAILED","Stored file hash verification failed.");await recordFile(c,e,p,"sender",use,{documentId,sha256:d.sha256,kind:d.kind});return d;
 });}
 /** The documents the way signers get them: with the text the sender filled in, and without anybody’s answers. */
-async function sentDocuments(c:PoolClient,e:Envelope,reader:Principal|{userId:string;ip?:string;ua?:string},documentId?:string) {
+async function sentDocuments(c:PoolClient,e:Envelope,reader:Principal|{userId:string;ip?:string;ua?:string},documentId?:string,use:FileUse="download") {
   const own=e.fields.filter(bySender),values=Object.fromEntries(own.map(f=>[f.id,f.value!]));
-  const rows=(await c.query<{id:string;name:string;signing:Buffer;sha256:string}>("SELECT id,name,signing,sha256 FROM documents WHERE envelope_id=$1 AND ($2::uuid IS NULL OR id=$2) ORDER BY "+documentOrder,[e.id,documentId?id(documentId):null])).rows;
+  const rows=(await c.query<{id:string;name:string;signing:Buffer;sha256:string;geometry:Geometry[]}>("SELECT id,name,signing,sha256,geometry FROM documents WHERE envelope_id=$1 AND ($2::uuid IS NULL OR id=$2) ORDER BY "+documentOrder,[e.id,documentId?id(documentId):null])).rows;
   if(!rows.length)fail(404,"NOT_FOUND","File not found.");
   const files=[];
   for(const d of rows){
     if(hash(d.signing)!==d.sha256)fail(500,"INTEGRITY_FAILED","Stored file hash verification failed.");
     const fields=own.filter(f=>f.documentId===d.id),bytes=fields.length?await flatten(d.signing,fields,values):d.signing;
-    files.push({id:d.id,name:d.name,kind:"sent_pdf",bytes,sha256:hash(bytes),size:bytes.length});
+    files.push({id:d.id,name:d.name,kind:"sent_pdf",bytes,sha256:hash(bytes),size:bytes.length,geometry:d.geometry});
   }
-  if(documentId){const [d]=files;await audit(c,e,reader,"copy_downloaded",{documentId,sha256:d.sha256});return d;}
+  if(documentId){const [d]=files;await recordFile(c,e,reader,"copy",use,{documentId,sha256:d.sha256});return d;}
   const sender=(await c.query('SELECT name FROM "user" WHERE id=$1',[e.owner_id])).rows[0]?.name??null;
   return {title:e.title,sender,asSent:true,outputs:files.map(({bytes:_,...file})=>file)};
 }
-export async function completionView(a:Access,outputId?:string) {
+export async function completionView(a:Access,outputId?:string,use:FileUse="download") {
   const {digest,record}=await resolvePublicLink(a,async(c,digest)=>{
     const signer=(await c.query<{envelope_id:string}>(`SELECT r.envelope_id FROM completion_links l JOIN recipients r ON r.id=l.recipient_id
       WHERE l.token_hash=$1 AND l.expires_at>clock_timestamp()`,[digest])).rows[0];
@@ -672,7 +692,7 @@ export async function completionView(a:Access,outputId?:string) {
       fail(410,"COMPLETION_UNAVAILABLE","Completed files are unavailable.");
     }
     const actor=copy?`copy:${copy}`:"";
-    if(asSent)return sentDocuments(c,e,{...a,userId:actor},outputId);
+    if(asSent)return sentDocuments(c,e,{...a,userId:actor},outputId,use);
     let reader=actor;
     if(!copy){
       const r=(await c.query(`SELECT r.id,r.access_verifier,r.attempts,r.status FROM completion_links l
@@ -684,10 +704,11 @@ export async function completionView(a:Access,outputId?:string) {
       reader=`completion:${r.id}`;
     }
     if(!outputId){
-      const {rows}=await c.query(`SELECT id,name,kind,sha256,size,CASE WHEN kind='receipt' THEN bytes END AS bytes FROM outputs
+      // The size of the pages, so that the page can show the files it lists. The receipt has none.
+      const {rows}=await c.query(`SELECT id,name,kind,sha256,size,pages,(SELECT geometry FROM documents d WHERE d.id=outputs.document_id) AS geometry,CASE WHEN kind='receipt' THEN bytes END AS bytes FROM outputs
         WHERE envelope_id=$1 AND ($2=false OR kind='signed_pdf') ORDER BY ${outputOrder}`,[e.id,!!copy]);
-      const outputs=rows.flatMap(({bytes,...output})=>{
-        if(output.kind!=="receipt") return [output];
+      const outputs=rows.flatMap(({bytes,pages,geometry,...output})=>{
+        if(output.kind!=="receipt") return [{...output,geometry:geometry??Array.from({length:pages??0},()=>CERTIFICATE_PAGE)}];
         const receipt=signerReceipt({sha256:output.sha256,bytes},e.id);
         return receipt?[{...output,sha256:receipt.sha256,size:receipt.bytes.length}]:[];
       });
@@ -697,7 +718,7 @@ export async function completionView(a:Access,outputId?:string) {
       WHERE id=$1 AND envelope_id=$2 AND ($3=false OR kind='signed_pdf')`,[id(outputId),e.id,!!copy])).rows[0];
     if(!stored)fail(404,"NOT_FOUND","File not found.");
     const d=completionOutput(stored,e.id);
-    await audit(c,e,{...a,userId:reader},"completion_downloaded",{outputId,sha256:d.sha256});
+    await recordFile(c,e,{...a,userId:reader},"completion",use,{outputId,sha256:d.sha256});
     return d;
   });
   if(result instanceof AppError)throw result;

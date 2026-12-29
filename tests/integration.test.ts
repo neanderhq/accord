@@ -21,6 +21,7 @@ import { listPublications, managePublication, publicSigningPage, redeemSigningVe
 import { backupExport } from "../server/recovery";
 import { receiveWebhook } from "../server/webhook-receiver";
 import type { Principal, Access } from "../server/workflow";
+import { activityRow } from "../lib/activity-text";
 import { formatSecondUtc } from "../lib/dates";
 import { CONSENT_STATEMENT,CONSENT_TEXT,type Field } from "../lib/model";
 import type { ActivityPage, EnvelopeView } from "../lib/ui-types";
@@ -554,7 +555,7 @@ test("two PDFs / two recipients: sequential turn, codes, explicit consent, requi
  const links=await workflow.verificationLinks(f.owner,e.id,"complete"),token=links.links.find(l=>l.email===f.rs[0].email)!.path.split("/").at(-1)!;const completeAccess={...f.access[0],token,ip:"127.0.0.1"};
  const result=await workflow.completionView(completeAccess) as {outputs:{id:string;kind:string;sha256:string;size:number}[]};
  assert.equal(result.outputs.length,4);
- for(const entry of result.outputs)assert.deepEqual(Object.keys(entry).sort(),["id","kind","name","sha256","size"]);
+ for(const entry of result.outputs)assert.deepEqual(Object.keys(entry).sort(),[...(entry.kind==="receipt"?[]:["geometry"]),"id","kind","name","sha256","size"]);
  await denied(workflow.completionView(completeAccess,randomUUID()),"NOT_FOUND");await denied(workflow.signingView(completeAccess),"LINK_INVALID");
  const output=result.outputs.find(o=>o.kind==="receipt");assert.ok(output);
  const storedOutput=e.outputs.find(o=>o.kind==="receipt");assert.ok(storedOutput);
@@ -1699,6 +1700,50 @@ test("one PDF-only completion copy is issued, checked, revoked and renewed witho
   assert.equal((await workflow.getEnvelope(owner,e.id)).state,"completed");
 });
 
+type FileEvent={event:string;actor:string;data:Record<string,unknown>};
+const fileEvents=async(envelopeId:string)=>(await getPool().query<FileEvent>("SELECT event,actor,data FROM audit_events WHERE envelope_id=$1 AND event ~ '_(opened|downloaded)$' ORDER BY created_at,id",[envelopeId])).rows;
+test("opening a file and downloading it are two entries for a sender, and a request that doesn't say which is a download",async()=>{
+  const f1=await sent("parallel"),{owner,e}=f1,[first,second]=e.documents,cookie=await signIn(owner as typeof users[string]),marks=async()=>(await fileEvents(e.id)).map(one=>[one.event.replace("sender_",""),one.data.documentId===first.id?1:2,one.data.purpose??null]);
+  const get=async(query:string,file=first.id,device="Fictional browser")=>{const answer=await envelopeResource(new Request(`${origin}/api/envelopes/${e.id}/documents?file=${file}${query}`,{headers:{cookie,"user-agent":device}}),{params:Promise.resolve({id:e.id,action:"documents"})});assert.equal(answer.status,200);assert.equal(hash(Buffer.from(await answer.arrayBuffer())),answer.headers.get("x-content-sha256"));return answer.headers.get("content-disposition")!.split(";")[0];};
+  assert.equal(await get("&for=view"),"inline");assert.deepEqual(await marks(),[["opened",1,null]]);
+  // Only the exact word opens. Everything else counts as a download, and the browser saves it.
+  for(const query of ["","&for=","&for=download","&for=VIEW","&for=viewer","&for=view&for=download","&for=download&for=view"])assert.equal(await get(query),"attachment",query);
+  assert.deepEqual(await marks(),[["opened",1,null],...Array.from({length:7},()=>["downloaded",1,"download"])]);
+  // The same person, file and device within the hour is one entry. Another file, device or person is another one.
+  const count=async()=>(await marks()).length;for(let i=0;i<3;i++)await get("&for=view");assert.equal(await count(),8);
+  await get("&for=view",second.id);await get("&for=view",first.id,"Another fictional browser");await workflow.senderDocument(admin(),e.id,first.id,false,"view");assert.equal(await count(),11);
+  await workflow.senderDocument(admin(),e.id,first.id);assert.deepEqual((await marks()).at(-1),["downloaded",1,"download"],"a call that doesn't say is a download");
+  const third=await sent("parallel"),since=(minutes:number,documentId:string)=>getPool().query("INSERT INTO audit_events(company_id,envelope_id,actor,event,ip,ua,data,created_at) VALUES($1,$2,$3,'sender_opened',$4,$5,$6,now()-make_interval(mins=>$7))",[owner.companyId,third.e.id,owner.userId,owner.ip,owner.ua,JSON.stringify({documentId,sha256:third.e.documents.find(one=>one.id===documentId)!.sha256,kind:"original"}),minutes]);
+  for(const [minutes,at] of [[59,0],[61,1]])await since(minutes,third.e.documents[at].id);for(const one of third.e.documents)await workflow.senderDocument(third.owner,third.e.id,one.id,false,"view");
+  assert.deepEqual((await fileEvents(third.e.id)).map(one=>one.data.documentId),[third.e.documents[1].id,third.e.documents[0].id,third.e.documents[1].id],"an hour later it is a new entry");
+});
+test("signed files and copies: opening and downloading are two entries for the people who get them",async()=>{
+  const fixture=await makeDraft("parallel"),{owner,rs}=fixture,[copy]=[copyPerson("copied@client.test","sent","Rui Costa")],e=await saveCopies(owner,fixture.e,[copy]);
+  await workflow.sendEnvelope(owner,e.id,{version:e.version,confirmed:true,expiresInDays:7});
+  const read=async(token:string,file:string|undefined,query="")=>{const answer=await completionRoute(new Request(`${origin}/api/complete/${token}${file?`?file=${file}${query}`:""}`,{headers:{"user-agent":"Fictional browser"}}),{params:Promise.resolve({token})});assert.equal(answer.status,200);return answer;};
+  const how=async(token:string,file:string,query="")=>(await read(token,file,query)).headers.get("content-disposition")!.split(";")[0],mine=async(who:string)=>(await fileEvents(e.id)).filter(one=>one.actor===who).map(one=>[one.event,one.data.purpose??null]);
+  const early=(await copyPersonLink(owner,e.id,copy.id)).url.split("/complete/")[1],before=await (await read(early,undefined)).json() as {outputs:{id:string;geometry:unknown[]}[]};
+  assert.ok(before.outputs.every(one=>one.geometry.length===1));
+  assert.equal(await how(early,before.outputs[0].id,"&for=view"),"inline");assert.equal(await how(early,before.outputs[0].id,"&for=view"),"inline");assert.equal(await how(early,before.outputs[0].id),"attachment");
+  const copied=(await fileEvents(e.id)).map(one=>[one.event,one.data.purpose??null]);assert.deepEqual(copied,[["copy_opened",null],["copy_downloaded","download"]]);
+  const links=await workflow.verificationLinks(owner,e.id);for(const r of rs){const access={token:links.links.find(link=>link.email===r.email)!.path.split("/").at(-1)!};for(const d of e.documents)await workflow.signingDocument(access,d.id);await workflow.consent(access);await workflow.submit(access,payload(fixture,r.id));}
+  const done=await workflow.getEnvelope(owner,e.id),token=(await workflow.verificationLinks(owner,e.id,"complete")).links.find(link=>link.email===rs[0].email)!.path.split("/").at(-1)!,view=await (await read(token,undefined)).json() as {outputs:{id:string;kind:string;geometry?:{width:number}[]}[]};
+  assert.deepEqual(view.outputs.map(one=>[one.kind,one.geometry?.length??0]).sort(),[["certificate",1],["receipt",0],["signed_pdf",1],["signed_pdf",1]]);
+  const signed=view.outputs.find(one=>one.kind==="signed_pdf")!.id,signer=`completion:${rs[0].id}`;
+  assert.equal(await how(token,signed,"&for=view"),"inline");assert.equal(await how(token,signed),"attachment");assert.deepEqual(await mine(signer),[["completion_opened",null],["completion_downloaded","download"]]);
+  await workflow.senderDocument(owner,e.id,signed,true,"view");await workflow.senderDocument(owner,e.id,signed,true);
+  // The activity names the file and the person. Outside people have their address with them, colleagues don't.
+  const events=(await workflow.getEnvelopeActivity(owner,e.id,null)).events,last=(event:string)=>{const one=events.find(entry=>entry.event===event)!;return [one.actor_name,one.actor_email,one.file];},name=done.outputs.find(one=>one.id===signed)!.name;
+  assert.deepEqual(last("completion_opened"),["Avery Morgan",rs[0].email,name]);assert.deepEqual(last("copy_opened"),["Rui Costa","copied@client.test",e.documents.find(one=>one.id===before.outputs[0].id)!.name]);
+  assert.deepEqual(last("sender_opened"),["Synthetic sender",null,name]);assert.ok(!JSON.stringify(events).includes("@qa.test"),"a colleague's address is in the activity");
+  // The signers' own receipt still says nothing about what the sender did.
+  const receipt=await (await read(token,view.outputs.find(one=>one.kind==="receipt")!.id)).text();assert.doesNotMatch(receipt,/sender_(opened|downloaded)/);
+});
+test("an entry from before opening and downloading were told apart stays as it is",async()=>{
+  const {owner,e}=await makeDraft("parallel"),data={documentId:e.documents[0].id,sha256:e.documents[0].sha256,kind:"original"};
+  await transaction(c=>workflow.audit(c,{company_id:owner.companyId,id:e.id},owner,"sender_downloaded",data));
+  const entry=(await workflow.getEnvelopeActivity(owner,e.id,null)).events.find(one=>one.event==="sender_downloaded")!;assert.deepEqual(entry.data,data);assert.equal(entry.file,e.documents[0].name);assert.equal(activityRow(entry as unknown as Parameters<typeof activityRow>[0]).what,"Opened or downloaded a file");
+});
 test("people who only get a copy get it when it is sent, when everyone has signed, or both times",async()=>{
   const fixture=await makeDraft("sequential"),{owner,rs}=fixture,people=[copyPerson("sent@client.test","sent","Rui Costa"),copyPerson("signed@client.test"),copyPerson("both@client.test","both")],[early,late,both]=people;
   const own:Field={...fixture.fields.find(one=>one.type==="signature")!,id:randomUUID(),type:"text",x:60,y:40,width:160,height:24,value:"$5,000"};

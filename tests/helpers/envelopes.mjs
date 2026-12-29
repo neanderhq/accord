@@ -26,7 +26,7 @@ export {page as paperPage};
 export const fits=async(page,where)=>assert.deepEqual(await page.evaluate(()=>{
  const wrong=[],top=[...document.querySelectorAll("[role=dialog],[role=alertdialog]")].at(-1)??document.body;
  for(const el of top.querySelectorAll("*")){
-  const box=el.getBoundingClientRect(),css=getComputedStyle(el);if(box.width<2||box.height<2||css.visibility==="hidden"||el.closest(".sr-only,svg,.place-layer,canvas"))continue;
+  const box=el.getBoundingClientRect(),css=getComputedStyle(el);if(box.width<2||box.height<2||css.visibility==="hidden"||el.closest(".sr-only,svg,.place-layer,canvas")||el.closest("thead")?.getBoundingClientRect().width<2)continue;
   const scroller=el.parentElement.closest(".place-jump,.place-people");if(!scroller&&(box.right>innerWidth+1||box.left<-1))wrong.push(`${el.tagName}.${String(el.className).split(" ").slice(-2).join(" ")} leaves the window`);
   const card=el.parentElement.closest("li,button,section,dd,h2,p,[data-slot=card]")?.getBoundingClientRect();if(card&&box.right>card.right+1&&!scroller)wrong.push(`${el.tagName}.${String(el.className).split(" ").slice(-2).join(" ")} leaves its card`);
   const says=[...el.childNodes].some(node=>node.nodeType===3&&node.textContent.trim());
@@ -39,6 +39,20 @@ export const fits=async(page,where)=>assert.deepEqual(await page.evaluate(()=>{
  }
  return [...new Set(wrong)];
 }),[],where);
+
+/** A press on the eye, the padding, the size line or the picture opens the document, and nothing else does. Closing gives the focus back to the one control. */
+export async function opensAnywhere(page,card,name,title=name){
+ const window=page.getByRole("dialog",{name:title,exact:true}),open=card.getByRole("button",{name:`View ${name}`,exact:true});
+ assert.equal(await card.getByRole("button",{name:/^(View|Move|Open) /}).count(),1,"more than one control for the same document");assert.equal(await card.locator("button button,button [role=button]").count(),0,"a button in a button");
+ await card.scrollIntoViewIfNeeded();
+ for(const spot of ["eye","padding","size line","middle"]){
+  const box=await card.boundingBox(),inside=async what=>{const {x,y,width,height}=await what.boundingBox();return [x+width/2,y+height/2];};
+  const at=spot==="eye"?await inside(card.locator(".lucide-eye")):spot==="size line"?await inside(card.locator("small")):spot==="padding"?[box.x+4,box.y+box.height-5]:[box.x+box.width/2,box.y+box.height/2];
+  await page.mouse.click(...at);await window.waitFor({timeout:3000}).catch(()=>{throw new Error(`a press on the ${spot} of ${name} does not open it`);});
+  await page.keyboard.press("Escape");await window.waitFor({state:"detached"});await wait(()=>open.evaluate(node=>node===document.activeElement),`${spot}: the focus does not come back`);
+  assert.equal(await page.evaluate(([x,y])=>getComputedStyle(document.elementFromPoint(x,y)).cursor,at),"pointer",`${spot}: no hand`);
+ }
+}
 
 /** `only` runs the checks with these words in their name. `part` "1/2" runs every second one, so that parts can run at the same time. */
 export async function envelopeChecks(origin,{only,part:share="1/1"}={}){

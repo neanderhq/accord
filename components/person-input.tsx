@@ -1,5 +1,5 @@
 "use client";
-import { useEffect,useEffectEvent,useId,useRef,useState,type ComponentProps } from "react";
+import { useEffectEvent,useId,useLayoutEffect,useRef,useState,type ComponentProps } from "react";
 import { api } from "./app-kit";
 import { Input } from "./ui/input";
 
@@ -23,9 +23,9 @@ export function PersonInput({contacts,taken,value,onType,onPick,onFocus,...props
   const [open,setOpen]=useState(false),[at,setAt]=useState(-1),list=useId(),found=open?matchContacts(contacts,value,taken):[],shown=found.length>0;
   const show=(next:boolean)=>{setOpen(next);setAt(-1);};
   const pick=(contact:Contact)=>{show(false);onPick(contact);};
-  // Escape closes the list first, and the drawer only the next time.
+  // Escape closes the list first, and the drawer only the next time. A layout effect, so that it listens from the moment the list is drawn.
   const escape=useEffectEvent((event:KeyboardEvent)=>{if(event.key!=="Escape")return;event.preventDefault();event.stopImmediatePropagation();show(false);});
-  useEffect(()=>{if(!shown)return;const listen=(event:KeyboardEvent)=>escape(event);window.addEventListener("keydown",listen,true);return()=>window.removeEventListener("keydown",listen,true);},[shown]);
+  useLayoutEffect(()=>{if(!shown)return;const listen=(event:KeyboardEvent)=>escape(event);window.addEventListener("keydown",listen,true);return()=>window.removeEventListener("keydown",listen,true);},[shown]);
   return <div className="suggest">
     <Input {...props} role="combobox" aria-autocomplete="list" aria-expanded={shown} aria-controls={shown?list:undefined} aria-activedescendant={at>=0&&found[at]?`${list}-${at}`:undefined} autoComplete="off" value={value}
       onFocus={onFocus} onBlur={()=>show(false)} onChange={event=>{onType(event.target.value);setOpen(!!event.target.value.trim());setAt(-1);}}

@@ -192,14 +192,14 @@ async function captureGallery(origin: string) {
 
     await open(completionPath);
     await page.getByRole("heading", { name: completionTitle }).waitFor();
-    await page.getByText("Equipment checkout-signed.pdf", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "View Equipment checkout-signed.pdf" }).waitFor();
     const [download] = await Promise.all([
       page.waitForEvent("download"),
-      page.getByRole("button", { name: "Verify bytes & download" }).click(),
+      page.getByRole("button", { name: "Download Equipment checkout-signed.pdf" }).click(),
     ]);
     assert.equal(download.suggestedFilename(), "Equipment checkout-signed.pdf");
     assert.equal(await download.failure(), null);
-    const verifiedDownload = page.getByText("Downloaded bytes match this SHA-256 digest.");
+    const verifiedDownload = page.getByText("Checked and saved");
     await verifiedDownload.waitFor();
     await capture("completion-copy", verifiedDownload);
 

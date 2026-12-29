@@ -1,6 +1,6 @@
 // Settings and team: templates, contacts, branding, email, the delivery log and signing links. All answers are made up. Run it against a running local copy.
 import assert from "node:assert/strict";
-import { browserChecks,choice } from "./helpers/browser-checks.mjs";
+import { browserChecks,choice,gate } from "./helpers/browser-checks.mjs";
 import { fits } from "./helpers/envelopes.mjs";
 
 const origin=process.env.ACCORD_SETTINGS_ORIGIN||"http://127.0.0.1:56327",{check:run,finish}=await browserChecks(origin,choice(process.argv[2]));
@@ -118,6 +118,11 @@ await check("team: only people with access are counted, and a change is answered
 });
 await check("somebody who was removed is told so, and not shown a setup page",async f=>{
   const {page,set}=f;f.state.status=403;await page.goto(`${origin}/envelopes`);await page.getByRole("heading",{name:"You no longer have access"}).waitFor();assert.doesNotMatch(await page.locator("body").innerText(),/database|PostgreSQL/i);for(const name of ["Sign out","Check again"])await page.getByRole("button",{name}).waitFor();void set;
+});
+await check("sign in: a new workspace’s first step doesn’t replace a form somebody already types in",async f=>{
+  const {page}=f,hold=gate();f.state.status=401;await page.route("**/api/setup",async route=>{await hold.promise;await route.fulfill({contentType:"application/json",body:JSON.stringify({firstCompany:true})});});
+  await page.goto(`${origin}/login`);const email=page.getByLabel("Email address",{exact:true});await email.pressSequentially("avery");const answered=page.waitForResponse("**/api/setup");hold.release();await answered;await page.waitForTimeout(200);await email.pressSequentially("@client.test");
+  assert.equal(await page.getByRole("heading",{name:"Welcome back"}).count(),1,"the form was replaced");assert.equal(await page.getByLabel("Password",{exact:true}).count(),1);assert.equal(await email.inputValue(),"avery@client.test");
 });
 await check("the first visitor of an empty app sets up a company, and everybody else signs in",async f=>{
   const {page}=f;f.state.status=401;await page.goto(`${origin}/login`);await page.getByRole("heading",{name:"Welcome back"}).waitFor();f.state.firstCompany=true;await page.reload();await page.getByRole("heading",{name:"Set up your company"}).waitFor();

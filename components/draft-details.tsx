@@ -1,7 +1,7 @@
 "use client";
 import { useRef,useState,type CSSProperties,type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { ChevronDown,CircleAlert,Eye,GripVertical,LoaderCircle,Lock,LockOpen,Plus,Trash2,Upload,UserRound,X } from "lucide-react";
+import { ChevronDown,CircleAlert,GripVertical,LoaderCircle,Lock,LockOpen,Plus,Upload,UserRound,X } from "lucide-react";
 import { personColor } from "@/lib/avatar";
 import { addPerson,copyTimeNames,newCopy,personLabel,REMINDER_DAYS,reminderDays } from "@/lib/envelope-wizard";
 import { copyTimes,DOCX_NOTICE,fromDocx,MAX_COPIES,MAX_NOTE,MAX_SUBJECT,pdfNotice,usualSubject,type CopyTime } from "@/lib/model";
@@ -10,7 +10,9 @@ import type { CopyPerson,DocumentView,EnvelopeView,RecipientView } from "@/lib/u
 import type { UploadResult } from "@/lib/uploads";
 import { counted } from "@/lib/utils";
 import { Choice } from "./app-kit";
-import { PersonInput,useContacts } from "./person-input";
+import { DocumentCard,fileSize } from "./document-card";
+import { useContacts } from "./person-input";
+import { PersonRow } from "./person-row";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import { Input } from "./ui/input";
@@ -23,11 +25,6 @@ export function PersonDot({person,index,ordered}:{person:{name:string};index:num
   const {background,foreground}=personColor(index);
   return <span className="avatar avatar-small" style={{"--tint":background,"--ink":foreground} as CSSProperties} aria-hidden="true">{ordered?index+1:person.name.trim()?personInitials(person.name):<UserRound size={14}/>}</span>;
 }
-/** Something small to recognize a file by. It never opens the file. */
-export function MiniPage() {
-  return <span className="file-thumb" aria-hidden="true"><svg width="50" height="62" viewBox="0 0 58 72" fill="none"><rect x=".5" y=".5" width="57" height="71" rx="2" fill="#fff" stroke="#d4d4d4"/><path d="M8 11h22" stroke="#404040" strokeWidth="3"/><path d="M8 20h42M8 27h42M8 34h38M8 41h42M8 48h40M8 55h42M8 62h24" stroke="#d4d4d4" strokeWidth="2"/></svg></span>;
-}
-export const fileSize=(bytes:number)=>bytes>=1024*1024?`${(bytes/1024/1024).toFixed(1)} MB`:`${Math.ceil(bytes/1024)} KB`;
 /** Moves on within the press itself, so nothing typed right after it lands elsewhere and a phone opens its keyboard. */
 function focusAfter(change:()=>void,id:string) {flushSync(change);document.getElementById(id)?.focus();}
 const uploadStates={waiting:"Waiting…",uploading:"Uploading…",added:"Added",refused:"Not added.",unconfirmed:"Not confirmed. It may have been added all the same.","not-tried":"Not added yet. Choose it again."};
@@ -61,11 +58,8 @@ export function DraftDetails({draft,mine,problems,busy,uploads,fileProblems,emai
       {!shown?<div className="file-drop" data-problem={problems["choose-files"]?"":undefined} onClick={event=>{if(!(event.target as Element).closest("button")&&!busy)choose();}}>
         <Upload aria-hidden="true"/><strong>Drop your files here</strong><p>PDF or Word, up to 8 MB each</p>{add("Choose files")}
       </div>:<ul className="file-tiles" data-sort-list="">
-        {documents.map(file=><li key={file.id} data-sort={file.id}>
-          {documents.length>1?<button type="button" className="file-grip" disabled={busy} aria-label={`Move ${file.name}. Use the arrow keys.`} {...files.grip(file.id)}><MiniPage/><GripVertical aria-hidden="true"/></button>:<MiniPage/>}
-          <b title={file.name}>{file.name}</b><small>{counted(file.geometry.length,"page")} · {fileSize(file.size)}</small>
-          <div className="file-buttons"><Button type="button" variant="outline" size="icon" aria-label={`View ${file.name}`} title="View" onClick={()=>onView(file)}><Eye/></Button><Button type="button" variant="outline" size="icon" disabled={busy} aria-label={`Remove ${file.name}`} title="Remove" onClick={()=>onRemoveFile(file)}><X/></Button></div>
-        </li>)}
+        {documents.map(file=><DocumentCard key={file.id} name={file.name} facts={<small>{counted(file.geometry.length,"page")} · {fileSize(file.size)}</small>} sort={file.id} grip={documents.length>1&&!busy?files.grip(file.id):undefined} onView={file.geometry.length?()=>onView(file):undefined}>
+          <Button type="button" variant="outline" size="icon" disabled={busy} aria-label={`Remove ${file.name}`} title="Remove" onClick={()=>onRemoveFile(file)}><X/></Button></DocumentCard>)}
         {uploads.map((file,index)=>{const waiting=file.state==="waiting"||file.state==="uploading";return <li key={`upload-${index}`} data-state={file.state}>
           <span className="file-thumb" aria-hidden="true">{waiting?<LoaderCircle className={file.state==="uploading"?"animate-spin":undefined}/>:<CircleAlert/>}</span>
           <b title={file.name}>{file.name}</b><small>{waiting?uploadStates[file.state]:file.state==="unconfirmed"?"Not confirmed":"Not added"}</small>
@@ -79,43 +73,37 @@ export function DraftDetails({draft,mine,problems,busy,uploads,fileProblems,emai
       {documents.map(file=>pdfNotice(file.converter)&&<p key={file.id} className="draft-help"><b>{file.name}:</b> {pdfNotice(file.converter)}</p>)}
       {documents.some(fromDocx)&&<details className="draft-more"><summary><ChevronDown aria-hidden="true"/>What changes when Word files are converted</summary><p className="draft-help">{DOCX_NOTICE}</p></details>}
     </section>
-    <section aria-labelledby="draft-people"><h2 id="draft-people">Who needs to sign?</h2>
-      <ul className="people-rows" data-sort-list="">{recipients.map((person,index)=>{
+    <section aria-labelledby="draft-people">
+      <div className="people-head"><h2 id="draft-people">Who needs to sign?</h2><Button type="button" id="add-person" variant="link" className="add-person" disabled={recipients.length>=10} onClick={()=>{const next=addPerson(draft);focusAfter(()=>onChange({recipients:next}),`name-${next.at(-1)!.id}`);}} {...problem("add-person")}><Plus/>Add another person</Button></div>
+      {said("add-person")}
+      {recipients.length>0&&<ul className="people-rows" data-sort-list="">{recipients.map((person,index)=>{
         const name=personLabel(person,index),typed=typeof person.accessCode==="string",kept=!!person.has_access_code&&person.accessCode===undefined;
         return <li key={person.id} role="group" aria-label={name} data-sort={person.id}>
-          <div className="person-row" data-ordered={ordered||undefined}>
-            {ordered&&<button type="button" className="person-grip" aria-label={`Move ${name}, signs as number ${index+1}. Use the arrow keys.`} {...people.grip(person.id)}><GripVertical aria-hidden="true"/></button>}
-            {ordered&&<PersonDot person={person} index={index} ordered/>}
-            <div><PersonInput {...suggest(person.email)} id={`name-${person.id}`} aria-label="Name" placeholder="Full name" maxLength={100} value={person.name} onType={name=>patch(person.id,{name})} onPick={({name,email})=>patch(person.id,{name,email})} {...problem(`name-${person.id}`)}/>{said(`name-${person.id}`)}</div>
-            <div className="person-email"><PersonInput {...suggest(person.email)} id={`email-${person.id}`} aria-label="Email" type="email" placeholder="Email" maxLength={200} value={person.email} onType={email=>patch(person.id,{email})} onPick={({name,email})=>patch(person.id,{name,email})} {...problem(`email-${person.id}`)}/>{said(`email-${person.id}`)}</div>
-            <div className="person-buttons">
-              {typed||kept?<Button type="button" variant="ghost" size="icon" data-locked="" aria-label={`Remove the access code for ${name}`} title="Remove the access code" onClick={()=>patch(person.id,{accessCode:person.has_access_code?null:undefined})}><Lock/></Button>
-                :<Button type="button" variant="ghost" size="icon" aria-label={`Protect with an access code for ${name}`} title="Protect with an access code" onClick={()=>focusAfter(()=>patch(person.id,{accessCode:""}),`code-${person.id}`)}><LockOpen/></Button>}
-              {recipients.length>1&&<Button type="button" variant="ghost" size="icon" aria-label={`Remove ${name}`} title="Remove" onClick={()=>onRemovePerson(person,index)}><Trash2/></Button>}
-            </div>
-          </div>
-          {(typed||kept)&&<div className="person-code">
-            {typed?<Label htmlFor={`code-${person.id}`}>Access code</Label>:<p>Protected with an access code</p>}
-            <div>{typed?<Input id={`code-${person.id}`} autoComplete="off" spellCheck={false} maxLength={64} placeholder="6 characters or more" value={person.accessCode??""} onChange={event=>patch(person.id,{accessCode:event.target.value})} {...problem(`code-${person.id}`)}/>
-              :<Button type="button" variant="outline" aria-label={`Change the access code for ${name}`} onClick={()=>{focusAfter(()=>patch(person.id,{accessCode:""}),`code-${person.id}`);}}>Change</Button>}</div>
-            {said(`code-${person.id}`)}
-            {typed&&<p className="draft-help">Tell {name} this code yourself, for example by phone.</p>}
-          </div>}
-        </li>;})}</ul>
-      <Button type="button" variant="link" className="add-person" disabled={recipients.length>=10} onClick={()=>{const next=addPerson(draft);focusAfter(()=>onChange({recipients:next}),`name-${next.at(-1)!.id}`);}}><Plus/>Add another person</Button>
+          <PersonRow id={field=>`${field}-${person.id}`} person={person} suggest={suggest(person.email)} problem={problem} said={said} onChange={change=>patch(person.id,change)}
+            lead={ordered&&<><button type="button" className="person-grip" aria-label={`Move ${name}, signs as number ${index+1}. Use the arrow keys.`} {...people.grip(person.id)}><GripVertical aria-hidden="true"/></button><PersonDot person={person} index={index} ordered/></>}
+            lock={typed||kept?<Button type="button" variant="ghost" size="icon" data-locked="" aria-label={`Remove the access code for ${name}`} title="Remove the access code" onClick={()=>patch(person.id,{accessCode:person.has_access_code?null:undefined})}><Lock/></Button>
+              :<Button type="button" variant="ghost" size="icon" aria-label={`Protect with an access code for ${name}`} title="Protect with an access code" onClick={()=>focusAfter(()=>patch(person.id,{accessCode:""}),`code-${person.id}`)}><LockOpen/></Button>}
+            remove={{label:`Remove ${name}`,onClick:()=>onRemovePerson(person,index)}}>
+            {(typed||kept)&&<>
+              <div>{typed?<Label htmlFor={`code-${person.id}`}>Access code</Label>:<p>Protected with an access code</p>}
+                {typed?<Input id={`code-${person.id}`} autoComplete="off" spellCheck={false} maxLength={64} placeholder="6 characters or more" value={person.accessCode??""} onChange={event=>patch(person.id,{accessCode:event.target.value})} {...problem(`code-${person.id}`)}/>
+                :<Button type="button" variant="outline" aria-label={`Change the access code for ${name}`} onClick={()=>{focusAfter(()=>patch(person.id,{accessCode:""}),`code-${person.id}`);}}>Change</Button>}</div>
+              {said(`code-${person.id}`)}
+              {typed&&<p className="draft-help">Tell {name} this code yourself, for example by phone.</p>}
+            </>}
+          </PersonRow>
+        </li>;})}</ul>}
       {recipients.length>1&&<div className="draft-order"><Checkbox id="signing-order" checked={ordered} aria-describedby="signing-order-help" onCheckedChange={checked=>onChange({routing:checked===true?"sequential":"parallel"})}/><div><Label htmlFor="signing-order">They sign one after another, in this order</Label><p id="signing-order-help" className="draft-help">{ordered?"Each person is asked when the one before has signed. Drag people to change the order.":"Everyone is asked at the same time."}</p></div></div>}
-      {!copies.length&&<Button type="button" id="add-copy" variant="link" className="add-person" onClick={addCopy}><Plus/>Add someone who only gets a copy</Button>}
     </section>
-    {copies.length>0&&<section aria-labelledby="draft-copies"><h2 id="draft-copies">Who only gets a copy?</h2>
-      <ul className="people-rows">{copies.map((copy,index)=>{const name=copy.name.trim()||copy.email.trim()||`Copy ${index+1}`;return <li key={copy.id} role="group" aria-label={`Copy for ${name}`}><div className="person-row copy-row">
-        <div><PersonInput {...suggest(copy.email)} id={`copy-name-${copy.id}`} aria-label="Name" placeholder="Name (optional)" maxLength={100} value={copy.name} onType={name=>patchCopy(copy.id,{name})} onPick={({name,email})=>patchCopy(copy.id,{name,email})}/></div>
-        <div className="person-email"><PersonInput {...suggest(copy.email)} id={`copy-email-${copy.id}`} aria-label="Email" type="email" placeholder="Email" maxLength={200} value={copy.email} onType={email=>patchCopy(copy.id,{email})} onPick={({name,email})=>patchCopy(copy.id,{name,email})} {...problem(`copy-email-${copy.id}`)}/>{said(`copy-email-${copy.id}`)}</div>
-        <div className="copy-time"><Choice label={`When ${name} gets it`} value={copy.gets} onChange={value=>patchCopy(copy.id,{gets:value as CopyTime})} options={copyTimes.map(value=>({value,label:copyTimeNames[value]}))}/></div>
-        <div className="person-buttons"><Button type="button" variant="ghost" size="icon" aria-label={`Remove ${name}`} title="Remove" onClick={()=>removeCopy(copy,index)}><Trash2/></Button></div>
-      </div></li>;})}</ul>
-      <Button type="button" variant="link" className="add-person" disabled={copies.length>=MAX_COPIES} onClick={addCopy}><Plus/>Add another copy</Button>
-      <p className="draft-help">They get the documents by email and can’t sign or change anything.{emailOff&&" Email is switched off in this workspace, so you pass on their link yourself after sending."}</p>
-    </section>}
+    <section className="copy-people" aria-labelledby="draft-copies">
+      <div className="people-head"><h2 id="draft-copies">Who only gets a copy?</h2><Button type="button" id="add-copy" variant="link" className="add-person" disabled={copies.length>=MAX_COPIES} onClick={addCopy}><Plus/><span>Add another person<span className="sr-only"> who only gets a copy</span></span></Button></div>
+      {copies.length>0&&<><ul className="people-rows">{copies.map((copy,index)=>{const name=copy.name.trim()||copy.email.trim()||`Copy ${index+1}`;return <li key={copy.id} role="group" aria-label={`Copy for ${name}`}>
+        <PersonRow id={field=>`copy-${field}-${copy.id}`} person={copy} placeholder="Name (optional)" suggest={suggest(copy.email)} problem={problem} said={said} onChange={change=>patchCopy(copy.id,change)} remove={{label:`Remove ${name}`,onClick:()=>removeCopy(copy,index)}}>
+          <div><p>Gets it</p><Choice label={`When ${name} gets it`} value={copy.gets} onChange={value=>patchCopy(copy.id,{gets:value as CopyTime})} options={copyTimes.map(value=>({value,label:copyTimeNames[value]}))}/></div>
+        </PersonRow>
+      </li>;})}</ul>
+      <p className="draft-help">They get the documents by email and can’t sign or change anything.{emailOff&&" Email is switched off in this workspace, so you pass on their link yourself after sending."}</p></>}
+    </section>
     <section aria-labelledby="draft-message"><h2 id="draft-message">Message</h2>
       <div className="draft-field"><Label htmlFor="envelope-title">Envelope name</Label><Input id="envelope-title" maxLength={160} placeholder="Filled in from your first file" value={draft.title} onChange={event=>onTitle(event.target.value)} {...problem("envelope-title")}/>{said("envelope-title")}<p className="draft-help">People see this name in their email and when they sign.</p></div>
       <div className="draft-field"><Label htmlFor="envelope-subject">Email subject <span>(optional)</span></Label><Input id="envelope-subject" autoComplete="off" maxLength={MAX_SUBJECT} placeholder={usualSubject(draft.title.trim()||"your envelope name")} value={draft.subject??""} onChange={event=>onChange({subject:event.target.value})}/><p className="draft-help">Replies to the email go to {mine?"you":"the envelope’s owner"}.</p></div>

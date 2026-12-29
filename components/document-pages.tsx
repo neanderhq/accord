@@ -22,6 +22,8 @@ function useNear(target:{current:HTMLElement|null},margin:string,enabled=true){
  return near;
 }
 // Reads a document only when it comes near, so the record of opened documents stays true.
+/** The address of a file that is only looked at. Without this the server takes it for a download. */
+export const toLookAt=(url:string)=>`${url}&for=view`;
 function useDocument(url:string,code:string|undefined,near:boolean){
  const [file,setFile]=useState<PDFDocumentProxy|null>(null),[error,setError]=useState<Error|null>(null),[attempt,setAttempt]=useState(0),[wanted,setWanted]=useState(false);
  if(near&&!wanted)setWanted(true);

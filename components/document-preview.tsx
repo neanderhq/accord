@@ -25,13 +25,13 @@ function PreviewPages({children}:{children:ReactNode}) {
   return <><div ref={pages} className="document-preview-pages" tabIndex={0} role="region" aria-label="Pages" style={{"--zoom":zoom.zoom/100} as CSSProperties}>{children}</div><ZoomControl {...zoom}/></>;
 }
 /** One document in a large window, with all its pages under each other. It is open while there is a `file`. `name` and `choice` are for a file with a signed version. */
-export function DocumentPreview({file,url,name,choice,onClose,onConfirmationPresence,children}:{file:DocumentView|null;url:(file:DocumentView)=>string;name?:string;choice?:ReactNode;onClose:()=>void;onConfirmationPresence?:ConfirmationPresence;children?:(file:DocumentView,page:number)=>ReactNode}) {
+export function DocumentPreview({file,url,code,name,choice,onClose,onConfirmationPresence,children}:{file:DocumentView|null;url:(file:DocumentView)=>string;code?:string;name?:string;choice?:ReactNode;onClose:()=>void;onConfirmationPresence?:ConfirmationPresence;children?:(file:DocumentView,page:number)=>ReactNode}) {
   // The last one stays while the window closes.
   const last=useRef(file),opener=useRef<HTMLElement|null>(null);
   if(file)last.current=file;
   const release=useConfirmationPresence(!!file,false,open=>{if(!open)onClose();},onConfirmationPresence),shown=file??last.current,title=name??shown?.name;
   return <Dialog open={!!file} onOpenChange={open=>{if(!open)onClose();}}>{shown&&<DialogContent className="document-preview" onOpenAutoFocus={event=>{opener.current=document.activeElement as HTMLElement;event.preventDefault();(event.currentTarget as HTMLElement).querySelector<HTMLElement>(".document-preview-pages")?.focus();}} onCloseAutoFocus={event=>{event.preventDefault();if(release()&&opener.current?.isConnected)opener.current.focus({preventScroll:true});}}>
     <DialogHeader><DialogTitle title={title}>{title}</DialogTitle><DialogDescription>{counted(shown.geometry.length,"page")}</DialogDescription>{choice}</DialogHeader>
-    <PreviewPages key={shown.id}><DocumentPages key={url(shown)} id={`preview-${shown.id}`} name={title!} url={url(shown)} geometry={shown.geometry}>{page=>children?.(shown,page)}</DocumentPages></PreviewPages>
+    <PreviewPages key={shown.id}><DocumentPages key={url(shown)} id={`preview-${shown.id}`} name={title!} url={url(shown)} code={code} geometry={shown.geometry}>{page=>children?.(shown,page)}</DocumentPages></PreviewPages>
   </DialogContent>}</Dialog>;
 }

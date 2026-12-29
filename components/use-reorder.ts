@@ -23,7 +23,13 @@ function settle(list:Element,change:()=>void,lifted?:string){
  }
 }
 
-/** Sorting by a grip: drag it, or use the arrow keys on it. The list carries data-sort-list, its items data-sort={id}, grips the returned props.
+/** A press that dragged something opens nothing when it ends, also not after Escape. */
+function noClick(){
+ const swallow=(event:Event)=>{event.preventDefault();event.stopPropagation();},released=()=>{window.removeEventListener("pointerup",released,true);window.removeEventListener("pointercancel",released,true);setTimeout(()=>window.removeEventListener("click",swallow,true),60);};
+ window.addEventListener("click",swallow,true);window.addEventListener("pointerup",released,true);window.addEventListener("pointercancel",released,true);
+}
+
+/** Sorting by a grip: drag it, or use the arrow keys on it. A grip may also be a button: a press that doesn’t move is its click. The list carries data-sort-list, its items data-sort={id}, grips the returned props.
  * While an item is dragged the others make room and a slot shows where it lands. The order changes when it is let go. */
 export function useReorder(ids:string[],onOrder:(ids:string[])=>void,say:(id:string,place:number)=>void){
  const latest=useRef({ids,onOrder}),stop=useRef<(()=>void)|null>(null);
@@ -47,6 +53,8 @@ export function useReorder(ids:string[],onOrder:(ids:string[])=>void,say:(id:str
   onPointerDown(event:PointerEvent<HTMLElement>){
    const list=event.currentTarget.closest<HTMLElement>("[data-sort-list]"),own=event.currentTarget.closest<HTMLElement>("[data-sort]");
    if(event.button!==0||!event.isPrimary||!list||!own||stop.current)return;
+   // Where a finger scrolls the page it drags nothing.
+   if(event.pointerType==="touch"&&getComputedStyle(event.target as Element).touchAction!=="none")return;
    const pointer=event.pointerId,start={x:event.clientX,y:event.clientY},items=itemsIn(list);
    // Whatever still glides to its place is there now.
    for(const item of items)for(const gliding of item.getAnimations())gliding.finish();
@@ -82,7 +90,7 @@ export function useReorder(ids:string[],onOrder:(ids:string[])=>void,say:(id:str
    const follow=(next:globalThis.PointerEvent)=>{
     if(next.pointerId!==pointer)return;
     at={x:next.clientX,y:next.clientY};
-    if(!lifted){if(Math.hypot(at.x-start.x,at.y-start.y)<4)return;lifted=true;list.append(slot);list.setAttribute("data-sorting","");own.setAttribute("data-dragging","");arrange();frame=requestAnimationFrame(roll);}
+    if(!lifted){if(Math.hypot(at.x-start.x,at.y-start.y)<4)return;lifted=true;noClick();list.append(slot);list.setAttribute("data-sorting","");own.setAttribute("data-dragging","");arrange();frame=requestAnimationFrame(roll);}
     draw();
    };
    const end=(drop:boolean)=>{

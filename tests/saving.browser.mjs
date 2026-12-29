@@ -87,7 +87,7 @@ await check("an older list answer does not replace a newer one",async f=>{
 await check("first file: the drawer stays while the draft is made, and typing goes on",async f=>{
  const {page,set,state}=f;await f.start();await page.getByRole("link",{name:"Create envelope"}).click();const open=page.locator(".envelope-drawer"),hold=gate();
  set("POST /api/envelopes",()=>{const created={...structuredClone(state.envelopes[0]),id:"fixture-draft",title:"held",documents:[{id:"d1",name:"held.pdf",size:1,geometry:[{x:0,y:0,width:600,height:800,rotation:0}]}]};state.envelopes.push(created);return created;},{hold});
- await open.locator("#pdf-upload").setInputFiles({name:"held.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-1.4")});await f.staysOpen(open,{typing:true});await open.getByLabel("Name",{exact:true}).fill("Typed meanwhile");hold.release();
+ await open.locator("#pdf-upload").setInputFiles({name:"held.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-1.4")});await f.staysOpen(open,{typing:true});await open.getByRole("button",{name:"Add another person",exact:true}).click();await open.getByLabel("Name",{exact:true}).fill("Typed meanwhile");hold.release();
  await open.getByRole("button",{name:"Remove held.pdf"}).waitFor();assert.equal(await open.getByLabel("Name",{exact:true}).inputValue(),"Typed meanwhile");assert.equal(await open.locator("#envelope-title").inputValue(),"held");await page.waitForURL("**/envelopes?envelope=fixture-draft");
  set("PATCH /api/envelopes/fixture-draft",request=>({...structuredClone(state.envelopes[0]),id:"fixture-draft",...request.postDataJSON(),version:2}));await open.getByRole("button",{name:"Close",exact:true}).click();await open.waitFor({state:"detached"});
 });
@@ -219,6 +219,14 @@ await check("no connection: pages, downloads and previews say so plainly",async 
  await open.getByRole("button",{name:"View a.pdf"}).click();const view=page.getByRole("dialog",{name:"signed.pdf"});await view.getByText(says).waitFor();await view.getByRole("button",{name:"As sent"}).click();await page.locator(".document-preview").getByText(says).waitFor();await page.keyboard.press("Escape");await page.locator(".document-preview").waitFor({state:"detached"});
  await open.getByRole("button",{name:"Download signed.pdf"}).click();await open.locator("#envelope-documents").getByText(says).waitFor();await open.getByRole("button",{name:"Download signed file"}).click();await open.locator(".envelope-answer").getByText(says).waitFor();
  const evidence=await part(f,open,"Evidence details");await evidence.getByRole("button",{name:"Verify bytes & download"}).click();await evidence.getByText(says).waitFor();
+});
+await check("saved contacts: Escape closes the list from the moment it is drawn, not the drawer behind it",async f=>{
+ const {page,set,state}=f,hold=gate();state.envelopes[0].recipients=[{id:"11111111-1111-4111-8111-111111111111",name:"",email:"",routing_order:1,status:"pending"}];set("GET /api/manage/contacts",[contact],{hold});
+ const open=await drawer(f),name=open.getByLabel("Name",{exact:true}).first();await name.pressSequentially(contact.name.slice(0,2));
+ // The contacts come after the typing. Escape is pressed as soon as their list is in the page, earlier than any person could.
+ await page.evaluate(()=>{window.pressed=0;new MutationObserver((_,watch)=>{if(!document.querySelector("[role=listbox]"))return;watch.disconnect();window.pressed++;document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",code:"Escape",bubbles:true,cancelable:true,composed:true}));}).observe(document.body,{childList:true,subtree:true});});
+ hold.release();await page.waitForFunction(()=>window.pressed===1);await page.waitForTimeout(400);
+ assert.deepEqual([await open.count(),await page.getByRole("alertdialog").count()],[1,0],"Escape reached the drawer");assert.equal(await page.getByRole("listbox").count(),0,"the list is still open");assert.equal(await name.inputValue(),contact.name.slice(0,2));
 });
 await check("no answer: times out, says it may be saved and keeps the text",async f=>{
  const {page,set}=f;await page.clock.install();const open=await drawer(f),hold=gate(),title=open.locator("#envelope-title");await title.fill("Fictional kept title");set("PATCH /api/envelopes/fixture-envelope",{},{hold});await page.clock.runFor(1600);await open.getByText("Saving…").waitFor();

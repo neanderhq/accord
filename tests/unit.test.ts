@@ -19,7 +19,7 @@ import { areaOnPage,newFieldSize,placeOnPage,pageSize } from "../lib/page-place"
 import { answerFrom,inReadingOrder,initialsOf,openFields,typable,type Answers,senderTextProblem } from "../lib/signing";
 import { hash, verifier, verifyCode, newToken } from "../server/crypto";
 import { inspectPdf, flatten, syntheticPdf, textPlacement, MAX_BYTES } from "../server/pdf";
-import { boundedBody, body, sameOrigin, file, handled } from "../server/http";
+import { boundedBody, body, sameOrigin, file,fileUse, handled } from "../server/http";
 import { AppError } from "../server/errors";
 import { returnPath,signedInDestination } from "../lib/login-return";
 import { api,readFile,request } from "../lib/client-api";
@@ -29,7 +29,7 @@ import { TaskAnswer } from "../components/use-task";
 import { envelopeArrival,envelopeParts,envelopeStory } from "../lib/envelope-story";
 import { dayNow,knownTimeZone,formatCalendarDay,formatMinute,formatMinuteUtc,formatSecondUtc,parseCalendarDay } from "../lib/dates";
 import { counted } from "../lib/utils";
-import { activityDetail,activityText } from "../lib/activity-text";
+import { activityRow } from "../lib/activity-text";
 import { plainProblems } from "../lib/plain-problem";
 import { matchContacts } from "../components/person-input";
 import { providerSend } from "../server/managed-mail";
@@ -58,7 +58,7 @@ import DeliveryLogSettingsPage from "../app/(workspace)/settings/delivery-log/pa
 import WebhookSettingsPage from "../app/(workspace)/settings/webhook/page";
 import TemplatesSettingsPage from "../app/(workspace)/settings/templates/page";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
-import { detailsProblems,draftStepOf,emptyDraft,envelopeDraftPayload,envelopePermissions,missingFields,namedByFile,openDraft,opensEnvelopeDrawer,sameSaved,signingTurn,unsaved } from "../lib/envelope-wizard";
+import { addPerson,detailsProblems,draftStepOf,emptyDraft,envelopeDraftPayload,envelopePermissions,missingFields,namedByFile,opensEnvelopeDrawer,sameSaved,signingTurn,unsaved } from "../lib/envelope-wizard";
 import type { EnvelopeView,RecipientView,WorkspaceView } from "../lib/ui-types";
 import { signingPdfFixture, assertPdfMatchesScreen, assertTypedPdfMatchesScreen, drawnValue, paintedPages, pdfTextItems } from "./helpers/signing-pdf";
 import { placeScript,scriptCode,scriptWidths } from "../lib/script-font";
@@ -1219,6 +1219,7 @@ test("motion uses shared eased durations and reduced motion removes animations a
 test("the steps of a draft ask for files, reachable people, a name, and a signature field for everyone",()=>{
  const messages=(envelope:EnvelopeView,test=false)=>detailsProblems(envelope,test).map(([,message])=>message);
  assert.deepEqual(messages(drawerEnvelope),[]);
+ assert.deepEqual(detailsProblems(emptyDraft()),[["choose-files","Add at least one file."],["add-person","Add at least one person who signs."],["envelope-title","Enter a name for the envelope."]]);
  assert.deepEqual(detailsProblems({...emptyDraft(),recipients:[{...drawerEnvelope.recipients[0],id:"one",name:" ",email:"avery@"}]}),[["choose-files","Add at least one file."],["name-one","Enter a name."],["email-one","Enter a full email address."],["envelope-title","Enter a name for the envelope."]]);
  const person=drawerEnvelope.recipients[0],withPerson=(change:Partial<typeof person>)=>({...drawerEnvelope,recipients:[{...person,...change}]});
  assert.deepEqual(messages(withPerson({email:"avery@example.com"})),[]);assert.equal(messages(withPerson({email:"avery@example.com"}),true).length,1);
@@ -1306,12 +1307,13 @@ test("the menu of a sent envelope offers what each person may do in each state, 
  assert.deepEqual(arrives("step=sharing"),{part:"share"});assert.deepEqual(arrives("step=lifecycle"),{part:"schedule"});assert.deepEqual(arrives("step=lifecycle","completed","read-only"),{});assert.deepEqual(arrives("step=other"),{});
 });
 
-test("a sent envelope is one page to read: people, files, details and activity, without steps or fields to fill in",()=>{
+test("a sent envelope is an overview with people, files and details, and an activity tab, without steps or fields to fill in",()=>{
  const render=(state:string,role:WorkspaceView["role"]="admin",change:Partial<EnvelopeView>={})=>renderToStaticMarkup(createElement(EnvelopeEditor,{id:drawerEnvelope.id,workspace:{...drawerWorkspace,role},initialEnvelope:inState(state,change),embedded:true}));
  for(const [state,role] of [["completed","admin"],["sent","admin"],["voided","sender"],["sent","read-only"],["draft","read-only"]] as const){
   const markup=render(state,role);
-  assert.deepEqual([...markup.matchAll(/<h2[^>]*id="(\w+)-title"[^>]*>/g)].map(match=>match[1]),["people","documents","details","activity"]);
-  assert.doesNotMatch(markup,/<ol|<input|<textarea|role="tab|role="combobox"|>Back<|>Next<|routing|freeze|frozen|crop box/i);
+  assert.deepEqual([...markup.matchAll(/<h2[^>]*id="(\w+)-title"[^>]*>/g)].map(match=>match[1]),["people","documents","details"]);
+  assert.deepEqual([...markup.matchAll(/role="tab"[^>]*data-state="(\w+)"[^>]*>(\w+)</g)].map(match=>match.slice(1)),[["active","Overview"],["inactive","Activity"]]);
+  assert.doesNotMatch(markup,/<ol|<input|<textarea|role="combobox"|>Back<|>Next<|routing|freeze|frozen|crop box/i);
  }
  for(const role of ["admin","read-only"] as const){
   const waiting=render("sent",role,{note:"Fixture note",folder:"Fixture folder",tags:["one","two"]});for(const text of ["Fixture note","Fixture folder","one, two","avery@client.test","Fixture.pdf","1 page"])assert.ok(waiting.includes(text),text);
@@ -1357,7 +1359,7 @@ test("drawer links keep modified clicks and new-tab behavior while ordinary clic
 
 test("a draft saves what can be kept, leaves the rest on the screen and sends an access code only once",()=>{
  const person=drawerEnvelope.recipients[0],saved:EnvelopeView={...drawerEnvelope,note:"",copies:[{id:"c",name:"",email:"records@client.test",gets:"signed"}],folder:"Old",lifecycle:{reminder_days:3}};
- assert.equal(unsaved(saved,saved),false);assert.equal(unsaved(openDraft({...saved,recipients:[]}),{...saved,recipients:[]}),false,"an empty row is not a change");
+ assert.equal(unsaved(saved,saved),false);assert.deepEqual(emptyDraft().recipients,[]);assert.equal(unsaved({...saved,recipients:addPerson({...saved,recipients:[]})},{...saved,recipients:[]}),false,"an empty row is not a change");
  // Unfinished names and addresses are kept. A name or tag that can't be saved yet keeps its saved value.
  const typing:EnvelopeView={...saved,title:" ",tags:["x".repeat(31)],copies:[{id:"c",name:" Rui ",email:"Records@",gets:"both"},{id:"d",name:" ",email:"",gets:"signed"}],note:" Hello ",recipients:[{...person,name:"",email:"Avery@"}]},payload=envelopeDraftPayload(typing,saved);
  assert.deepEqual([payload.title,payload.tags,payload.copies,payload.note],[saved.title,[],[{id:"c",name:"Rui",email:"records@",gets:"both"}],"Hello"]);
@@ -1451,11 +1453,28 @@ test("a date filter means a day where the person is, across midnight and a clock
  assert.equal(fits("2026-12-27T20:00:00Z","2026-12-28","Asia/Kolkata"),true);assert.equal(fits("2026-12-27T20:00:00Z","2026-12-27","Asia/Kolkata"),false);assert.equal(fits("2026-12-28T03:00:00Z","2026-12-27","America/New_York"),true);
  assert.equal(fits("2026-03-08T06:30:00Z","2026-03-08","America/New_York"),true);assert.equal(fits("2026-03-09T03:30:00Z","2026-03-08","America/New_York"),true);assert.equal(knownTimeZone("Not/AZone"),false);assert.equal(knownTimeZone("Asia/Kolkata"),true);
 });
-test("activity is told in sentences, with what a correction changed",()=>{
- const entry=(event:string,values={})=>({id:event,event,actor:"recipient:Avery Morgan",created_at:"2026-12-22T10:00:00Z",data:{},...values}) as EnvelopeView["events"][number];
- assert.equal(activityText(entry("signed")),"Avery Morgan signed");assert.equal(activityText(entry("reminder_queued",{actor:"u1",actor_name:"Alex Rivera",about:"Jordan Lee"})),"Alex Rivera sent Jordan Lee a reminder");assert.equal(activityText(entry("expired",{actor:"scheduler"})),"The time to sign ended");
- const corrected=entry("recipient_corrected",{actor_name:"Alex Rivera",data:{from:{name:"Avery Morgan",email:"a@client.test"},to:{name:"Casey Stone",email:"c@client.test"}}});assert.equal(activityDetail(corrected),"Avery Morgan → Casey Stone · a@client.test → c@client.test");
- for(const event of ["signed","code_failed","viewed","voided","shared","something_new"])assert.doesNotMatch(activityText(entry(event)),/_|recipient:/,event);
+test("activity is told as rows: what happened, who did it, and what is known about it",()=>{
+ const row=(event:string,values={})=>activityRow({id:event,event,actor:"recipient:Avery Morgan",created_at:"2026-12-22T10:00:00Z",data:{},...values} as EnvelopeView["events"][number]),by={actor:"u1",actor_name:"Alex Rivera"};
+ assert.deepEqual(row("signed",{actor_email:"avery@client.test"}),{what:"Signed",who:"Avery Morgan",details:["avery@client.test"]});
+ assert.deepEqual(row("reminder_queued",{...by,about:"Jordan Lee",about_email:"jordan@client.test"}),{what:"Sent a reminder",who:"Alex Rivera",details:["Jordan Lee","jordan@client.test"]});
+ // The app does this by itself, whoever happened to open the page at that moment.
+ for(const event of ["expired","completed","retention_archived"])assert.equal(row(event,by).who,"The app",event);
+ const from={name:"Avery Morgan",email:"a@client.test"},to={name:"Casey Stone",email:"c@client.test"};
+ assert.deepEqual(row("recipient_corrected",{...by,about:"Casey Stone",about_email:"c@client.test",data:{from,to}}),{what:"Changed who signs",who:"Alex Rivera",details:["Avery Morgan → Casey Stone","a@client.test → c@client.test"]});
+ assert.deepEqual(row("recipient_corrected",{...by,about:"Avery Morgan",about_email:"a@client.test",data:{from,to:from}}),{what:"Set a new access code",who:"Alex Rivera",details:["Avery Morgan","a@client.test"]});
+ assert.deepEqual(row("voided",{...by,data:{reason:"Wrong price list"}}).details,["Reason: Wrong price list"]);assert.deepEqual(row("recipient_link_reissued",{...by,data:{reason:"Sender reissued the signing link"}}).details,[]);
+ assert.deepEqual(row("envelope_schedule",{...by,data:{reason:"",reminderDays:7,retentionDays:1}}).details,["Reminders: every week","Kept for 1 day"]);
+ for(const event of ["signed","code_failed","viewed","voided","shared","something_new"])assert.doesNotMatch(JSON.stringify(row(event)),/_|recipient:/,event);
+});
+test("opening and downloading a file read differently, and an older entry doesn’t claim to know which it was",()=>{
+ const what=(event:string,data={})=>activityRow({id:event,event,actor:"u1",actor_name:"Alex Rivera",file:"Price list.pdf",created_at:"2026-12-22T10:00:00Z",data});
+ assert.deepEqual(what("sender_opened"),{what:"Opened a file",who:"Alex Rivera",details:["Price list.pdf"]});assert.equal(what("sender_downloaded",{purpose:"download"}).what,"Downloaded a file");
+ assert.equal(what("sender_downloaded").what,"Opened or downloaded a file");
+ assert.equal(what("completion_opened").what,"Opened a signed file");assert.equal(what("completion_downloaded").what,"Downloaded a signed file");assert.equal(what("copy_opened").what,"Opened their copy");
+});
+test("a file is only taken for looked at when the request says so, and a download is saved by the browser",()=>{
+ const use=(query:string)=>fileUse(new URL(`https://app.test/api/envelopes/one/documents?file=two${query}`));assert.equal(use("&for=view"),"view");for(const query of ["","&for=","&for=VIEW","&for=download","&for=print"])assert.equal(use(query),"download",query);
+ const kept=(use?:"view"|"download")=>file({bytes:Buffer.from("abc"),sha256:hash("abc"),name:"a.pdf"},use).headers.get("content-disposition");assert.match(kept("view")!,/^inline; /);assert.match(kept("download")!,/^attachment; /);
 });
 test("a refused value is named with its person and in plain words",()=>{
  const check=(input:unknown)=>{const result=draftInput.safeParse(input);assert.equal(result.success,false);return plainProblems(result.error!);},person=(values={})=>({id:randomUUID(),name:"Avery Morgan",email:"avery@client.test",order:1,...values});
