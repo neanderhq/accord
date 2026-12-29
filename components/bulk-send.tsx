@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import Link from "./workspace-link";
 import { api, ErrorNotice } from "./app-kit";
 import { useSavingGuard } from "./navigation-guard";
+import { useEnvelopeDrawer } from "./use-envelope-drawer";
 import { deliveryText } from "@/lib/delivery-text";
 import { counted } from "@/lib/utils";
 import { Button } from "./ui/button";
@@ -44,6 +45,7 @@ export function BulkSend({templates}: {templates: Template[]}) {
   const [error,setError] = useState<Error|null>(null);
   const [fileKey,setFileKey] = useState(0);
   const [requestKey,setRequestKey] = useState("");
+  const {open,drawer} = useEnvelopeDrawer({home:"#bulk-template",onClosed:()=>void refresh().catch(setError)});
   const allowed = templates.filter(template=>template.roles.length===1);
 
   async function refresh() { setBatches(await api<Batch[]>("/api/manage/bulk-send")); }
@@ -122,12 +124,13 @@ export function BulkSend({templates}: {templates: Template[]}) {
           <summary className="cursor-pointer break-words font-medium">{batch.template_name} · {counted(batch.entries.length,"envelope")} · {formatDay(batch.created_at)}</summary>
           <ul className="mt-2 divide-y">
             {batch.entries.map(entry=><li key={entry.envelope_id} className="break-words py-2 text-sm">
-              <Link className="text-primary underline" href={`/envelopes/${entry.envelope_id}`}>{entry.name}</Link>
+              <Link className="text-primary underline" href={`/envelopes/${entry.envelope_id}`} onClick={event=>open(event,{kind:"detail",id:entry.envelope_id})}>{entry.name}</Link>
               <span className="block">{entry.email} · {entry.state} · {deliveryText(entry.delivery)}</span>
             </li>)}
           </ul>
         </details>)}
       </section>
+      {drawer}
     </CardContent>
   </Card>;
 }

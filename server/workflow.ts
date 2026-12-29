@@ -133,7 +133,7 @@ export const envelopeReadFilter = `e.company_id=$1
 
 export async function workspace(p:Principal) {return transaction(async c=>{
   const m=await member(c,p);
-  const company=(await c.query("SELECT id,name FROM companies WHERE id=$1",[p.companyId])).rows[0];
+  const company=(await c.query("SELECT c.id,coalesce(nullif(s.brand_name,''),c.name) AS name,s.logo FROM companies c LEFT JOIN company_settings s ON s.company_id=c.id WHERE c.id=$1",[p.companyId])).rows[0];
   const envelopes=(await c.query(`SELECT e.*,l.archived_at,l.deleted_at,u.name AS owner_name,(SELECT count(*)::int FROM documents d WHERE d.envelope_id=e.id) AS document_count,
     (SELECT jsonb_agg(jsonb_build_object('name',r.name,'email',r.email,'status',r.status) ORDER BY r.routing_order) FROM recipients r WHERE r.envelope_id=e.id) AS recipients,
     EXISTS(SELECT 1 FROM recipients r WHERE r.envelope_id=e.id AND r.attempts>=5 AND r.access_verifier IS NOT NULL AND r.status NOT IN ('signed','declined')) AS locked

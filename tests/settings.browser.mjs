@@ -102,10 +102,48 @@ for(const width of [1440,390])for(const dark of [false,true])await check(`every 
 for(const width of [1440,390,320])await check(`the delivery log says who, which envelope and what now, in plain words (${width}px)`,async f=>{
   const {page,set,go}=f;set("GET /api/manage/deliveries",{mail:[mail("m1",{status:"not_configured",last_error:"Neander managed email is not provisioned"}),mail("m2",{kind:"reminder",status:"waiting",last_error:"Waiting for earlier recipient"}),mail("m3",{kind:"completion_copy",status:"failed",attempts:3,last_error:"SES throttled the request"})],mailAttempts:[],webhooks:[],webhookAttempts:[]});set("POST /api/manage/retry",{});
   await go("delivery-log");const table=page.locator(".delivery-table").first(),rows=table.locator("tbody tr");await rows.first().waitFor();await look(f,`delivery-log-${width}`);
-  for(const [index,texts] of [["Request to sign","Avery Morgan, avery@client.test","Fixture agreement","Waiting: email is off","Goes out when email is turned on."],["Reminder","Waiting for its turn"],["Signed copy","Not delivered"]].entries())for(const text of texts)await rows.nth(index).getByText(text,{exact:false}).first().waitFor();
+  for(const [index,texts] of [["Request to sign","Avery Morgan, avery@client.test","Fixture agreement","Waiting: email is off"],["Reminder","Waiting for its turn"],["Signed copy","Not delivered"]].entries())for(const text of texts)await rows.nth(index).getByText(text,{exact:false}).first().waitFor();
+  assert.equal(await page.getByText(/goes out when email is turned on/i).count(),1,"what holds for the whole list is said once");
   assert.doesNotMatch(await table.innerText(),/SES|provision|_/);assert.deepEqual(await page.getByRole("button",{name:/^Retry/}).evaluateAll(all=>all.map(one=>one.getAttribute("aria-label"))),["Retry Signed copy to Avery Morgan"],"only what failed can be tried again");
   await page.getByRole("button",{name:/^Retry/}).click();await page.getByText("It is tried again within a few minutes.",{exact:false}).waitFor();
 },{width});
+for(const [width,dark] of [[1440,false],[1440,true],[390,false],[390,true],[320,false]])await check(`the delivery log has a tab for emails and one for webhooks, and opens envelopes over it (${width}px${dark?", dark":""})`,async f=>{
+  const {page,set,state,go,back}=f,[first]=state.envelopes;let mails=Array.from({length:30},(_,index)=>mail(`m${index}`,{status:"not_configured",envelope_id:index===20?"second":first.id,title:index===20?"Second agreement":first.title}));
+  state.envelopes.push({...structuredClone(first),id:"second",title:"Second agreement",state:"sent"});
+  set("GET /api/manage/deliveries",()=>({mail:mails,mailAttempts:[],webhooks:[{id:"w1",event:"envelope.completed",envelope_id:first.id,title:first.title,status:"failed",attempts:2,last_error:"HTTP 500",created_at:made}],webhookAttempts:[]}));
+  await go("delivery-log");const tab=name=>page.getByRole("tab",{name,exact:true}),shown=()=>page.locator(".delivery-table:visible tbody tr").count(),name=(step)=>look(f,`log-tabs-${width}${dark?"-dark":""}-${step}`);
+  assert.equal(await shown(),30);assert.equal(await tab("Email").getAttribute("aria-selected"),"true");await name("1-email");
+  if(width<700){const [list,card]=await Promise.all([page.locator(".delivery-head [role=tablist]").boundingBox(),page.locator(".settings-card:visible").first().boundingBox()]);assert.deepEqual([list.x,list.width],[card.x,card.width],"the tabs are not as wide as the list");assert.ok((await page.locator(".delivery-head p").boundingBox()).y>=list.y+list.height,"the text stands above the tabs");}
+  // The tabs stay in reach at the end of a long list, over the rows and under the top bar.
+  const last=page.locator(".delivery-table:visible tbody tr").last();await last.scrollIntoViewIfNeeded();await page.mouse.wheel(0,4000);await page.waitForTimeout(200);
+  const onTop=await tab("Webhooks").evaluate(node=>{const {left,top,width,height}=node.getBoundingClientRect(),bar=document.querySelector(".topbar").getBoundingClientRect();return [top>=bar.bottom,node.contains(document.elementFromPoint(left+width/2,top+height/2))];});assert.deepEqual(onTop,[true,true],"the tabs are out of reach");
+  await tab("Webhooks").click();assert.equal(await shown(),1);await page.getByText("envelope.completed").waitFor();assert.match(page.url(),/[?&]log=webhooks/);assert.ok((await tab("Webhooks").boundingBox()).y<(page.viewportSize().height),"the list starts out of view");await name("2-webhooks");
+  await page.reload();await page.getByText("envelope.completed").waitFor();assert.equal(await tab("Webhooks").getAttribute("aria-selected"),"true");
+  // An envelope opens over the log. Closing leads back to the same list, place and link.
+  const drawer=page.getByRole("dialog"),closed=async()=>{await drawer.waitFor({state:"detached"});};
+  await page.locator(".delivery-table:visible").getByRole("link",{name:first.title}).click();await drawer.getByRole("button",{name:"Close",exact:true}).waitFor();assert.match(page.url(),/\/settings\/delivery-log\?log=webhooks&envelope=/);await name("3-envelope");
+  await drawer.getByRole("button",{name:"Close",exact:true}).click();await closed();assert.match(page.url(),/delivery-log\?log=webhooks$/);assert.equal(await shown(),1);
+  await tab("Email").focus();await page.keyboard.press("Enter");if(await tab("Email").getAttribute("aria-selected")!=="true")await tab("Email").click();assert.equal(await shown(),30);assert.match(page.url(),/delivery-log$/);
+  const link=page.locator(".delivery-table:visible").getByRole("link",{name:"Second agreement"});await link.scrollIntoViewIfNeeded();const place=()=>page.evaluate(()=>scrollY),before=await place();assert.ok(before>100);
+  mails=[...mails,mail("later",{status:"pending"})];await link.click();await drawer.waitFor();assert.ok(await drawer.getByText("Second agreement").count()>0);await page.keyboard.press("Escape");await closed();
+  assert.equal(await place(),before,"the log lost its place");assert.equal(await link.evaluate(node=>node===document.activeElement),true,"the focus is not back on the link");await page.waitForFunction(()=>[...document.querySelectorAll(".delivery-table")][0].querySelectorAll("tbody tr").length===31);
+  // Back closes it too, and a reload opens it again.
+  await link.click();await drawer.waitFor();await page.reload();await drawer.getByRole("button",{name:"Close",exact:true}).waitFor();await back();await closed();assert.match(page.url(),/delivery-log$/);
+},{width,dark});
+await check("bulk send: an envelope opens over the page, and what was typed stays",async f=>{
+  const {page,set,go,state}=f;templates(f,[{...mine,roles:[role("a","Client")]}]);set("GET /api/manage/bulk-send",[{id:"b1",created_at:made,template_name:"Studio services agreement",entries:[{row_number:1,envelope_id:state.envelopes[0].id,name:"Avery Morgan",email:"avery@client.test",state:"sent",delivery:"pending"}]}]);
+  await go("templates");await page.locator("#bulk-roster").fill("name,email\nJo Park,jo@client.test");await page.getByLabel("Bulk send history").getByRole("link",{name:"Avery Morgan"}).click();const drawer=page.getByRole("dialog");await drawer.getByRole("button",{name:"Close",exact:true}).click();await drawer.waitFor({state:"detached"});
+  assert.match(page.url(),/settings\/templates$/);assert.match(await page.locator("#bulk-roster").inputValue(),/Jo Park/);
+});
+for(const [width,dark] of [[1440,false],[1440,true],[390,false]])await check(`saving the branding shows the name and logo in the menu at once (${width}px${dark?", dark":""})`,async f=>{
+  const {page,set,go,state}=f,logo="data:image/svg+xml;base64,"+Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="90" height="60"><rect width="90" height="60" fill="#123456"/></svg>').toString("base64");
+  let brand={brand_name:"Northstar Studio",brand_color:"#2563eb",logo:null,retention_days:365,webhook_url:null};set("GET /api/manage/settings",()=>({...brand}));
+  set(save,request=>{const body=request.postDataJSON();brand={...brand,brand_name:body.brandName,logo};state.brand={name:body.brandName,logo};return {};});
+  await go("branding");const card=async()=>{if(width<700)await page.getByRole("button",{name:"Toggle menu",exact:true}).click();const one=page.locator(".workspace-card:visible");await one.waitFor();/* The phone menu slides in first. */await one.evaluate(node=>Promise.all((node.closest("aside").parentElement??node).getAnimations({subtree:true}).concat(node.closest("aside").getAnimations()).map(motion=>motion.finished.catch(()=>{}))));return one;};
+  if(width>700)assert.equal(await (await card()).locator("img").count(),0);
+  await page.getByLabel("Brand name").fill("A much longer fictional studio name");await page.getByRole("button",{name:"Save workspace branding"}).click();await page.getByText("Branding saved.").waitFor();
+  const menu=await card();await menu.getByText("A much longer fictional studio name").waitFor();const image=await menu.locator("img").boundingBox();assert.ok(image.width<=28&&image.height<=28&&image.width>10,JSON.stringify(image));await look(f,`brand-${width}${dark?"-dark":""}`);
+},{width,dark});
 await check("while email is off the note leads to a guide, and no signing link can be published",async f=>{
   const {page,set,go}=f;templates(f,[theirs]);await go("templates");await page.getByText("You can publish a link once it is on.",{exact:false}).waitFor();assert.equal(await page.getByRole("button",{name:"Publish signing link"}).count(),0);
   await page.getByRole("link",{name:"What to do while email is off"}).click();await page.getByRole("heading",{name:"Until then"}).waitFor();assert.equal(await page.locator(".email-guide li").count(),4);await look(f,"email-guide");
