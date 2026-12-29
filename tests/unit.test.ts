@@ -366,9 +366,10 @@ test("signed-in controls use muted borders, enabled hover and clear focus while 
   `${controls}:is([aria-invalid=true],.border-destructive)`,
  ]);
  const declarations=rules.map(rule=>{const values=new Map<string,string>();rule.walkDecls(declaration=>{values.set(declaration.prop,declaration.value);});return values;});
- assert.deepEqual(declarations.map(values=>values.get("border-color")),["var(--border)","var(--input)","var(--ring)","var(--destructive)"]);
+ assert.deepEqual(declarations.map(values=>values.get("border-color")),["var(--input)","var(--field-hover)","var(--field-focus)","var(--destructive)"]);
  assert.equal(declarations[0].get("box-shadow"),"none");
- assert.equal(declarations[2].get("outline"),"2px solid var(--ring)");assert.equal(declarations[2].get("outline-offset"),"2px");
+ // Forced colours still draw this outline.
+ assert.equal(declarations[2].get("outline"),"2px solid transparent");
  for(const values of declarations)for(const property of ["color","opacity","pointer-events","cursor"])assert.equal(values.has(property),false);
 });
 
@@ -393,25 +394,24 @@ test("a recipient pill and the loading page keep their own surfaces",()=>{
  assert.equal(surfaces.get(".workspace-loading"),"var(--background)");
 });
 
-test("workspace identity is a static muted card with only its name and a rounded-square building icon",()=>{
- for(const role of ["admin","sender","read-only",""])for(const demo of [false,true]){
-  const workspace:WorkspaceView={company:{id:"northstar",name:"Northstar Studio"},role,userId:"fixture-user",envelopes:[],verificationOnly:false,developmentLinks:false};
-  const markup=renderToStaticMarkup(createElement(PathnameContext.Provider,{value:"/"},createElement(Shell,{workspace,demo,children:"Workspace content"})));
-  const card=markup.match(/<div class="workspace-card"[^>]*>.*?<\/div>/)?.[0];
-  assert.ok(card);assert.equal(markupText(card),"Northstar Studio");
-  assert.match(card,/<span class="workspace-icon" aria-hidden="true"><svg[^>]*class="[^"]*lucide-building-2[^"]*"/);
-  assert.doesNotMatch(card,/<a\b|<button\b|<small\b|\b(?:role|tabindex|href|aria-haspopup|aria-expanded|disabled)=|avatar|chevron/);
-  assert.doesNotMatch(markup,/workspace-switch|workspace-chevron|workspace-menu for/i);
-  // The user row is the only menu in the panel.
-  assert.deepEqual(markup.match(/<button[^>]*aria-haspopup="menu"/g)?.map(button=>button.match(/data-ui="([^"]*)"/)?.[1]),["user-menu"]);
- }
+test("the panel starts with the workspace, without a box, and ends with the product",()=>{
  const rules=new Map<string,Map<string,string>>();
  postcss.parse(readFileSync(new URL("../app/style.css",import.meta.url),"utf8")).walkRules(rule=>{
   const declarations=new Map<string,string>();rule.walkDecls(declaration=>{declarations.set(declaration.prop,declaration.value);});rules.set(rule.selector,declarations);
  });
- assert.equal(rules.get(".workspace-card")?.get("background"),"color-mix(in srgb,var(--secondary) 75%,var(--card))");
- assert.equal(rules.get(".workspace-card")?.get("border-radius"),"8px");
- for(const [property,value] of [["display","grid"],["place-items","center"],["width","28px"],["height","28px"],["border-radius","6px"],["background","var(--muted)"]])assert.equal(rules.get(".workspace-icon")?.get(property),value);
+ for(const role of ["admin","sender","read-only",""])for(const demo of [false,true])for(const logo of [undefined,"/api/company/logo"]){
+  const workspace:WorkspaceView={company:{id:"northstar",name:"Northstar Studio",logo},role,userId:"fixture-user",envelopes:[],verificationOnly:false,developmentLinks:false};
+  const markup=renderToStaticMarkup(createElement(PathnameContext.Provider,{value:"/"},createElement(Shell,{workspace,demo,children:"Workspace content"})));
+  const home=markup.match(/<a [^>]*class="workspace-home"[^>]*>.*?<\/a>/)?.[0];
+  assert.ok(home);assert.equal(markupText(home),logo?"Northstar Studio":"NNorthstar Studio");assert.match(home,/aria-label="Northstar Studio overview"/);
+  if(logo)assert.match(home,/<span class="workspace-icon" data-logo="" aria-hidden="true"><img src="\/api\/company\/logo" alt=""/);
+  // The product is named once, below the person.
+  const panel=markup.slice(markup.indexOf("<aside"),markup.indexOf("</aside>"));assert.equal((panel.match(/>Neander E-Signatures</g)??[]).length,1);assert.ok(panel.indexOf('data-ui="user-menu"')<panel.indexOf('class="sidebar-product"'));
+  // The user row is the only menu in the panel.
+  assert.deepEqual(markup.match(/<button[^>]*aria-haspopup="menu"/g)?.map(button=>button.match(/data-ui="([^"]*)"/)?.[1]),["user-menu"]);
+ }
+ assert.equal(rules.get(".workspace-home")?.has("background"),false);
+ for(const [property,value] of [["width","28px"],["height","28px"],["border-radius","8px"]])assert.equal(rules.get(".workspace-icon")?.get(property),value);
 });
 
 test("signed-in shell keeps readable footer roles, navigation and one conditional email setup notice",()=>{

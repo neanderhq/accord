@@ -1,5 +1,5 @@
 "use client";
-import { useCallback,useEffect,useMemo,useRef,useState,type CSSProperties } from "react";
+import { useCallback,useEffect,useMemo,useRef,useState,type CSSProperties,type ReactNode } from "react";
 import Link from "./workspace-link";
 import { usePathname,useSearchParams } from "next/navigation";
 import { Plus,Search,Download,Clock3,FileCheck2,FilePenLine,Send,ChevronRight,SlidersHorizontal,Users,Check,Maximize2 } from "lucide-react";
@@ -9,6 +9,7 @@ import { coverColor,identityHash } from "@/lib/colors";
 import { EnvelopeRecipients } from "./envelope-recipients";
 export { EnvelopeRecipients } from "./envelope-recipients";
 import { Button } from "./ui/button";
+import { Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle,DialogTrigger } from "./ui/dialog";
 import { Input } from "./ui/input";
 import { Card,CardContent,CardHeader,CardTitle } from "./ui/card";
 import { Table,TableHeader,TableBody,TableRow,TableHead,TableCell } from "./ui/table";
@@ -89,7 +90,7 @@ const usage=Array.from(senders,([id,name])=>{const own=workspace.envelopes.filte
 const counters=[{label:"All envelopes",value:workspace.envelopes.length,icon:FilePenLine,help:"Including archived and deleted"},{label:"Awaiting signature",value:workspace.envelopes.filter(e=>["sent","viewed","part-signed"].includes(e.state)).length,icon:Clock3,help:"Sent and in progress"},{label:"Completed",value:workspace.envelopes.filter(e=>e.state==="completed").length,icon:FileCheck2,help:"Ready for your records"},{label:"Drafts",value:workspace.envelopes.filter(e=>e.state==="draft").length,icon:Send,help:"Not sent for signing"},{label:"Senders",value:senders.size,icon:Users,help:"People with envelopes"}];
 return <>
 <h1 className="sr-only">{overview?"Overview":"Envelopes"}</h1>
-{overview&&<div className="stats-grid">{counters.map(c=><Card key={c.label} className="stat-card"><CardContent><div className="stat-label">{c.label}<c.icon size={17}/></div><div className="stat-value">{c.value}</div><p>{demo?"Synthetic display · ":""}{c.help}</p></CardContent></Card>)}</div>}
+{overview&&<div className="stats-grid">{counters.map(c=><Card key={c.label} className="stat-card"><CardContent><div className="stat-label">{c.label}<c.icon size={17}/></div><div className="stat-value">{c.value}</div>{c.label==="Senders"?<SenderUsage rows={usage}>{demo?"Synthetic display · ":""}{c.help}</SenderUsage>:<p>{demo?"Synthetic display · ":""}{c.help}</p>}</CardContent></Card>)}</div>}
 <Card className={`envelopes-card${overview?"":" envelopes-card-flush"}`}>
  <CardHeader className="section-header"><div><div className="section-title-row"><CardTitle>{overview?"Envelopes":"All envelopes"}</CardTitle>{overview&&<Button variant="outline" size="icon" className="section-expand" asChild><Link href="/envelopes" aria-label="Open all envelopes" title="Open all envelopes"><Maximize2/></Link></Button>}</div><p>Search and filter your workspace documents.</p></div><div className="section-actions"><Button variant="outline" disabled={demo||loading} asChild={!demo&&!loading}>{demo||loading?<span><Download/>Export CSV</span>:<a href={`/api/envelopes?${exportFilters()}`}><Download/>Export CSV</a>}</Button>{workspace.role!=="read-only"&&<Button asChild><Link href="/envelopes/new" onClick={event=>openDrawer(event,{kind:"create"})}><Plus/>Create envelope</Link></Button>}</div></CardHeader>
  <CardContent className="envelopes-content">
@@ -100,6 +101,13 @@ return <>
   <div className="table-footer"><span>{counted(rows.length,"envelope")}{demo?" · synthetic display":""}</span><span>All times shown in your local timezone</span></div>
  </CardContent>
 </Card>
-{overview&&<Card className="sender-summary"><CardHeader><CardTitle>Sender usage</CardTitle><p className="text-sm text-muted-foreground">Envelope totals by owner, including archived and deleted records.</p></CardHeader><CardContent>{usage.length?<ul className="sender-usage">{usage.map(u=><li key={u.id}><InitialsAvatar id={u.id} name={u.name}/><div><strong>{u.name}</strong><p>{u.total} total · {u.sent} non-draft · {u.completed} completed</p></div></li>)}</ul>:<p className="text-sm text-muted-foreground">No envelopes yet.</p>}</CardContent></Card>}
 {drawer}
 </>;}
+
+/** Who sent how much, opened from the number of senders. */
+function SenderUsage({rows,children}:{rows:{id:string;name:string;total:number;sent:number;completed:number}[];children:ReactNode}){
+ return <Dialog><DialogTrigger asChild><button type="button" className="stat-open"><span>{children}<span className="sr-only">. Show sender usage</span></span><ChevronRight aria-hidden="true"/></button></DialogTrigger>
+  <DialogContent className="sm:max-w-lg"><DialogHeader><DialogTitle>Sender usage</DialogTitle><DialogDescription>Envelopes by owner, including archived and deleted ones.</DialogDescription></DialogHeader>
+   {rows.length?<table className="sender-usage"><thead><tr><th scope="col">Sender</th><th scope="col">Total</th><th scope="col">Sent</th><th scope="col">Completed</th></tr></thead><tbody>{rows.map(row=><tr key={row.id}><th scope="row"><span><InitialsAvatar id={row.id} name={row.name} size="small"/><strong>{row.name}</strong></span></th><td>{row.total}</td><td>{row.sent}</td><td>{row.completed}</td></tr>)}</tbody></table>:<p className="text-sm text-muted-foreground">No envelopes yet.</p>}
+  </DialogContent></Dialog>;
+}

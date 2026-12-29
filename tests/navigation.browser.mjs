@@ -155,7 +155,7 @@ try{
 
  const failed=await fixture();failed.state.status=503;await failed.page.goto(`${origin}/envelopes`);await failed.page.getByRole("button",{name:"Check again",exact:true}).waitFor();
  assert.doesNotMatch(await failed.page.locator("body").innerText(),/Team workspace|Member|Your workspace\n|Email delivery is off/);assert.equal(await failed.page.locator("[data-count-badge]").count(),0);assert.equal(await failed.page.getByRole("link",{name:"Envelopes",exact:true}).first().getAttribute("aria-label"),"Envelopes");assert.equal(await failed.page.getByRole("button",{name:"Sign out",exact:true}).count(),1);
- failed.state.status=200;await failed.page.getByRole("button",{name:"Check again",exact:true}).click();await failed.waitReady();await failed.page.locator(".workspace-card").getByText("Northstar Studio",{exact:true}).waitFor();assert.equal(await failed.page.locator(".app-sidebar [data-count-badge]").textContent(),"1");await failed.finish();
+ failed.state.status=200;await failed.page.getByRole("button",{name:"Check again",exact:true}).click();await failed.waitReady();await failed.page.locator(".workspace-home").getByText("Northstar Studio",{exact:true}).waitFor();assert.equal(await failed.page.locator(".app-sidebar [data-count-badge]").textContent(),"1");await failed.finish();
  pass("a failed first request leaves out the workspace name, role and counts until they are known");
 
  const address=await fixture(),shared=address.page,opened=shared.locator(".envelope-drawer"),title=opened.locator("#envelope-title"),ask=shared.getByRole("alertdialog",{name:"Discard unsaved changes?"}),at=path=>shared.waitForURL(`${origin}${path}`);

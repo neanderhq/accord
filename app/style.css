@@ -16,7 +16,10 @@
   --accent-foreground: #171717;
   --destructive: #dc2626;
   --border: #e5e5e5;
-  --input: #e5e5e5;
+  --input: #ebebeb;
+  /* A field in use: a slightly darker edge, never a dark frame. */
+  --field-focus: #c4c4c4;
+  --field-hover: #d6d6d6;
   --ring: #a3a3a3;
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
@@ -78,7 +81,9 @@
   --accent-foreground: #fafafa;
   --destructive: #f87171;
   --border: #303030;
-  --input: #3a3a3a;
+  --input: #333333;
+  --field-focus: #575757;
+  --field-hover: #464646;
   --ring: #737373;
   --sidebar: #171717;
   --sidebar-foreground: #fafafa;
@@ -127,15 +132,13 @@ html body { background: var(--background); color: var(--foreground); }
 .app-layout{--sidebar-width:256px;--sidebar-duration:420ms;--sidebar-ease:cubic-bezier(.22,.61,.36,1);display:flex;min-height:100vh;background:var(--background)}
 .app-layout[data-sidebar-collapsed=true]{--sidebar-width:76px}
 .app-sidebar{width:var(--sidebar-width,256px);flex-shrink:0;background:var(--card);border-right:1px solid var(--shell-border);padding:0 16px 16px;display:flex;flex-direction:column;position:fixed;inset:0 auto 0 0;z-index:30;overflow-y:auto;overflow-x:hidden;transition:width var(--sidebar-duration) var(--sidebar-ease)}
-.sidebar-header{position:relative;display:flex;align-items:center;min-height:56px;flex-shrink:0}
-.sidebar-header>.brand-link{max-width:max(0px,calc(100% - 36px));overflow:hidden;transition:opacity var(--sidebar-duration) var(--sidebar-ease)}
-.sidebar-header .accord-brand-name{white-space:nowrap;font-size:14px;line-height:20px}
+.sidebar-header{position:relative;display:flex;align-items:center;min-height:56px;margin-bottom:8px;flex-shrink:0}
+.sidebar-header>.workspace-home{max-width:max(0px,calc(100% - 36px));overflow:hidden;transition:opacity var(--sidebar-duration) var(--sidebar-ease)}
 .sidebar-toggle{position:absolute;right:0;width:32px;height:36px;color:var(--muted-foreground);flex-shrink:0}
 .sidebar-toggle>svg,.sidebar-toggle-mark{position:absolute;inset:0;margin:auto;transition:opacity 220ms var(--sidebar-ease),transform 300ms var(--sidebar-ease)}
 .sidebar-toggle>svg{width:18px;height:18px}
-.sidebar-toggle-mark{width:32px}
 .sidebar-toggle-mark,.sidebar-expand-icon{opacity:0;transform:scale(.85)}
-.app-sidebar[data-collapsed=true] .sidebar-header>.brand-link{opacity:0;pointer-events:none}
+.app-sidebar[data-collapsed=true] .sidebar-header>.workspace-home{opacity:0;pointer-events:none}
 .app-sidebar[data-collapsed=true] .sidebar-toggle{width:42px}
 .app-sidebar[data-collapsed=true] .sidebar-collapse-icon{opacity:0;transform:scale(.85)}
 .app-sidebar[data-collapsed=true] .sidebar-toggle-mark{opacity:1;transform:scale(1)}
@@ -168,12 +171,18 @@ html body { background: var(--background); color: var(--foreground); }
 .skeleton-shimmer::after{content:"";position:absolute;inset:0;transform:translateX(-100%);background:linear-gradient(90deg,transparent,var(--shimmer),transparent);animation:content-shimmer 1.8s ease-in-out infinite}
 @keyframes content-shimmer{to{transform:translateX(100%)}}
 @media(prefers-reduced-motion:reduce){.skeleton-shimmer::after{animation:none;transform:none;background:none}}
-.workspace-card{display:flex;align-items:center;justify-content:start;gap:8px;width:100%;height:auto;min-height:40px;margin:0 0 16px;padding:6px 8px;border:0;border-radius:8px;background:color-mix(in srgb,var(--secondary) 75%,var(--card));box-shadow:none;white-space:normal;text-align:left;color:var(--foreground)}
-.workspace-icon{display:grid;place-items:center;width:28px;height:28px;flex-shrink:0;border-radius:6px;background:var(--muted);color:var(--muted-foreground)}
+.workspace-home{display:flex;align-items:center;gap:8px;width:fit-content;color:var(--foreground);text-decoration:none;border-radius:8px}
+.workspace-home strong{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:14px;font-weight:600;line-height:20px;letter-spacing:-.01em}
+.workspace-icon{display:grid;place-items:center;width:28px;height:28px;flex-shrink:0;border-radius:8px;background:var(--foreground);color:var(--background);font-size:13px;line-height:1;font-weight:600}
+.workspace-icon:empty{background:var(--muted)}
 .workspace-icon[data-logo]{padding:2px;background:#fff;box-shadow:inset 0 0 0 1px var(--border)}
-.workspace-icon img{max-width:100%;max-height:100%;border-radius:4px;object-fit:contain}
-.workspace-identity{min-width:0;flex:1}
-.workspace-card strong{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:14px;font-weight:600;line-height:20px}
+.workspace-icon img{max-width:100%;max-height:100%;border-radius:6px;object-fit:contain}
+/* The product stands quietly below the person. */
+.sidebar-product{display:flex;align-items:center;min-height:44px;margin:12px -16px -16px;padding-left:28px;border-top:1px solid var(--shell-border);overflow:hidden}
+.sidebar-product .brand{gap:8px}
+.sidebar-product .accord-brand-mark{width:20px}
+.sidebar-product .accord-brand-name{white-space:nowrap;font-size:12px;line-height:16px;font-weight:500;letter-spacing:0;color:var(--muted-foreground);transition:opacity var(--sidebar-duration) var(--sidebar-ease)}
+.app-sidebar[data-collapsed=true] .sidebar-product .accord-brand-name{opacity:0}
 /* A person without a photo: Neander's own look, equal in light and dark. */
 [data-avatar]{--ink:var(--avatar-ink);display:grid;place-items:center;flex:none;width:36px;height:36px;overflow:hidden;border:0;border-radius:50%;background:linear-gradient(var(--avatar-top), var(--avatar-bottom));color:var(--ink);font-size:13px;line-height:1;font-weight:500;text-shadow:0 1px 1px rgb(255 255 255 / 33%);box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--ink) 9%, transparent), inset 0 2px 3px rgb(255 255 255 / 40%), inset 0 -1px 2px color-mix(in srgb, var(--ink) 15%, transparent), 0 1px 2px color-mix(in srgb, var(--ink) 10%, transparent), 0 3px 8px color-mix(in srgb, var(--avatar-bottom) 20%, transparent)}
 [data-avatar="small"]{width:30px;height:30px;font-size:12px}
@@ -224,7 +233,7 @@ html body { background: var(--background); color: var(--foreground); }
 [data-side-person]:is(:hover,[data-state=open]) small{color:var(--secondary-foreground)}
 .app-main{margin-left:var(--sidebar-width);min-width:0;width:calc(100% - var(--sidebar-width));display:flex;flex-direction:column;transition:margin-left var(--sidebar-duration) var(--sidebar-ease),width var(--sidebar-duration) var(--sidebar-ease)}
 /* Keep one set of controls mounted. Native transitions can reverse mid-flight. */
-.app-sidebar :is(.workspace-card,.workspace-identity,.sidebar-label,[data-count-badge],.nav-caption,.email-setup-note,.sidebar-note-copy,.user-block,[data-side-person],[data-side-person]>*){transition-property:opacity,transform,min-width,max-width,max-height,padding,margin,gap,grid-template-columns,width;transition-duration:var(--sidebar-duration);transition-timing-function:var(--sidebar-ease)}
+.app-sidebar :is(.sidebar-label,[data-count-badge],.nav-caption,.email-setup-note,.sidebar-note-copy,.user-block,[data-side-person],[data-side-person]>*){transition-property:opacity,transform,min-width,max-width,max-height,padding,margin,gap,grid-template-columns,width;transition-duration:var(--sidebar-duration);transition-timing-function:var(--sidebar-ease)}
 .app-sidebar :is(nav a,.settings-link){overflow:hidden;transition:background var(--motion-popup) var(--motion-ease),color var(--motion-popup) var(--motion-ease),gap var(--sidebar-duration) var(--sidebar-ease)}
 /* A clicked item drops its grey hover at once, so no grey fades over the highlight gliding in. */
 .app-sidebar :is(nav a,.settings-link).active{transition:color var(--motion-popup) var(--motion-ease),gap var(--sidebar-duration) var(--sidebar-ease)}
@@ -239,10 +248,9 @@ html body { background: var(--background); color: var(--foreground); }
 .user-block{display:grid;grid-template-columns:minmax(0,1fr) 32px}
 .user-block>[data-slot=button]{grid-column:2}
 .sidebar-user-copy{min-width:0;max-height:42px;overflow:hidden;white-space:nowrap}
-.app-sidebar[data-collapsed=true] :is(.sidebar-label,[data-count-badge],.workspace-identity){max-width:0;opacity:0;transform:translateX(-6px)}
+.app-sidebar[data-collapsed=true] :is(.sidebar-label,[data-count-badge]){max-width:0;opacity:0;transform:translateX(-6px)}
 .app-sidebar[data-collapsed=true] [data-count-badge]{min-width:0;padding-inline:0}
 .app-sidebar[data-collapsed=true] :is(nav a,.settings-link){gap:0}
-.app-sidebar[data-collapsed=true] .workspace-card{padding-inline:0;gap:0;justify-content:center}
 .app-sidebar[data-collapsed=true] .nav-caption{max-height:0;margin-bottom:0;opacity:0}
 .app-sidebar[data-collapsed=true] .email-setup-note{max-height:42px;padding:12px 13px;gap:0}
 .app-sidebar[data-collapsed=true] :is(.sidebar-note-copy,.sidebar-user-copy){opacity:0;transform:translateX(-6px)}
@@ -267,9 +275,14 @@ html body { background: var(--background); color: var(--foreground); }
 .content-area [data-slot=card]{min-width:0;box-shadow:none;gap:20px;border-radius:14px;border-color:var(--shell-border)}
 .content-area [data-slot=card-title]{font-size:16px;line-height:24px;font-weight:600}
 .content-area [data-slot=card-header],.content-area [data-slot=card-content]{min-width:0}
-.content-area :is([data-slot=input],[data-slot=select-trigger],textarea){background:var(--card);border-color:var(--border);box-shadow:none}
-.content-area :is([data-slot=input],[data-slot=select-trigger],textarea):where(:not(:disabled,[aria-disabled=true],[data-disabled],[aria-invalid=true],.border-destructive)):hover{border-color:var(--input)}
-.content-area :is([data-slot=input],[data-slot=select-trigger],textarea):where(:not(:disabled,[aria-disabled=true],[data-disabled])):focus-visible{border-color:var(--ring);outline:2px solid var(--ring);outline-offset:2px}
+.content-area :is([data-slot=input],[data-slot=select-trigger],textarea){background:var(--card);border-color:var(--input);box-shadow:none}
+.content-area :is([data-slot=input],[data-slot=select-trigger],textarea):where(:not(:disabled,[aria-disabled=true],[data-disabled],[aria-invalid=true],.border-destructive)):hover{border-color:var(--field-hover)}
+.content-area :is([data-slot=input],[data-slot=select-trigger],textarea):where(:not(:disabled,[aria-disabled=true],[data-disabled])):focus-visible{border-color:var(--field-focus);outline:2px solid transparent;box-shadow:none}
+/* An empty box to tick has nothing but its edge, so that one stays easy to find. */
+:is([data-slot=checkbox],[data-slot=radio-group-item])[data-state=unchecked]{border-color:var(--field-focus)}
+/* The same in windows and drawers. A list to choose from has no caret, so the keyboard gets a soft halo there. */
+:is([data-slot=input],[data-slot=textarea]):where(:not([aria-invalid=true])):focus-visible{border-color:var(--field-focus);box-shadow:none}
+[data-slot=select-trigger]:where(:not([aria-invalid=true])):focus-visible{border-color:var(--field-focus);box-shadow:0 0 0 3px color-mix(in srgb,var(--field-focus) 35%,transparent)!important}
 .content-area :is([data-slot=input],[data-slot=select-trigger],textarea):is([aria-invalid=true],.border-destructive){border-color:var(--destructive)}
 .content-area [data-slot=button][data-variant=outline]{background:var(--card);box-shadow:none}
 .content-area [data-slot=button][data-variant=outline]:hover{background:var(--secondary);color:var(--foreground)}
@@ -338,12 +351,23 @@ html body { background: var(--background); color: var(--foreground); }
 .status-completed{color:var(--foreground)}
 .status-sent,.status-viewed,.status-part-signed{color:var(--brand-foreground);background:var(--brand-soft);border-color:transparent}
 .table-footer{display:flex;justify-content:space-between;gap:12px;padding:16px 24px;font-size:12px;color:var(--muted-foreground);border-top:1px solid var(--shell-border)}
-.sender-summary{margin-top:24px}
-.sender-usage{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px 24px}
-.sender-usage li{display:flex;align-items:center;gap:12px;min-width:0}
-.sender-usage li>div{min-width:0}
-.sender-usage strong{font-size:14px;font-weight:500;overflow-wrap:anywhere}
-.sender-usage p{font-size:12px;color:var(--muted-foreground);margin-top:3px}
+/* A number that opens what is behind it. */
+.stat-card:has(.stat-open){position:relative;transition:background-color var(--motion-popup) var(--motion-ease)}
+.stat-card:has(.stat-open):hover{background:color-mix(in srgb,var(--secondary) 50%,var(--card))}
+.stat-open{display:flex;align-items:center;gap:4px;margin-top:0;padding:0;border:0;background:none;font-size:12px;line-height:1.5;color:var(--muted-foreground);text-align:left;cursor:pointer}
+.stat-open::after{content:"";position:absolute;inset:0;border-radius:inherit}
+.stat-open:focus-visible{outline:0}
+.stat-card:has(.stat-open:focus-visible){outline:2px solid var(--ring);outline-offset:2px}
+.stat-open svg{width:14px;height:14px;flex:none}
+.sender-usage{width:100%;font-size:14px;border-collapse:collapse}
+.sender-usage thead th{padding:0 0 8px;border-bottom:1px solid var(--border);font-size:12px;font-weight:500;color:var(--muted-foreground)}
+/* The numbers take what they need, so a name breaks between its words only. */
+.sender-usage :is(th,td):not(:first-child){width:1%;padding-left:clamp(12px,4vw,32px);white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
+.sender-usage th:first-child{text-align:left}
+.sender-usage tbody :is(th,td){height:52px;border-bottom:1px solid color-mix(in srgb,var(--border) 55%,var(--card));font-weight:400}
+.sender-usage tbody tr:last-child>*{border-bottom:0}
+.sender-usage tbody th>span{display:flex;align-items:center;gap:12px;min-width:0}
+.sender-usage strong{font-size:14px;font-weight:500;overflow-wrap:break-word}
 .app-footer{border-top:1px solid var(--shell-border);padding:18px 24px;display:flex;justify-content:space-between;gap:16px;color:var(--muted-foreground);font-size:12px}
 .empty-state{text-align:center;padding:56px 24px;color:var(--muted-foreground);font-size:14px;border-top:1px solid var(--shell-border)}
 .empty-state svg{margin:0 auto 16px;width:28px;height:28px;opacity:.6}
@@ -397,7 +421,6 @@ html body { background: var(--background); color: var(--foreground); }
  .stats-grid{gap:12px}
  .stat-card [data-slot=card-content]{padding-inline:16px}
  .advanced-filters{grid-template-columns:repeat(3,minmax(0,1fr))}
- .sender-usage{grid-template-columns:repeat(2,minmax(0,1fr))}
  .invite-grid{grid-template-columns:minmax(0,1fr) 180px}
  .invite-grid>[data-slot=button]{justify-self:start;grid-column:1/-1}
 }
@@ -431,7 +454,6 @@ html body { background: var(--background); color: var(--foreground); }
  .stats-grid{grid-template-columns:repeat(6,minmax(0,1fr))}
  .stat-card{grid-column:span 2}
  .stat-card:nth-last-child(-n+2){grid-column:span 3}
- .sender-usage{grid-template-columns:1fr}
  .search-input{flex-basis:100%}
  .status-filter{flex:1 1 160px}
  .advanced-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -538,7 +560,7 @@ html body { background: var(--background); color: var(--foreground); }
 /* Transitions reverse from their current position on rapid toggles. The named
    CSS animations give Radix Presence the same duration before portal removal. */
 :is([data-slot=select-content],[data-slot=dropdown-menu-content],[data-slot=dropdown-menu-sub-content],[data-slot=popover-content],[data-slot=tooltip-content],[data-slot=dialog-content],[data-slot=alert-dialog-content]){opacity:1;transform:translateY(0) scale(1);transition:opacity var(--motion-popup) var(--motion-ease),transform var(--motion-popup) var(--motion-ease);animation:accord-presence-in var(--motion-popup) var(--motion-ease)}
-:is([data-slot=select-content],[data-slot=dropdown-menu-content],[data-slot=dropdown-menu-sub-content],[data-slot=popover-content],[data-slot=tooltip-content],[data-slot=dialog-content],[data-slot=alert-dialog-content])[data-state=closed]{opacity:0;transform:translateY(4px) scale(.98);animation:accord-presence-out var(--motion-popup) var(--motion-ease);pointer-events:none}
+:is([data-slot=select-content],[data-slot=dropdown-menu-content],[data-slot=dropdown-menu-sub-content],[data-slot=popover-content],[data-slot=dialog-content],[data-slot=alert-dialog-content])[data-state=closed]{opacity:0;transform:translateY(4px) scale(.98);animation:accord-presence-out var(--motion-popup) var(--motion-ease);pointer-events:none}
 :is([data-slot=dialog-overlay],[data-slot=alert-dialog-overlay]){opacity:1;transition:opacity var(--motion-popup) var(--motion-ease);animation:accord-presence-in var(--motion-popup) var(--motion-ease)}
 :is([data-slot=dialog-overlay],[data-slot=alert-dialog-overlay])[data-state=closed]{opacity:0;animation:accord-presence-out var(--motion-popup) var(--motion-ease)}
 [data-slot=dialog-overlay]:is([data-motion=drawer],[data-motion=menu]){animation-duration:var(--motion-panel);transition-duration:var(--motion-panel)}
