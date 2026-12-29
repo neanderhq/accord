@@ -36,6 +36,7 @@ function drawingProblem(strokes:Strokes,what:string){
  if(Math.max(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys))<40)return `Draw your ${what} a little larger.`;
  return strokes.length>20?`Draw your ${what} with fewer strokes, or type it.`:"";
 }
+const untypable="Only Western European characters can be typed. Choose Draw instead.";
 const typed=(mark?:Mark)=>mark&&"text" in mark?mark:undefined,drawn=(mark?:Mark)=>mark&&"strokes" in mark?mark.strokes:undefined;
 /** The writing exactly as the document will have it. */
 const Sample=({type,text}:{type:"signature"|"initials";text:string})=><span className="signature-sample" data-paper=""><AnswerInk type={type} value={typable(text)?text.trim():""} box={{width:220,height:44}}/></span>;
@@ -53,14 +54,15 @@ export function SignatureDialog({kind,name,marks,filled,onUse,onEmpty,onClose}:{
    const message=drawingProblem(strokes,what);if(message)return setProblem(message);
    return onUse({...marks,[kind]:{strokes}});
   }
-  const message=!value.trim()?`Type your ${signature?"name":"initials"}.`:!typable(value)?"Only Western European characters can be typed. Choose Draw instead.":"";
+  const message=!value.trim()?`Type your ${signature?"name":"initials"}.`:!typable(value)?untypable:"";
   if(message){setProblem(message);return input.current?.focus();}
   if(!signature)return onUse({...marks,initials:{text:letters.trim()}});
   // The initials follow the name, so an initials field needs no second question.
   onUse({signature:{text:shows==="initials"?letters:text.trim(),name:text.trim()},initials:drawn(marks.initials)?marks.initials:{text:letters}});
  }
  const change=(next:string)=>{setProblem("");if(signature){setText(next);setLetters(initialsOf(next));}else setLetters(next);};
- const message=problem&&<p id="signature-problem" role="alert" className="text-sm text-destructive">{problem}</p>;
+ // Letters that can’t be written are named while typing, not only at the end.
+ const said=problem||(mode==="type"&&!typable(value)?untypable:""),message=said&&<p id="signature-problem" role="alert" className="text-sm text-destructive">{said}</p>;
  return <Dialog open onOpenChange={open=>{if(!open)onClose();}}><DialogContent onCloseAutoFocus={event=>event.preventDefault()} onOpenAutoFocus={event=>{const field=input.current;
   // The name is filled in already, so a phone does not need its keyboard yet.
   if(field&&(matchMedia("(pointer:fine)").matches||!field.value)){event.preventDefault();field.focus();}}}>
@@ -69,7 +71,7 @@ export function SignatureDialog({kind,name,marks,filled,onUse,onEmpty,onClose}:{
    <Tabs value={mode} onValueChange={value=>{setMode(value);setProblem("");}} className="gap-5">
     <TabsList className="grid w-full grid-cols-2 group-data-[orientation=horizontal]/tabs:h-12"><TabsTrigger value="type">Type</TabsTrigger><TabsTrigger value="draw">Draw</TabsTrigger></TabsList>
     <TabsContent value="type" className="grid gap-5">
-     <div className="grid gap-2"><Label htmlFor="signature-text">{signature?"Full name":"Initials"}</Label><Input ref={input} id="signature-text" className="h-11" autoComplete="off" maxLength={signature?100:10} value={value} aria-invalid={!!problem||undefined} aria-describedby={problem?"signature-problem":undefined} onFocus={event=>event.target.select()} onChange={event=>change(event.target.value)}/>{message}</div>
+     <div className="grid gap-2"><Label htmlFor="signature-text">{signature?"Full name":"Initials"}</Label><Input ref={input} id="signature-text" className="h-11" autoComplete="off" maxLength={signature?100:10} value={value} aria-invalid={!!said||undefined} aria-describedby={said?"signature-problem":undefined} onFocus={event=>event.target.select()} onChange={event=>change(event.target.value)}/>{message}</div>
      {signature?<div className="grid gap-2"><p id="signature-shows" className="text-sm font-medium">Show in the document</p>
       <RadioGroup value={shows} onValueChange={setShows} aria-labelledby="signature-shows" className="gap-2">{([["name","Full name",text],["initials","Initials",letters]] as const).map(([id,label,sample])=><label key={id} className="signature-choice"><RadioGroupItem value={id} aria-label={label}/><span>{label}</span><Sample type="signature" text={sample}/></label>)}</RadioGroup></div>
      :<Sample type="initials" text={letters}/>}

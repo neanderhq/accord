@@ -63,6 +63,11 @@ test("empty company claim requires verified native identity and rolls back atomi
   assert.equal((await mailbox()).some(item=>item.email==="other@example.test"),false);
   assert.equal((await POST(request(claim("invalid","other@example.test")))).status,403);
   assert.equal((await POST(request(claim("invalid")))).status,401);
+  // The sign-in page only starts with a new company while nobody could sign in.
+  const {GET}=await import("../app/api/setup/route"),first=async()=>(await (await GET()).json()).firstCompany;
+  assert.equal(await first(),true);
+  await admin.query(`INSERT INTO "${schema}".staff_identities(user_id,tenant_id,provider_uid) VALUES('sample','sample','sample')`);assert.equal(await first(),false);
+  await admin.query(`DELETE FROM "${schema}".staff_identities`);
   await admin.query(`ALTER TABLE "${schema}".audit_events ADD CONSTRAINT reject_setup CHECK (event<>'first_workspace_created')`);
   assert.equal((await POST(request(claim(await link())))).status,500);
   assert.equal((await admin.query(`SELECT count(*)::int AS n FROM "${schema}".companies`)).rows[0].n,0);
@@ -76,6 +81,7 @@ test("empty company claim requires verified native identity and rolls back atomi
    FROM "${schema}".memberships m JOIN "${schema}"."user" u ON u.id=m.user_id JOIN "${schema}".staff_identities i ON i.user_id=u.id`);
   assert.deepEqual(record.rows.map(({provider_uid,...row})=>({...row,linked:Boolean(provider_uid)})),[{email,role:"admin",linked:true,audits:1}]);
   assert.equal((await POST(request(claim(codes[0])))).status,429);
+  assert.equal(await first(),false);
   await getPool().end();
  }finally{
   await new Promise<void>((resolve,reject)=>publisher.close(error=>error?reject(error):resolve()));

@@ -1,5 +1,6 @@
 import { consumeLimit } from "./features";
 import { z, ZodError } from "zod";
+import { plainProblems } from "@/lib/plain-problem";
 import { AppError, fail } from "./errors";
 import { getAuth } from "./auth";
 import { originTrusted } from "./origins";
@@ -9,7 +10,7 @@ export const noStore={"Cache-Control":"no-store, private","Referrer-Policy":"no-
 export function json(value:unknown,status=200) {return Response.json(value,{status,headers:noStore});}
 export async function handled(fn:()=>Promise<Response>) {try{return await fn();}catch(e){
   if(e instanceof AppError) return json({error:e.message,code:e.code},e.status);
-  if(e instanceof ZodError) return json({error:e.issues.map(i=>`${i.path.join(".")}: ${i.message}`).join("; "),code:"VALIDATION_ERROR"},400);
+  if(e instanceof ZodError) return json({error:plainProblems(e),code:"VALIDATION_ERROR"},400);
   const pgCode=(e as {code?:string})?.code;
   if(["ECONNREFUSED","ENOTFOUND","ETIMEDOUT","28P01","3D000","42P01"].includes(pgCode??"")) return json({code:"DATABASE_UNAVAILABLE",error:"Database unavailable or migrations missing. Check the isolated development DATABASE_URL and run the committed migration. No success has been recorded."},503);
   console.error("Accord request failed",{code:pgCode??"UNKNOWN"});

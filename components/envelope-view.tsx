@@ -7,7 +7,7 @@ import { copyText } from "@/lib/copy-text";
 import { formatMinute,formatMinuteUtc } from "@/lib/dates";
 import { envelopeStep,pushOpenedAddress,replaceAddress,withEnvelope,withEnvelopeStep,withEnvelopeTab } from "@/lib/envelope-address";
 import { canSignNow,envelopeArrival,envelopeParts,envelopeStory,names,underWay,type EnvelopePart } from "@/lib/envelope-story";
-import { copyTimeAfter,envelopePermissions,finishedStates,reminderDays } from "@/lib/envelope-wizard";
+import { copyTimeAfter,envelopePermissions,finishedStates,reminderDays,reminderText } from "@/lib/envelope-wizard";
 import type { EnvelopeView as Envelope,RecipientView,WorkspaceView } from "@/lib/ui-types";
 import { counted } from "@/lib/utils";
 import { api,ErrorNotice,Status,useWorkspace } from "./app-kit";
@@ -62,7 +62,7 @@ export function EnvelopeView({envelope,setEnvelope,workspace,addressed,arrived=f
   });
 
   // The one thing that fits what is happening. The rest is beside each person and in the menu.
-  const asked=canManage?canSignNow(envelope).filter(person=>!person.mail_problem):[];
+  const asked=canManage?canSignNow(envelope).filter(person=>!person.mail_problem&&!person.locked):[];
   const action=deleted?workspace.role==="admin"&&<Button type="button" disabled={busy} onClick={event=>{if(state!=="draft")return show("restore",event.currentTarget);run("",async()=>{await api("/api/manage/lifecycle",{method:"POST",body:JSON.stringify({envelopeId:id,action:"restore"})});await reread();return "Draft restored.";});}}><RotateCcw/>Restore</Button>
     :state==="completed"?envelope.outputs.length>0&&<Button type="button" disabled={busy} onClick={()=>run("",()=>saveSigned(envelope))}><Download/>{task.busy&&!task.at?"Checking the files…":documents.length>1?"Download signed files":"Download signed file"}</Button>
     :finished?canManage&&<Button type="button" disabled={busy} onClick={event=>show("reissue",event.currentTarget)}><FilePlus2/>Make a corrected copy</Button>
@@ -88,13 +88,13 @@ export function EnvelopeView({envelope,setEnvelope,workspace,addressed,arrived=f
       <section id="envelope-documents" tabIndex={-1} aria-labelledby="documents-title"><h2 id="documents-title">Documents</h2><EnvelopeFiles envelope={envelope} disabled={busy} onBusy={setChildBusy} onConfirmationPresence={onConfirmationPresence}/></section>
       <section aria-labelledby="details-title"><h2 id="details-title">Details</h2>
         <dl className="draft-summary">
-          <div><dt>Message</dt><dd>{envelope.title}{envelope.note?.trim()&&<small className="draft-note">{envelope.note.trim()}</small>}</dd></div>
+          <div><dt>Message</dt><dd>{envelope.title}{envelope.subject&&<small className="draft-note">Email subject: {envelope.subject}</small>}{envelope.note?.trim()&&<small className="draft-note">{envelope.note.trim()}</small>}</dd></div>
           {envelope.folder&&<div><dt>Folder</dt><dd>{envelope.folder}</dd></div>}
           {envelope.tags.length>0&&<div><dt>Tags</dt><dd>{envelope.tags.join(", ")}</dd></div>}
           {envelope.expires_at&&state!=="draft"&&<div><dt>Time to sign</dt><dd>{state==="expired"?"Ended ":"Until "}{formatMinute(envelope.expires_at)}</dd></div>}
           {canManage&&state!=="draft"&&<>
             <div><dt>Only {(envelope.copies?.length??0)>1?"get":"gets"} a copy</dt><dd>{envelope.copies?.length?<ul>{envelope.copies.map(copy=><li key={copy.id}><span className="review-copy">{copy.name||copy.email}<small>{copy.name&&`${copy.email} · `}{copyTimeAfter[copy.gets]}</small></span></li>)}</ul>:"Nobody else"}</dd>{!!envelope.copies?.length&&<Button type="button" variant="link" disabled={busy} aria-label="Change who gets a copy" onClick={event=>show("copy",event.currentTarget)}>Change</Button>}</div>
-            {open&&<div><dt>Reminders</dt><dd>{days?`After ${counted(days,"day")}`:"Off"}{emailOff&&<small className="draft-note">Email is switched off in this workspace, so nobody is reminded for now.</small>}</dd>{change}</div>}
+            {open&&<div><dt>Reminders</dt><dd>{reminderText(days)}{emailOff&&<small className="draft-note">Email is switched off in this workspace, so nobody is reminded for now.</small>}</dd>{change}</div>}
             {finished&&<div><dt>Retention</dt><dd>{lifecycle?.retention_at?`${lifecycle.archived_at?"":"Moves to the archived envelopes on "}${formatMinuteUtc(lifecycle.retention_at)}`:"Not set. It stays in the active list until you archive it."}</dd>{change}</div>}
           </>}
         </dl>

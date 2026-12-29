@@ -285,7 +285,7 @@ async function main() {
     for (const [width,height] of [[1440,900],[820,900],[375,812],[1280,600],[375,600]]) {
       await page.setViewportSize({width,height});
       await page.getByRole('link', {name:'Download recovery export'}).waitFor();
-      await page.getByText('Check delivery setup and scheduler status.', {exact:true}).waitFor();
+      await page.getByText('See whether email is on, and what to do while it is off.', {exact:true}).waitFor();
       assert.equal(await page.getByText('Recent job runs', {exact:true}).count(),0);
       assert.equal(await page.getByText('No job runs yet.', {exact:true}).count(),0);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
@@ -341,9 +341,17 @@ async function main() {
     const snapshot = await json(await context.request.post(`${origin.origin}/api/manage/template-save`, { headers, data: {
       envelopeId: proposal.id, name: 'Quota fixture', roles: [{ recipientId: recipient.id, name: 'Signer' }],
     } }));
-    const links = await json(await context.request.post(`${origin.origin}/api/manage/signing-links`, { headers, data: {
+    const publish = () => context.request.post(`${origin.origin}/api/manage/signing-links`, { headers, data: {
       action: 'publish', templateId: snapshot.id, title: 'Quota fixture',
-    } }));
+    } });
+    assert.equal((await json(await publish(), 409)).code, 'EMAIL_OFF');
+    // Publishing needs email settings but sends nothing. The container has no mail credentials.
+    const mailSettings = { AWS_REGION: 'us-east-1', NEANDER_EMAIL_FROM: 'no-reply@accord.test', AWS_SES_CONFIGURATION_SET: 'fixture' };
+    Object.assign(environment, mailSettings);
+    await restart();
+    const links = await json(await publish());
+    for (const key of Object.keys(mailSettings)) delete environment[key];
+    await restart();
     const publication = links.find(link => link.template_id === snapshot.id);
     assert.ok(publication);
     const proof = randomBytes(32).toString('base64url');

@@ -28,13 +28,14 @@ export async function navigationFixture(browser,origin,{role="admin",width=1440,
   if(path==="/api/workspace"&&method==="GET"){
    state.workspaceReads++;state.active++;state.maxActive=Math.max(state.maxActive,state.active);
    // Capture a response before waiting, so revocation tests exercise old data.
-   const status=state.status,value=status===200?{company:{id:state.company,name:"Northstar Studio"},role:state.role,userId:state.user,user:{name:"Alex Rivera",email:"alex@accord.test"},verificationOnly:true,developmentLinks:false,envelopes:structuredClone(state.envelopes)}:{error:"Fictional workspace access denied.",code:status===401?"SIGN_IN_REQUIRED":"MEMBERSHIP_REQUIRED"};
+   const status=state.status,value=status===200?{company:{id:state.company,name:"Northstar Studio"},role:state.role,userId:state.user,user:{name:"Alex Rivera",email:"alex@accord.test"},verificationOnly:!state.email,developmentLinks:false,envelopes:structuredClone(state.envelopes)}:{error:"Fictional workspace access denied.",code:{401:"SIGN_IN_REQUIRED",403:"MEMBERSHIP_REQUIRED"}[status]??"INTERNAL_ERROR"};
    const held=state.gates.get(path);if(held)await held.promise;state.active--;return json(route,value,status);
   }
   const held=state.gates.get(path);if(held)await held.promise;
   if(method==="GET"){
    if(state.resourceStatus!==200)return json(route,{error:"Fictional resource unavailable.",code:"FIXTURE_FAILURE"},state.resourceStatus);
    if(path==="/api/team")return json(route,[]);
+   if(path==="/api/setup")return json(route,{firstCompany:!!state.firstCompany});
    if(path==="/api/manage/settings")return json(route,{brand_name:"Northstar Studio",brand_color:"#2563eb",logo:null,retention_days:365,webhook_url:null,webhook_configured:false,emailConfigured:false,emailDispatchEnabled:false,schedulerConfigured:false,webhookDispatchEnabled:false});
    if(path==="/api/manage/templates")return json(route,[{id:"fixture-template",name:"Fixture reusable agreement",owner_id:"fixture-owner",created_at:envelope.created_at,roles:[]}]);
    if(["/api/manage/contacts","/api/manage/colleagues","/api/manage/bulk-send","/api/manage/signing-links","/api/manage/invites"].includes(path))return json(route,[]);
@@ -139,7 +140,7 @@ try{
   f.state.mutationStatus=status;await f.page.locator("#envelope-title").fill("Fictional refused title");
   // An ended session keeps the page under a sign-in dialog; lost access removes it. Neither lets the older answer back in.
   const kept=status===401?1:0,dialog=f.page.getByRole("dialog",{name:"You were signed out"});
-  if(status===401)await dialog.waitFor();else await f.page.getByText("Fictional editor access denied.",{exact:true}).waitFor();
+  if(status===401)await dialog.waitFor();else await f.page.getByRole("heading",{name:"You no longer have access",exact:true}).waitFor();
   assert.equal(await f.page.locator(".draft-editor").count(),kept);assert.equal(await f.page.locator("#envelope-title,.draft-editor input").first().isVisible().catch(()=>false),status===401);held.release();f.state.gates.clear();await f.page.waitForTimeout(80);assert.equal(await f.page.locator(".draft-editor").count(),kept);assert.equal(await dialog.count(),kept);assert.equal(await f.page.locator(".workspace-loading").count(),0);await f.finish();
   pass(`${status} invalidates the editor and rejects an older successful workspace response`);
  }
@@ -209,7 +210,7 @@ try{
  for(const width of [1440,390]){
   const f=await fixture({width}),{page,state}=f;Object.assign(state.envelopes[0],{state:"completed"});await f.start();await page.locator(".document-link").click();
   const drawer=page.locator(".envelope-drawer"),edit=drawer.getByRole("button",{name:"Change reminders and retention",exact:true}),dialog=page.getByRole("dialog",{name:"Reminders and retention",exact:true}),ask=page.getByRole("alertdialog",{name:"Discard unsaved changes?"});
-  const days=dialog.getByLabel("Reminder days",{exact:true}),keep=dialog.getByLabel("Retention days",{exact:true}),save=dialog.getByRole("button",{name:"Save",exact:true}),values=drawer.locator(".draft-summary>div").filter({hasText:"Retention"}).locator("dd");
+  const days=dialog.getByLabel("Remind every … days",{exact:true}),keep=dialog.getByLabel("Retention days",{exact:true}),save=dialog.getByRole("button",{name:"Save",exact:true}),values=drawer.locator(".draft-summary>div").filter({hasText:"Retention"}).locator("dd");
   const closed=async()=>{await dialog.waitFor({state:"detached"});assert.equal(await drawer.isVisible(),true);assert.equal(await edit.evaluate(node=>node===document.activeElement),true);};
   await edit.waitFor();assert.deepEqual(await values.allInnerTexts(),["Not set. It stays in the active list until you archive it."]);assert.equal(await drawer.locator("#reminder-days,#retention-days").count(),0);
   await edit.click();await days.waitFor();assert.equal(await days.inputValue(),"3");assert.equal(await keep.inputValue(),"");assert.equal(await save.isDisabled(),true);

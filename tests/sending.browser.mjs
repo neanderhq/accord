@@ -93,9 +93,9 @@ await check("an automatic save that fails is told without taking the focus from 
  state.answers.clear();await button(drawer,"Try again").click();await wait(()=>list[0].recipients[0].name==="Avery Kept","the draft was not saved");await drawer.getByText("Fixture save failed.").waitFor({state:"detached"});
 });
 
-await check("a draft changed elsewhere offers the latest version instead of writing over it",async({state,list,show})=>{
+await check("a draft changed elsewhere offers the latest version instead of writing over it",async({page,state,list,show})=>{
  const drawer=await show(),[draft]=list;draft.version=9;draft.title="Changed elsewhere";await named(drawer).fill("Mine");
- await button(drawer,"Open the latest version").click();await wait(async()=>await drawer.locator("#envelope-title").inputValue()==="Changed elsewhere","the latest version was not opened");assert.equal(await named(drawer).inputValue(),"Avery Morgan");assert.equal(state.saves,0);
+ await button(drawer,"Open the latest version").click();await button(page.getByRole("alertdialog"),"Open the latest version").click();await wait(async()=>await drawer.locator("#envelope-title").inputValue()==="Changed elsewhere","the latest version was not opened");assert.equal(await named(drawer).inputValue(),"Avery Morgan");assert.equal(state.saves,0);
  await named(drawer).fill("Mine again");await saved(state,1);assert.equal(draft.recipients[0].name,"Mine again");
 });
 
@@ -284,4 +284,40 @@ await check("the menu of a draft shares, saves a template, shows the activity an
  state.answers.set("POST manage/lifecycle",{status:409,body:{error:"A template uses this draft."}});await pick("Delete draft","Delete this draft?");await button(ask,"Delete draft").click();await ask.getByText("A template uses this draft.").waitFor();
  state.answers.clear();await button(ask,"Delete draft").click();await drawer.waitFor({state:"detached"});assert.ok(list[0].lifecycle.deleted_at);await wait(async()=>await page.locator(".document-link").count()===0,"the deleted draft is still listed");
 });
+
+await check("saved contacts are offered for signers and copies, by mouse and keys, and Escape only closes the list",async({page,state,envelopes,create})=>{
+ state.contacts=[["Avery Morgan","avery@client.test"],["Dana Okafor","dana@client.test"],["Mina Danvers","mina@client.test"]].map(([name,email],index)=>({id:`c${index}`,name,email}));
+ const drawer=await create(),offered=()=>drawer.getByRole("option").allInnerTexts().then(all=>all.map(text=>text.split("\n")[0]));
+ await named(drawer).pressSequentially("dan");await drawer.getByRole("option").first().waitFor();assert.deepEqual(await offered(),["Dana Okafor","Mina Danvers"]);if(process.env.SHOTS)await page.screenshot({path:`${process.env.SHOTS}/contacts.png`});
+ await page.keyboard.press("Escape");await drawer.getByRole("listbox").waitFor({state:"detached"});assert.equal(await named(drawer).inputValue(),"dan");assert.equal(await page.getByRole("alertdialog").count(),0);
+ await page.keyboard.press("ArrowDown");await page.keyboard.press("ArrowDown");await page.keyboard.press("Enter");assert.deepEqual([await named(drawer).inputValue(),await mailed(drawer).inputValue()],["Dana Okafor","dana@client.test"]);
+ await button(drawer,"Add another person").click();await mailed(drawer,1).pressSequentially("d");await page.waitForTimeout(150);assert.deepEqual(await offered(),["Mina Danvers"],"somebody is offered twice");await drawer.getByRole("option",{name:/Mina/}).click();assert.equal(await named(drawer,1).inputValue(),"Mina Danvers");
+ await button(drawer,"Add someone who only gets a copy").click();const copy=drawer.locator("[id^=copy-email-]");await copy.pressSequentially("a");await drawer.getByRole("option",{name:/Avery Morgan/}).click();assert.equal(await copy.inputValue(),"avery@client.test");assert.equal(await drawer.locator("[id^=copy-name-]").inputValue(),"Avery Morgan");void envelopes;
+},{list:[]});
+await check("the email subject is the sender's own, and the usual one shows until then",async({page,list,state,show})=>{
+ const drawer=await show(),subject=drawer.locator("#envelope-subject");assert.match(await subject.getAttribute("placeholder"),/Fixture agreement/);await subject.fill("Your studio contract");await saved(state,1);assert.equal(list[0].subject,"Your studio contract");
+ await cont(drawer);await drawn(drawer);await cont(drawer);await drawer.locator(".draft-summary").getByText("Your studio contract").waitFor();void page;
+},()=>({email:true,list:[envelope("Fixture agreement")]}));
+await check("opening the latest version first says what would be lost",async({page,list,state,show})=>{
+ const drawer=await show(),[draft]=list;draft.version=9;draft.title="Changed elsewhere";await named(drawer).fill("Mine");await button(drawer,"Open the latest version").click();
+ const ask=page.getByRole("alertdialog",{name:"Open the latest version?"});await ask.getByText("will be lost: the people.",{exact:false}).waitFor();await button(ask,"Keep my changes here").click();await ask.waitFor({state:"detached"});assert.equal(await named(drawer).inputValue(),"Mine");assert.equal(state.saves,0);
+});
+await check("somebody who may only read is told so instead of getting the form",async({page,state,start})=>{
+ state.role="read-only";await start();await page.goto(`${new URL(page.url()).origin}/envelopes/new`);await page.getByText("You can’t send envelopes.").waitFor();assert.equal(await page.locator("[data-draft],#pdf-upload").count(),0);assert.equal(state.created,0);
+},{list:[]});
+await check("a reload brings back the draft that was just made on the page of its own",async({page,state,start})=>{
+ await start();await page.goto(`${new URL(page.url()).origin}/envelopes/new`);const form=page.locator("[data-draft]");await form.waitFor();await form.locator("#pdf-upload").setInputFiles(upload("Studio agreement.pdf"));await button(form,"Remove Studio agreement.pdf").waitFor();
+ await wait(()=>new URL(page.url()).searchParams.has("envelope"),"the address doesn’t name the draft");await page.reload();await button(form,"Remove Studio agreement.pdf").waitFor();assert.equal(state.created,1);
+},{list:[]});
+for(const [width,dark] of [[1440,false],[390,true],[320,false]])await check(`zoom while placing: larger, smaller and back, and a field lands where it is put (${width}px)`,async({page,state,show})=>{
+ const drawer=await show();await cont(drawer);await drawn(drawer);
+ assert.deepEqual(await drawer.locator(".place-tools button").evaluateAll(all=>all.filter(tool=>{const word=document.createRange();word.selectNodeContents(tool);return word.getBoundingClientRect().right>tool.getBoundingClientRect().right-4;}).map(tool=>tool.textContent)),[],"a field name touches the edge of its button");
+ const zoom=drawer.getByRole("group",{name:"Zoom"}),sheet=()=>drawer.locator(".document-page").first().boundingBox(),before=await sheet();
+ await button(zoom,"Zoom in").click();await button(zoom,"Zoom in").click();await wait(async()=>Math.abs((await sheet()).width/before.width-1.5)<.02,"the page is not one and a half times as large");if(process.env.SHOTS)await page.screenshot({path:`${process.env.SHOTS}/zoom-place-${width}.png`});
+ const box=await zoom.boundingBox();assert.ok(box.x>=0&&box.x+box.width<=width&&box.y+box.height<=page.viewportSize().height,"the zoom control is not on the screen");assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,"the whole page became wider");
+ await button(drawer,"Signature").click();const area=await drawer.locator(".place-desk").boundingBox(),spot=[area.x+area.width/2,area.y+area.height/2],place=await layer(drawer).boundingBox();await page.mouse.click(...spot);await wait(async()=>await boxes(drawer).count()===1,"the field was not placed");
+ // The tools may move the page a little, so the place is compared on the page.
+ const now=await layer(drawer).boundingBox(),put=await boxes(drawer).first().boundingBox(),x=spot[0]-place.x+now.x,y=spot[1]-place.y+now.y;assert.ok(x>=put.x-1&&x<=put.x+put.width+1&&y>=put.y-1&&y<=put.y+put.height+1,`the field is not where it was put: ${JSON.stringify({x,y,put})}`);
+ await button(zoom,"Zoom 150%. Back to 100%").click();await wait(async()=>Math.abs((await sheet()).width-before.width)<1,"100% is not the size from before");await button(zoom,"Zoom out").click();await wait(async()=>(await sheet()).width<before.width*.8,"the page did not get smaller");void state;
+},()=>({width,height:width<500?844:960,dark,touch:width<500,list:[two()]}));
 await finish();

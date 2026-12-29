@@ -1,7 +1,7 @@
 // The drawer around an envelope: opening, closing, sizes and roles, and a sent envelope inside it. Run it against a running local copy.
 import assert from "node:assert/strict";
 import { choice } from "./helpers/browser-checks.mjs";
-import { envelope,envelopeChecks,file,gate,person,wait } from "./helpers/envelopes.mjs";
+import { envelope,envelopeChecks,file,gate,person,signature,wait } from "./helpers/envelopes.mjs";
 
 const {check,finish}=await envelopeChecks(process.env.ACCORD_DRAWER_ORIGIN||"http://127.0.0.1:56327",choice(process.argv[2]));
 const button=(where,name)=>where.getByRole("button",{name,exact:true});
@@ -66,6 +66,30 @@ for(const [width,height] of [[1440,1300],[390,1100],[1280,600]])await check(`the
  await show();for(const name of ["Documents and people","Place fields","Review and send"]){await ends(".draft-footer",".draft-body",name);if(name!=="Review and send")await button(drawer,"Continue").click();if(name==="Documents and people")await drawer.locator(".place-desk").waitFor();}
 },()=>({width,height,list:[envelope("Fixture draft")]}));
 
+/** One height for every button and field: 36px with a mouse, 44px on phones and for touch. Cards and the small buttons on them are not part of it, and no shadow: a focused one may have its ring. */
+const heights=(where,wanted,name)=>where.evaluate((el,wanted)=>[...el.querySelectorAll("[data-slot=button],[data-slot=dropdown-menu-trigger],[data-slot=input],[data-slot=select-trigger],.place-tools button,.place-jump button,.zoom button,summary")]
+ .filter(one=>one.checkVisibility()&&!one.closest(".file-tiles")&&(!one.matches("[data-variant=link]")||one.matches(".add-person")))
+ .map(one=>[one.getAttribute("aria-label")||one.textContent.trim()||one.id,one.getBoundingClientRect().height,one.matches(":focus")?"":getComputedStyle(one).boxShadow])
+ .flatMap(([label,height,shadow])=>[...(Math.abs(height-wanted)>.5?[`${label}: ${height}px`]:[]),...(/(?:rgba?|lab|oklch|oklab|color)\((?![^)]*[,/] ?0\))/.test(shadow)?[`${label}: ${shadow}`]:[])]),wanted).then(wrong=>assert.deepEqual(wrong,[],name));
+/** What stands in one row has one middle. */
+const level=async(name,...all)=>{const middles=await Promise.all(all.map(async one=>{const box=await one.boundingBox();return box.y+box.height/2;}));assert.ok(Math.max(...middles)-Math.min(...middles)<=1,`${name} is not in line: ${middles}`);};
+for(const [width,touch,dark] of [[1440,false,false],[1440,false,true],[720,false,false],[1024,true,false],[390,true,true]])await check(`buttons and fields have one height and stand in line on every step (${width}px, ${touch?"touch":"mouse"}, ${dark?"dark":"light"})`,async({page,list,drawer,settled,show})=>{
+ const wanted=touch?44:36,phone=width<700;await show("Fixture draft");
+ const bar=async()=>level("the bar at the top",...(await drawer.locator(".draft-heading-actions button").all()),...(width>900?[...(await drawer.locator(".envelope-steps li").all()),drawer.locator("[data-slot=dialog-title]")]:[]));
+ const foot=async()=>{const box=await drawer.locator(".draft-footer").boundingBox();if(!phone)assert.ok(Math.abs(box.height-Math.max(65,wanted+25))<=1,`the bar below is ${box.height}px high`);await level("the bar below",...(await drawer.locator(".draft-footer>:visible").all()));};
+ for(const more of await drawer.locator("summary").all())await more.click();await heights(drawer,wanted,"Documents and people");await bar();await foot();
+ const row=drawer.locator(".person-row").first();await level("a person",row.locator(".person-grip"),row.locator(".avatar"),row.locator("input").first(),row.locator(".person-buttons"),...(phone?[]:[row.locator("input").nth(1)]));
+ await button(drawer,"Continue").click();await drawer.locator(".document-page[data-drawn]").first().waitFor();await settled();await heights(drawer,wanted,"Place fields");await bar();await foot();
+ await drawer.locator(".place-box>button").first().click();await drawer.locator(".place-field").waitFor();await heights(drawer,wanted,"a chosen field");await page.keyboard.press("Escape");
+ await button(drawer,"Continue").click();await drawer.locator(".draft-summary").waitFor();await settled();await heights(drawer,wanted,"Review and send");await bar();const changes=await drawer.getByRole("button",{name:/^Change /}).all();assert.ok(changes.length>3);for(const change of changes)await level(await change.getAttribute("aria-label"),change,change.locator("xpath=../dt"));await foot();
+ await button(drawer,"Close").click();await drawer.waitFor({state:"detached"});await page.locator(".document-link").filter({hasText:list[1].title}).click();await opened(drawer);await settled();await heights(drawer,wanted,"a sent envelope");await bar();
+ const signer=drawer.locator(".signing-people li").first();await level("a person who signs",...(await signer.getByRole("button").all()),...(phone?[]:[signer.locator(".avatar")]));
+ await part(page,drawer,"Reminders and retention");const dialog=page.getByRole("dialog",{name:"Reminders and retention"});await dialog.waitFor();await dialog.evaluate(node=>Promise.all(node.getAnimations().map(one=>one.finished)));if(!touch)await heights(dialog,wanted,"a dialog");await page.keyboard.press("Escape");await dialog.waitFor({state:"detached"});
+},()=>{
+ const draft=envelope("Fixture draft",{routing:"sequential",recipients:[person("Avery Morgan"),person("Jordan Lee",2)],documents:[file("Fixture agreement.pdf"),file("Fixture schedule.pdf")]});draft.fields.push(signature(draft,1),signature(draft,1,{documentId:draft.documents[1].id}));
+ return {width,height:960,touch,dark,email:true,list:[draft,sent()]};
+});
+
 await check("on a phone the drawer fills the screen, scrolls inside and never sideways",async({page,drawer,settled,show})=>{
  await show("Fixture draft");const box=await drawer.boundingBox();assert.equal(box.x,0);assert.equal(box.width,390);
  for(const name of ["Place fields","Review and send",""]){assert.equal(await drawer.evaluate(el=>el.scrollWidth<=el.clientWidth),true);if(name)await button(drawer,"Continue").click();await settled();}
@@ -76,7 +100,7 @@ await check("on a phone the drawer fills the screen, scrolls inside and never si
 for(const role of ["read-only","sender"])await check(`${role==="sender"?"a colleague’s draft":"a draft without the right to send"} can be read, not changed`,async({page,state,drawer,start,show})=>{
  await start();assert.equal(await page.getByRole("link",{name:"Create envelope",exact:true}).count(),role==="sender"?1:0);await show();
  assert.equal(await drawer.locator("input").count(),0);await drawer.getByText("This draft hasn’t been sent yet.").waitFor();for(const name of ["Continue","Send","Add file","More for this draft","More for this envelope"])assert.equal(await button(drawer,name).count(),0,name);
- await drawer.getByText("envelope created",{exact:true}).waitFor();assert.equal(state.calls.some(call=>!call.startsWith("GET")),false);
+ await drawer.getByText("envelope created").waitFor();assert.equal(state.calls.some(call=>!call.startsWith("GET")),false);
 },()=>({role,list:[envelope("Fixture draft",role==="sender"?{owner_id:"another-fixture-owner"}:{})]}));
 
 await check("a draft that was deleted can only be brought back, by an administrator",async({state,list,drawer,show})=>{

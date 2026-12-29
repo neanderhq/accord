@@ -86,7 +86,7 @@ try{
  for(let i=0;i<8;i++){
   await page.keyboard.press('Tab');tabNames.push(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')));
  }
- assert.deepEqual(tabNames,['Northstar Studio · Administrator','Overview','Envelopes','Team','Settings & integrations','Sign out','Workspace setup','Email setup guide']);
+ assert.deepEqual(tabNames,['Northstar Studio · Administrator','Overview','Envelopes','Team','Settings & integrations','Sign out','Workspace setup','What to do while email is off']);
  assert.equal(await sidebar(page).locator('.brand-link').getAttribute('tabindex'),'-1');
  await toggle(page).focus();await page.keyboard.press('Enter');await layout(page,false);assert.equal(await toggle(page).evaluate(node=>node===document.activeElement),true);
  await page.keyboard.press('Space');await layout(page,true);assert.equal(await toggle(page).evaluate(node=>node===document.activeElement),true);
@@ -129,7 +129,7 @@ try{
  }
  for(const height of [600,480]){
   await page.setViewportSize({width:1024,height});await noClippedControls(page);
-  const guide=page.getByRole('link',{name:'Email setup guide',exact:true});await guide.scrollIntoViewIfNeeded();assert.equal(await guide.isVisible(),true);
+  const guide=page.getByRole('link',{name:'What to do while email is off',exact:true});await guide.scrollIntoViewIfNeeded();assert.equal(await guide.isVisible(),true);
   await toggle(page).scrollIntoViewIfNeeded();await toggle(page).click();await layout(page,true);await noClippedControls(page);await toggle(page).scrollIntoViewIfNeeded();await toggle(page).click();await layout(page,false);
  }
  pass('desktop/tablet widths 901–1920px and short viewports keep settings, setup and sign out reachable without horizontal overflow');
@@ -167,8 +167,8 @@ try{
  }
  await reduced.page.keyboard.press('Shift');await toggle(reduced.page).focus();assert.equal(await reduced.page.locator('.sidebar-expand-icon').evaluate(node=>getComputedStyle(node).opacity),'1');
  await hint(reduced.page,sidebar(reduced.page).locator('.workspace-card'),'Northstar Studio · Viewer',true);
- assert.match(await reduced.page.locator('.app-main .email-setup-note').innerText(),/Ask your administrator to configure delivery\./);
- assert.equal(await reduced.page.getByRole('link',{name:'Email setup guide',exact:true}).count(),0);
+ assert.match(await reduced.page.locator('.app-main .email-setup-note').innerText(),/An administrator can see how to turn it on\./);
+ assert.equal(await reduced.page.getByRole('link',{name:'What to do while email is off',exact:true}).count(),0);
  await reduced.page.screenshot({path:`${evidence}/reduced-motion.png`});await reduced.finish();
  pass('reduced motion removes resize/crossfade animation while preserving focus, status discovery and viewer restrictions');
 
@@ -179,6 +179,8 @@ try{
  async function highlighted(track,mark,name,other){
   const link=track.getByRole('link',{name,exact:true}).first(),next=track.getByRole('link',{name:other,exact:true});
   await tint.page.waitForFunction(([mark,link])=>{const a=mark.getBoundingClientRect(),b=link.getBoundingClientRect();return b.width>0&&['x','y','width','height'].every(key=>Math.abs(a[key]-b[key])<1);},[await track.locator(mark).elementHandle(),await link.elementHandle()]);
+  // In a menu that just opened, the item’s own blue still fades out over the same blue.
+  await tint.page.waitForFunction(link=>link.closest('[data-slide-ready]')&&!link.getAnimations().length,await link.elementHandle());
   assert.deepEqual(await painted(track.locator(mark)),blue);assert.deepEqual(await painted(link),[0,0,0,0]);
   await next.hover();await tint.page.waitForTimeout(300);assert.deepEqual(await painted(next),grey);
  }

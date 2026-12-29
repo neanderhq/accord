@@ -30,6 +30,13 @@ export function SignIn({onSignedIn}:{onSignedIn:()=>void}){
       setCode(code);
     });
   },[]);
+  // A new installation has nobody who could sign in yet.
+  const chosen=useRef(false),[first,setFirst]=useState(false);
+  useEffect(()=>{
+    let active=true;
+    api<{firstCompany?:boolean}>("/api/setup").then(({firstCompany})=>{if(!active||!firstCompany||chosen.current)return;setFirst(true);setMode("setup");}).catch(()=>{/* Sign-in works without it. */});
+    return()=>{active=false;};
+  },[]);
   useEffect(()=>{
     if(!restoreFocus.current)return;
     restoreFocus.current=false;
@@ -38,11 +45,11 @@ export function SignIn({onSignedIn}:{onSignedIn:()=>void}){
   useEffect(()=>{
     if(error&&setup)errorRef.current?.focus();
   },[error,setup]);
-  function toggle(next:typeof mode){restoreFocus.current=true;setMode(current=>current===next?"login":next);setCode("");setError(null);setStatus("");}
+  function toggle(next:typeof mode){chosen.current=true;restoreFocus.current=true;setMode(current=>current===next?"login":next);setCode("");setError(null);setStatus("");}
 
   return <AuthFrame titleRef={titleRef}
     title={setup?"Set up your company":mode==="staff"?"Set up staff sign-in":"Welcome back"}
-    description={setup?(code?"Enter the email that received the link and create your admin password.":"Use the email address you published with in Neander."):mode==="staff"?"Use the email address already on your company’s staff list.":"Sign in to your company workspace."}
+    description={setup?(code?"Enter the email that received the link and create your admin password.":first?"Nobody uses this workspace yet. Enter the email address you published with in Neander, and we send you a link to begin.":"Use the email address you published with in Neander."):mode==="staff"?"Use the email address already on your company’s staff list.":"Sign in to your company workspace."}
     options={<>
       <button type="button" data-action="secondary" disabled={busy} onClick={()=>toggle("setup")}>{setup?"Back to sign in":"Set up a new company"}</button>
       {!setup&&<button type="button" data-action="secondary" disabled={busy} onClick={()=>toggle("staff")}>{mode==="staff"?"Back to sign in":"Set up staff sign-in"}</button>}

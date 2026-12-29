@@ -31,7 +31,11 @@ export function parseCalendarDay(text:string):string{
  return !Number.isNaN(date.getTime())&&date.toISOString().slice(0,10)===iso?iso:"";
 }
 /** The calendar day it is now in the signer's time zone, by the server's clock: `ahead` is how far that clock is ahead of this device's. */
-export function dayNow(ahead:number,timeZone?:string,now=Date.now()):string{
- const part=Object.fromEntries(new Intl.DateTimeFormat("en-US",{timeZone,year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date(now+ahead)).map(({type,value})=>[type,value]));
- return `${part.year.padStart(4,"0")}-${part.month}-${part.day}`;
+export const dayNow=(ahead:number,timeZone?:string,now=Date.now()):string=>dayIn(timeZone)(now+ahead);
+/** The calendar day of a moment in a time zone, or in this device's own when it is left out. */
+export function dayIn(timeZone?:string):(moment:string|number|Date)=>string{
+ const format=new Intl.DateTimeFormat("en-US",{timeZone,year:"numeric",month:"2-digit",day:"2-digit"});
+ return moment=>{const part=Object.fromEntries(format.formatToParts(new Date(moment)).map(({type,value})=>[type,value]));return `${part.year.padStart(4,"0")}-${part.month}-${part.day}`;};
 }
+export const ownTimeZone=()=>new Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC";
+export function knownTimeZone(timeZone:string):boolean{try{return !!new Intl.DateTimeFormat("en-US",{timeZone});}catch{return false;}}

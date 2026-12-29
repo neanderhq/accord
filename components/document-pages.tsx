@@ -8,6 +8,7 @@ import { pageSize } from "@/lib/page-place";
 import { ErrorNotice } from "./app-kit";
 import { Button } from "./ui/button";
 
+const MAX_PIXELS=12_000_000;
 export type DocumentState="loading"|"shown"|"failed";
 /** Whether the element is within `margin` of the screen. Stays false until the browser has looked. */
 function useNear(target:{current:HTMLElement|null},margin:string,enabled=true){
@@ -53,7 +54,9 @@ function Page({file,index,count,geometry,onShown,onFailed,children}:{file:PDFDoc
   let closed=false,drawing:{cancel:()=>void}|undefined;setFailed(false);
   (async()=>{
    const page=await file.getPage(index+1);if(closed)return;
-   const viewport=page.getViewport({scale:width/page.getViewport({scale:1}).width*Math.min(2,window.devicePixelRatio||1)});
+   const natural=page.getViewport({scale:1}),sharp=width/natural.width*Math.min(2,window.devicePixelRatio||1);
+   // Phones refuse a picture that is too large, which a page can become when it is shown larger.
+   const viewport=page.getViewport({scale:Math.min(sharp,Math.sqrt(MAX_PIXELS/(natural.width*natural.height)))});
    const next=document.createElement("canvas");next.width=Math.round(viewport.width);next.height=Math.round(viewport.height);
    const task=page.render({canvas:next,viewport});drawing=task;await task.promise;if(closed)return;
    target.width=next.width;target.height=next.height;target.getContext("2d")!.drawImage(next,0,0);next.width=next.height=0;setDrawn(true);
@@ -64,7 +67,7 @@ function Page({file,index,count,geometry,onShown,onFailed,children}:{file:PDFDoc
  useEffect(()=>{if(drawn&&seen)shown();},[drawn,seen]);
  return <div ref={frame} className="document-page" data-paper="" role="group" aria-label={`Page ${index+1} of ${count}`} data-drawn={drawn||undefined} style={{aspectRatio:`${size.width}/${size.height}`,"--pt":`calc(100cqw / ${size.width})`} as CSSProperties}>
   <canvas ref={canvas} aria-hidden="true"/>
-  {!drawn&&near&&(failed?<div className="document-page-note"><p role="alert">This page couldn’t be shown.</p><Button type="button" variant="outline" className="min-h-11" onClick={()=>setAttempt(value=>value+1)}>Try again</Button></div>:<div className="document-page-note"><p>Loading the page…</p></div>)}
+  {!drawn&&near&&(failed?<div className="document-page-note"><p role="alert">This page couldn’t be shown.</p><Button type="button" variant="outline" className="min-h-(--control)" onClick={()=>setAttempt(value=>value+1)}>Try again</Button></div>:<div className="document-page-note"><p>Loading the page…</p></div>)}
   {children}
  </div>;
 }
@@ -75,7 +78,7 @@ export function DocumentPages({id,name,url,code,geometry,onState,children}:{id:s
  useEffect(()=>{report(error?"failed":"loading");},[error]);
  return <section ref={section} id={id} tabIndex={-1} className="document" aria-label={name} aria-busy={!file&&!error}>
   <h2>{name}</h2>
-  {error?<div className="document-problem"><ErrorNotice error={error}/>{!closed&&<Button type="button" variant="outline" className="min-h-11" onClick={()=>{section.current?.focus();retry();}}>Try again</Button>}</div>
+  {error?<div className="document-problem"><ErrorNotice error={error}/>{!closed&&<Button type="button" variant="outline" className="min-h-(--control)" onClick={()=>{section.current?.focus();retry();}}>Try again</Button>}</div>
    :geometry.map((page,index)=><Page key={index} file={file} index={index} count={geometry.length} geometry={page} onShown={()=>onState?.("shown")} onFailed={()=>onState?.("failed")}>{children?.(index)}</Page>)}
  </section>;
 }

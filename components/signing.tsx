@@ -1,12 +1,12 @@
 "use client";
 import { useEffect, useEffectEvent, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { preload } from "react-dom";
-import Link from "next/link";
 import { ArrowRight, Check, PenLine, ShieldCheck, Signature } from "lucide-react";
 import { AccordBrand } from "./accord-brand";
 import { AnswerInk, SenderText } from "./answer-ink";
 import { api, ApiError, ErrorNotice } from "./app-kit";
 import { DocumentPages, type DocumentState } from "./document-pages";
+import { useZoom,ZoomControl } from "./zoom";
 import { SignatureDialog } from "./signature-dialog";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -37,7 +37,7 @@ const closedAfter:Record<string,string>={
 };
 type Branding={name:string;color:string;logo:string|null};
 type SigningView={branding:Branding;id:string;title:string;sender:string|null;note:string;state:string;now:string;expiresAt:string;recipient:{id:string;name:string;email:string;consented:boolean};fields:Field[];documents:DocumentView[]};
-function SigningHeader({branding}:{branding?:Branding}){return <header className="signing-header" style={branding?{borderTop:`4px solid ${branding.color ?? "var(--brand-accent)"}`}:undefined}><Link href="/" className="brand-link">{branding?.logo?<span className="brand"><img src={branding.logo} alt="" width="32" height="32"/><span>{branding.name}</span></span>:<AccordBrand name={branding?.name??"Neander E-Signatures"}/>}</Link><span className="text-sm text-muted-foreground">Review and sign on any device</span></header>;}
+function SigningHeader({branding}:{branding?:Branding}){return <header className="signing-header" style={branding?{borderTop:`4px solid ${branding.color ?? "var(--brand-accent)"}`}:undefined}><div className="brand-link">{branding?.logo?<span className="brand"><img src={branding.logo} alt="" width="32" height="32"/><span>{branding.name}</span></span>:<AccordBrand name={branding?.name??"Neander E-Signatures"}/>}</div><span className="text-sm text-muted-foreground">Review and sign on any device</span></header>;}
 const fieldNames:Record<Field["type"],string>={signature:"signature",initials:"initials",name:"name",date:"date",text:"text",checkbox:"checkbox"};
 const signingSteps=["Agree","Fill in","Finish"];
 /** Moves the page to an element and puts the focus there. */
@@ -60,6 +60,7 @@ function SigningPage({view,setView,base,code,post,busy,run,error,setError,unansw
  const key=useRef<string|null>(null),consentBox=useRef<HTMLDivElement>(null),guide=useRef<HTMLElement>(null),finish=useRef<HTMLButtonElement>(null),[guideHeight,setGuideHeight]=useState(0);
  useEffect(()=>{const tick=()=>setToday(dayNow(ahead)),timer=setInterval(tick,30_000);tick();return()=>clearInterval(timer);},[ahead]);
  useEffect(()=>{const element=guide.current!,observer=new ResizeObserver(()=>setGuideHeight(element.offsetHeight));observer.observe(element);return()=>observer.disconnect();},[]);
+ const pages=useRef<HTMLElement>(null),zoom=useZoom(pages);
  const page=(field:Field)=>view.documents.find(d=>d.id===field.documentId)!.geometry[field.page],rotation=(field:Field)=>page(field).rotation;
  // While an answer is missing, exactly what was sent is sent again: the server only recognises the same signature.
  const [sent,setSent]=useState<Answers|null>(null),settling=unanswered==="submit";
@@ -142,7 +143,7 @@ function SigningPage({view,setView,base,code,post,busy,run,error,setError,unansw
  };
  return <div className="signing-page" data-agreed={consented||undefined} style={{"--guide":`${guideHeight}px`} as CSSProperties}>
   <div className="signing-top">
-   <header className="signing-bar" style={{borderTopColor:view.branding.color}}><Link href="/" className="signing-brand" aria-label={view.branding.name}>{view.branding.logo?<img src={view.branding.logo} alt="" width="32" height="32"/>:<AccordBrand markOnly/>}</Link>
+   <header className="signing-bar" style={{borderTopColor:view.branding.color}}><div className="signing-brand">{view.branding.logo?<img src={view.branding.logo} alt="" width="32" height="32"/>:<AccordBrand markOnly/>}</div>
     <div className="signing-title"><h1>{view.title}</h1><p><span>{view.branding.name} · </span>For {view.recipient.name}<span> · Expires {formatMinute(view.expiresAt)}</span></p></div>
     <Button variant="ghost" className="min-h-11" disabled={busy||settling} onClick={()=>{setError(null);setDeclining(true);}}>Decline to sign</Button>
     {consented&&<div className="signing-progress" aria-hidden="true" style={{width:`${required.length?done/required.length*100:100}%`}}/>}</header>
@@ -151,8 +152,9 @@ function SigningPage({view,setView,base,code,post,busy,run,error,setError,unansw
     <p className="signing-say" data-line={line||undefined} aria-live="polite">{text}</p>{consented&&action}
     {consented&&!declining&&<ErrorNotice error={error}/>}
    </div></section>
+   <ZoomControl {...zoom}/>
   </div>
-  <main className="signing-documents">{view.note&&<section className="signing-note" aria-label="Note"><b>{view.sender?`Note from ${view.sender}`:"Note"}</b><p>{view.note}</p></section>}{view.documents.map(d=><DocumentPages key={d.id} id={`document-${d.id}`} name={d.name} url={`${base}/document?file=${d.id}`} code={code} geometry={d.geometry} onState={value=>state(d.id,value)}>{index=><>{texts.filter(field=>field.documentId===d.id&&field.page===index).map(field=><SenderText key={field.id} field={field} page={page(field)}/>)}{fields.filter(field=>field.documentId===d.id&&field.page===index).map(drawField)}</>}</DocumentPages>)}</main>
+  <main ref={pages} className="signing-documents" data-zoomed={zoom.zoom!==100||undefined} style={{"--zoom":zoom.zoom/100} as CSSProperties}>{view.note&&<section className="signing-note" aria-label="Note"><b>{view.sender?`Note from ${view.sender}`:"Note"}</b><p>{view.note}</p></section>}{view.documents.map(d=><DocumentPages key={d.id} id={`document-${d.id}`} name={d.name} url={`${base}/document?file=${d.id}`} code={code} geometry={d.geometry} onState={value=>state(d.id,value)}>{index=><>{texts.filter(field=>field.documentId===d.id&&field.page===index).map(field=><SenderText key={field.id} field={field} page={page(field)}/>)}{fields.filter(field=>field.documentId===d.id&&field.page===index).map(drawField)}</>}</DocumentPages>)}</main>
   {!consented&&<footer className="signing-consent" aria-label="Your consent"><div ref={consentBox}>
    <div className="signing-agree"><div className="flex items-start gap-3"><Checkbox id="electronic-consent" className="mt-0.5 size-5" checked={accepted} disabled={!shown.length||busy||unanswered==="decline"} aria-describedby={nudge?"consent-nudge":undefined} onCheckedChange={value=>{setAccepted(value===true);setNudge("");}}/><Label htmlFor="electronic-consent" className="leading-5">{CONSENT_STATEMENT}</Label></div>
     <details><summary>What this means</summary><p>{CONSENT_TEXT}</p></details>
@@ -169,6 +171,8 @@ const outcomes:Record<string,[string,string]>={
  declined:["You declined to sign","Signing is closed and your reason has been recorded for the sender."],
  signed:["You’re done","Your signature is recorded. When everyone has signed, you can get your copy from the sender."],
 };
+// Nothing to fill in here: the person can only wait or ask the sender.
+const closedTitles:Record<string,string>={WAITING_FOR_RECIPIENT:"It is not your turn yet",CODE_LOCKED:"Signing is locked"};
 export function Signing({token}:{token:string}) {
  const [view,setView]=useState<SigningView|null>(null),[error,setError]=useState<Error|null>(null),[code,setCode]=useState(""),[activeCode,setActiveCode]=useState(""),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[done,setDone]=useState("");
  const base=`/api/sign/${token}`;
@@ -216,8 +220,10 @@ export function Signing({token}:{token:string}) {
  }
  async function run(fn:()=>Promise<void>){setBusy(true);setError(null);try{await fn();}catch(e){setError(e as Error);}finally{setBusy(false);}}
  if(view&&!done)return <SigningPage view={view} setView={setView} base={base} code={activeCode} post={post} busy={busy} run={run} error={error} setError={setError} unanswered={unanswered} closed={closed} onDone={setDone}/>;
- const [title,text]=outcomes[done]??outcomes.signed,gone=error instanceof ApiError&&(error.code==="SIGNING_CLOSED"||error.status===404||error.status===410);
- return <div className="signing-layout"><SigningHeader branding={view?.branding}/><main className="signing-content">{loading?<p role="status">Checking your private signing link…</p>:done?<Card className="max-w-xl mx-auto"><CardHeader><ShieldCheck className="text-primary" size={32} aria-hidden="true"/><CardTitle><h1 ref={heading=>heading?.focus()} tabIndex={-1} className="outline-none">{title}</h1></CardTitle></CardHeader><CardContent><p>{text}</p><p className="mt-4 text-muted-foreground">You may close this page.</p></CardContent></Card>:<><ErrorNotice error={error}/>{gone?<Card className="max-w-lg mx-auto mt-6"><CardHeader><CardTitle>This signing link is no longer active</CardTitle></CardHeader><CardContent><p>You may already have signed it. Otherwise the envelope was completed, declined, voided or has expired, or a newer link replaced this one. Contact the sender if you still need to sign.</p></CardContent></Card>:<Card className="max-w-lg mx-auto mt-6"><CardHeader><CardTitle>{error instanceof ApiError&&error.code.startsWith("CODE_")?"Recipient access code":"Open your signing request"}</CardTitle></CardHeader><CardContent><form className="form-stack" onSubmit={v=>{v.preventDefault();void load(code);}}><p>Use the code provided separately by your sender, if required. Signing is available only while your link is active and your turn has arrived.</p><Label htmlFor="access-code">Access code</Label><Input id="access-code" type="password" maxLength={64} autoComplete="off" value={code} onChange={v=>setCode(v.target.value)}/><Button disabled={busy}>{busy?"Checking…":"Check access / retry"}</Button></form></CardContent></Card>}</>}</main></div>;
+ const problem=error instanceof ApiError?error.code:"",[title,text]=outcomes[done]??outcomes.signed,gone=error instanceof ApiError&&(error.code==="SIGNING_CLOSED"||error.status===404||error.status===410);
+ return <div className="signing-layout"><SigningHeader branding={view?.branding}/><main className="signing-content">{loading?<p role="status">Checking your private signing link…</p>:done?<Card className="max-w-xl mx-auto"><CardHeader><ShieldCheck className="text-primary" size={32} aria-hidden="true"/><CardTitle><h1 ref={heading=>heading?.focus()} tabIndex={-1} className="outline-none">{title}</h1></CardTitle></CardHeader><CardContent><p>{text}</p><p className="mt-4 text-muted-foreground">You may close this page.</p></CardContent></Card>:gone?<><ErrorNotice error={error}/><Card className="max-w-lg mx-auto mt-6"><CardHeader><CardTitle>This signing link is no longer active</CardTitle></CardHeader><CardContent><p>You may already have signed it. Otherwise the envelope was completed, declined, voided or has expired, or a newer link replaced this one. Contact the sender if you still need to sign.</p></CardContent></Card></>
+  :["CODE_REQUIRED","CODE_INVALID"].includes(problem)?<Card className="max-w-lg mx-auto mt-6"><CardHeader><CardTitle><h1>Enter your access code</h1></CardTitle></CardHeader><CardContent><form className="form-stack" onSubmit={v=>{v.preventDefault();void load(code);}}><p>The sender protected this request with a code and told you what it is, separately from the link.</p><Label htmlFor="access-code">Access code</Label><Input id="access-code" type="password" maxLength={64} autoComplete="off" value={code} onChange={v=>setCode(v.target.value)}/>{problem==="CODE_INVALID"&&<ErrorNotice error={error}/>}<Button disabled={busy||!code}>{busy?"Checking…":"Continue"}</Button></form></CardContent></Card>
+  :<Card className="max-w-lg mx-auto mt-6"><CardHeader><CardTitle><h1>{closedTitles[problem]??"Your signing request couldn’t be opened"}</h1></CardTitle></CardHeader><CardContent className="form-stack">{closedTitles[problem]?<p role="status">{error?.message}</p>:<ErrorNotice error={error}/>}<Button variant="outline" className="min-h-11 justify-self-start" disabled={busy} onClick={()=>void load(problem==="CODE_LOCKED"?"":code)}>{busy?"Checking…":closedTitles[problem]?"Check again":"Try again"}</Button></CardContent></Card>}</main></div>;
 }
 export function Completion({token}:{token:string}) {
  return <CompletionAccess key={token} token={token}/>;

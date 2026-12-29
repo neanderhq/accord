@@ -893,7 +893,7 @@ test("staff activity returns bounded pages in stable order and rechecks envelope
   assert.equal(body.events,undefined);
  }
  const auditReads=query.mock.calls.filter(({arguments:[sql]})=>
-  typeof sql==="string"&&/^\s*SELECT\b/i.test(sql)&&/\bFROM audit_events\b/i.test(sql),
+  typeof sql==="string"&&/^\s*SELECT\b/i.test(sql)&&/\bFROM audit_events\b/i.test(sql)&&!sql.includes("'recipient_corrected'"),
  );
  const auditRows=await Promise.all(auditReads.map(async ({result})=>
   (await (result as unknown as Promise<QueryResult>)).rows.length,
@@ -1322,8 +1322,10 @@ test("everybody who is waiting is reminded, longest first, and nobody twice on o
  rows=await reminders();assert.deepEqual(rows.map(row=>row.recipient_id).sort(),[...expected].sort());
  const link=automation.unseal(rows.find(row=>row.recipient_id===reissued)!.payload).tokenHash;assert.equal(link,(await getPool().query("SELECT token_hash FROM recipients WHERE id=$1",[reissued])).rows[0].token_hash);
  await automation.runJobs();assert.equal((await reminders()).length,expected.length);
- // The next day: a reminder that never left is not followed by another one, and everybody else gets the next.
- const yesterday="UPDATE delivery_jobs SET created_at=now()-interval '1 day',event_key=event_key||':before',status=$2 WHERE recipient_id=ANY($1::uuid[]) AND kind='reminder'";
+ // The next day nobody is asked again, because three days are set.
+ await getPool().query("UPDATE delivery_jobs SET created_at=now()-interval '1 day',status='provider_accepted',event_key=event_key||':day' WHERE recipient_id=ANY($1::uuid[]) AND kind='reminder'",[expected]);const before=(await reminders()).length;await automation.runJobs();assert.equal((await reminders()).length,before,"a reminder every day, although three days are set");
+ // After those days: a reminder that never left is not followed by another one, and everybody else gets the next.
+ const yesterday="UPDATE delivery_jobs SET created_at=now()-interval '4 days',event_key=event_key||':before',status=$2 WHERE recipient_id=ANY($1::uuid[]) AND kind='reminder'";
  await getPool().query(yesterday,[expected.slice(0,20),"provider_accepted"]);await getPool().query(yesterday,[expected.slice(20),"not_configured"]);
  await automation.runJobs();await automation.runJobs();
  rows=(await reminders()).filter(row=>!row.event_key.endsWith(":before"));assert.deepEqual(rows.map(row=>row.recipient_id).sort(),expected.slice(0,20).sort());
@@ -1493,7 +1495,7 @@ test("STEP 2 features: contact import, reusable template, real DOCX conversion, 
  const completed=await workflow.getEnvelope(sender(),e.id);assert.equal(completed.outputs.length,4);
  const log=await f.deliveryLog(admin());const mailJob=log.mail.find(v=>v.envelope_id===e.id);assert.ok(mailJob);
  assert.equal(mailJob.status,"not_configured");assert.equal(mailJob.last_error,"Neander managed email is not provisioned");
- await denied(f.retryDelivery(admin(),{id:mailJob.id,kind:"mail"}),"RETRY_UNSAFE");
+ await denied(f.retryDelivery(admin(),{id:mailJob.id,kind:"mail"}),"EMAIL_OFF");
 });
 
 async function oneSignerTemplate(owner:Principal=sender(),firstDocument?:{name:string;bytes:Buffer}) {
@@ -2504,4 +2506,59 @@ test("an interrupted historical SES delivery cannot be resent or rewritten after
       else process.env[name]=saved[name];
     }
   }
+});
+
+const withEmail=async(work:()=>Promise<void>)=>{const settings={AWS_REGION:"ap-south-1",AWS_SES_CONFIGURATION_SET:"fixture",NEANDER_EMAIL_FROM:"signed@example.com"},before=Object.fromEntries(Object.keys(settings).map(key=>[key,process.env[key]]));try{Object.assign(process.env,settings);await work();}finally{for(const [key,value] of Object.entries(before))if(value===undefined)delete process.env[key];else process.env[key]=value;}};
+const mailOf=async(envelopeId:string,kind:string)=>(await getPool().query("SELECT * FROM delivery_jobs WHERE envelope_id=$1 AND kind=$2 ORDER BY created_at,id",[envelopeId,kind])).rows.map(job=>({...job,mail:automation.unseal(job.payload) as {email:string;subject:string;text:string;replyTo?:string}}));
+test("the sender's own subject and address reach the email, and a sent subject stays",async()=>{
+ const draft=await makeDraft("parallel"),{id}=draft.e,own="Your studio contract",saved=await workflow.saveDraft(sender(),id,{version:draft.e.version,title:draft.e.title,routing:"parallel",recipients:draft.rs,fields:draft.fields,subject:own});assert.equal(saved.subject,own);
+ await workflow.sendEnvelope(sender(),id,{version:saved.version,confirmed:true,expiresInDays:7});const mails=await mailOf(id,"signing_request");assert.equal(mails.length,2);for(const {mail} of mails)assert.deepEqual([mail.subject,mail.replyTo],[own,users["a:sender"].email]);
+ await assert.rejects(getPool().query("UPDATE envelopes SET subject='Changed later' WHERE id=$1",[id]));
+ const usual=await sent("parallel");assert.equal((await mailOf(usual.e.id,"signing_request"))[0].mail.subject,`Signature requested: ${usual.e.title}`);
+});
+test("people who were asked learn that an envelope was voided, without the sender's reason",async()=>{
+ const {e,rs}=await sent("sequential"),reason="Fictional private reason";await getPool().query("UPDATE delivery_jobs SET status='provider_accepted' WHERE recipient_id=$1",[rs[0].id]);
+ await workflow.voidEnvelope(sender(),e.id,{version:(await workflow.getEnvelope(sender(),e.id)).version,reason});const mails=await mailOf(e.id,"signing_cancelled");
+ assert.deepEqual(mails.map(({mail})=>mail.email),[rs[0].email],"only somebody whose request went out is told");assert.doesNotMatch(JSON.stringify(mails[0].mail),new RegExp(reason));assert.match(mails[0].mail.text,/don’t have to sign/);
+});
+test("five wrong codes show to the sender, stop reminders and links, and a new code opens the same link again",async()=>{
+ const {e,rs,access}=await sent("parallel",true),[avery]=rs,wrong={...access[0],code:"Wrong-code-000"};for(let i=0;i<5;i++)await assert.rejects(workflow.signingView(wrong));
+ const now=await workflow.getEnvelope(sender(),e.id),listed=async()=>(await workflow.workspace(sender())).envelopes.find(one=>one.id===e.id)?.locked;assert.deepEqual(now.recipients.map((r:{locked:boolean})=>r.locked),[true,false]);assert.equal(await listed(),true);
+ await denied(f.manualReminder(sender(),{envelopeId:e.id,recipientId:avery.id}),"CODE_LOCKED");await f.correctRecipient(sender(),{envelopeId:e.id,recipientId:avery.id,name:avery.name,email:avery.email,accessCode:"New-code-456"});
+ await denied(workflow.signingView(access[0]),"CODE_INVALID");assert.equal((await workflow.signingView({...access[0],code:"New-code-456"})).recipient.id,avery.id);assert.equal(await listed(),false);
+});
+test("activity names people as they were, and somebody who waits is not asked for a code",async()=>{
+ const {e,rs,access}=await sent("sequential",true),[avery]=rs;await denied(workflow.signingView(access[1]),"WAITING_FOR_RECIPIENT");await workflow.signingView(access[0]);
+ await f.correctRecipient(sender(),{envelopeId:e.id,recipientId:avery.id,name:"Casey Stone",email:"casey@client.test"});const {events}=await workflow.getEnvelope(sender(),e.id),of=(event:string)=>events.find((one:{event:string})=>one.event===event) as {actor_name:string;about:string}|undefined;
+ assert.equal(of("signing_accessed")?.actor_name??of("viewed")?.actor_name,"Avery Morgan");assert.ok((of("sent")??of("sent_verification_only"))?.actor_name);
+});
+test("a template can be shared and taken back, renamed and deleted, and rests while its envelope is deleted",async()=>{
+ const {template,envelope}=await oneSignerTemplate(),id=template.id,colleague=users["a:other-sender"],seen=async(p:Principal)=>(await f.templateList(p)).find((one:{id:string})=>one.id===id);
+ assert.equal(await seen(colleague),undefined);await f.shareTemplate(sender(),{templateId:id,userId:colleague.userId});assert.deepEqual([(await seen(colleague))?.can_manage,(await seen(colleague))?.shares],[false,[]]);assert.deepEqual((await seen(sender()))?.shares.map((one:{id:string})=>one.id),[colleague.userId]);
+ for(const p of [colleague,users["b:admin"],users["a:read-only"]])for(const change of [()=>f.renameTemplate(p,{templateId:id,name:"Not mine"}),()=>f.deleteTemplate(p,{templateId:id})])await assert.rejects(change(),(error:unknown)=>[403,404].includes((error as {status:number}).status));
+ await f.renameTemplate(sender(),{templateId:id,name:"Studio terms"});assert.equal((await seen(colleague))?.name,"Studio terms");assert.deepEqual((await workflow.getEnvelope(sender(),envelope.id)).templates,["Studio terms"]);
+ await f.shareTemplate(sender(),{templateId:id,userId:colleague.userId,remove:true});assert.equal(await seen(colleague),undefined);
+ await getPool().query("INSERT INTO envelope_lifecycle(envelope_id,deleted_at) VALUES($1,clock_timestamp()) ON CONFLICT(envelope_id) DO UPDATE SET deleted_at=excluded.deleted_at",[envelope.id]);assert.equal(await seen(sender()),undefined);
+ await getPool().query("UPDATE envelope_lifecycle SET deleted_at=NULL WHERE envelope_id=$1",[envelope.id]);assert.ok(await seen(sender()));
+ await f.deleteTemplate(sender(),{templateId:id});assert.equal(await seen(sender()),undefined);assert.equal(await seen(admin()),undefined);await denied(f.useTemplate(sender(),{templateId:id,title:"Too late",assignments:[{roleId:randomUUID(),name:"Avery Morgan",email:"avery@client.test"}]}),"NOT_FOUND");
+});
+test("a template with a public link stays until the link is disabled, and no link is published while email is off",async()=>{
+ const {template}=await oneSignerTemplate(admin()),id=template.id,links=process.env.DEV_VERIFICATION_LINKS,publish=()=>managePublication(admin(),{action:"publish",templateId:id,title:"Fictional public title"});
+ try{delete process.env.DEV_VERIFICATION_LINKS;await denied(publish(),"EMAIL_OFF");await withEmail(async()=>{await publish();});}finally{if(links!==undefined)process.env.DEV_VERIFICATION_LINKS=links;}
+ await denied(f.deleteTemplate(admin(),{templateId:id}),"TEMPLATE_PUBLISHED");const link=(await listPublications(admin())).find((one:{template_id:string})=>one.template_id===id)!;await managePublication(admin(),{action:"disable",linkId:link.id});await f.deleteTemplate(admin(),{templateId:id});assert.equal((await listPublications(admin())).some((one:{template_id:string})=>one.template_id===id),false);
+});
+test("a new workspace starts from its own name, and each settings page changes only its own part",async()=>{
+ const p=users["b:admin"],stored=(await getPool().query("DELETE FROM company_settings WHERE company_id=$1 RETURNING *",[p.companyId])).rows[0],name=(await getPool().query("SELECT name FROM companies WHERE id=$1",[p.companyId])).rows[0].name;assert.ok(stored===undefined||stored.company_id===p.companyId);
+ const fresh=await f.settings(p);assert.deepEqual([fresh.brand_name,fresh.brand_color,fresh.retention_days,fresh.webhook_url],[name,"#2563eb",365,null]);
+ await denied(f.saveSettings(p,{webhookUrl:"https://hooks.example.com/accord"}),"WEBHOOK_SECRET");await f.saveSettings(p,{webhookUrl:"https://hooks.example.com/accord",webhookSecret:randomBytes(24).toString("hex")});assert.equal((await f.settings(p)).brand_name,name);
+ await f.saveSettings(p,{brandName:"Fictional brand",brandColor:"#123456",logo:null,retentionDays:90});const now=await f.settings(p);assert.deepEqual([now.brand_name,now.retention_days,now.webhook_url,now.webhook_configured],["Fictional brand",90,"https://hooks.example.com/accord",true]);
+});
+test("the delivery log names the person and the envelope, for administrators only",async()=>{
+ const {e,rs}=await sent("parallel"),mail=(await f.deliveryLog(admin())).mail.filter(one=>one.envelope_id===e.id);assert.deepEqual(mail.map(one=>[one.title,one.name,one.email]).sort(),rs.map(r=>[e.title,r.name,r.email]).sort());for(const one of mail)assert.equal("payload" in one,false);
+ await denied(f.deliveryLog(sender()),"ADMIN_REQUIRED");
+});
+test("the CSV export and the list agree on what a day is",async()=>{
+ const {statusExport}=await import("../server/export"),{id,title}=(await makeDraft("parallel")).e,name=`${title} ${randomUUID()}`;await getPool().query("ALTER TABLE envelopes DISABLE TRIGGER USER");try{await getPool().query("UPDATE envelopes SET created_at='2026-03-10T20:00:00Z',title=$2 WHERE id=$1",[id,name]);}finally{await getPool().query("ALTER TABLE envelopes ENABLE TRIGGER USER");}
+ const has=async(day:string,timeZone?:string)=>(await statusExport(sender(),{from:day,to:day,...(timeZone?{timeZone}:{})})).includes(name);
+ assert.deepEqual([await has("2026-03-10"),await has("2026-03-11","Asia/Kolkata"),await has("2026-03-10","Asia/Kolkata"),await has("2026-03-10","Not/AZone")],[true,true,false,true]);
 });

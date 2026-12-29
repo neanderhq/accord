@@ -119,6 +119,25 @@ async function drawers(page,state,width,reduced){
  check(`drawers: both directions, real unmount, single close, reopen, focus and scroll (${width}px, ${reduced?"reduced":"normal"})`);
 }
 
+// Somebody changes their mind: it closes from where it is, plays its exit, and is gone only after that.
+async function halfway(page,width){
+ // Every frame until it is gone: how far it had come, and which state it was in.
+ const watch=selector=>page.evaluate(selector=>{window.seen=new Promise(resolve=>{const frames=[];let found=false;const look=()=>{const el=document.querySelector(selector);if(!el){if(found)return resolve(frames);}else{found=true;const style=getComputedStyle(el),m=new DOMMatrix(style.transform);frames.push({state:el.dataset.state,x:m.m41/el.offsetWidth,opacity:+style.opacity});}requestAnimationFrame(look);};look();});},selector);
+ const reach=(selector,done)=>page.waitForFunction(([selector,done])=>{const el=document.querySelector(selector);if(!el)return false;const style=getComputedStyle(el),part=done==="x"?1-Math.abs(new DOMMatrix(style.transform).m41)/el.offsetWidth:+style.opacity;return part>.25&&part<.95;},[selector,done],{polling:"raf"});
+ const leaves=(frames,key,name)=>{
+  const at=frames.findIndex(({state})=>state==="closed"),before=frames[at-1],after=frames.slice(at);
+  assert.ok(at>0,`${name}: it did not close while it opened`);assert.ok(before[key]>0&&before[key]<1,`${name}: it was not halfway`);
+  assert.ok(after.length>=5,`${name}: it vanished without its exit (${after.length} frames)`);assert.ok(Math.abs(after[0][key]-before[key])<.2,`${name}: it jumped from ${before[key]} to ${after[0][key]}`);
+  const gone=key==="x"?1:0;assert.ok(Math.abs(after.at(-1)[key]-gone)<.25,`${name}: it was gone at ${after.at(-1)[key]}`);
+ };
+ const drawer='[data-slot="dialog-content"].envelope-drawer';await watch(drawer);await click(page.getByRole("link",{name:"Create envelope",exact:true}));await reach(drawer,"x");await page.keyboard.press("Escape");leaves(await page.evaluate(()=>window.seen),"x","drawer");await emptyPortals(page);
+ if(width>900){
+  const user=page.locator("button[data-slot=dropdown-menu-trigger]").first(),menu='[data-slot="dropdown-menu-content"]';await user.focus();await watch(menu);await page.keyboard.press("Enter");await reach(menu,"opacity");await page.keyboard.press("Escape");leaves(await page.evaluate(()=>window.seen),"opacity","menu");
+  await page.waitForFunction(()=>document.activeElement?.matches("button[data-slot=dropdown-menu-trigger]"));
+ }
+ check(`closing halfway through opening: a drawer${width>900?" and a menu":""} turn back and leave with their exit (${width}px)`);
+}
+
 async function guards(page,state,reduced){
  await click(page.getByRole("link",{name:"Create envelope",exact:true}));const drawer=page.locator(".envelope-drawer");
  await drawer.locator("#envelope-title").fill("Unsaved fictional title");await settle(drawer);await page.keyboard.press("Escape");
@@ -194,7 +213,7 @@ async function primitives(page,reduced){
 try{
  for(const width of [1440,390])for(const reduced of [false,true]){
   const {page,context,state}=await fixture({width,reduced});
-  await filters(page,reduced);await drawers(page,state,width,reduced);await guards(page,state,reduced);
+  await filters(page,reduced);await drawers(page,state,width,reduced);if(!reduced)await halfway(page,width);await guards(page,state,reduced);
   if(width===390){
    const toggle=page.getByRole("button",{name:"Toggle menu"});await click(toggle);const menu=page.locator(".mobile-workspace-menu");await menu.waitFor();
    if(!reduced){const motion=await sample(menu,{duration:300,panel:true});assert.ok(motion.frames[0].x<0);}await settle(menu);

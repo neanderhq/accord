@@ -30,8 +30,8 @@ await check("contact: locked while saving, then closes itself",async f=>{
  await f.staysOpen(dialog);hold.release();await dialog.waitFor({state:"hidden"});
 });
 await check("contact: other forms wait for a running row action",async f=>{
- const {page,set}=f;await contacts(f);const hold=gate();set("POST /api/manage/contact-delete",{},{hold});await page.getByRole("button",{name:"Remove"}).click();
- for(const name of ["Add contact","Import contacts","Edit"])assert.equal(await page.getByRole("button",{name}).isDisabled(),true,`${name} is available during another save`);hold.release();
+ const {page,set}=f;await contacts(f);const hold=gate();set("POST /api/manage/contact-delete",{},{hold});await page.getByRole("button",{name:/^Remove/}).click();const ask=page.getByRole("dialog",{name:/^Remove .*\?$/});await ask.getByRole("button",{name:"Remove contact"}).click();
+ await f.staysOpen(ask);for(const name of ["Add contact","Import contacts",/^Edit/])assert.equal(await page.getByRole("button",{name,includeHidden:true}).isDisabled(),true,`${name} is available during another save`);hold.release();await ask.waitFor({state:"hidden"});await page.getByText(`${contact.name} removed.`).waitFor();
 });
 await check("import: locked while saving, then shows its result",async f=>{
  const {page,set}=f;await contacts(f);const hold=gate();set("POST /api/manage/contact-import",{imported:1,errors:[]},{hold});
@@ -56,7 +56,7 @@ await check("webhook: typing cannot be replaced by the answer",async f=>{
  await page.getByRole("button",{name:"Save webhook"}).click();await page.waitForTimeout(200);assert.equal(await url.isDisabled(),true,"a field can be edited while saving");hold.release();
 });
 await check("signing link: fields wait for the answer",async f=>{
- const {page,set}=f;set("GET /api/manage/templates",[{id:"t1",name:"One signer",owner_id:"fixture-owner",created_at:"2026-11-27T00:00:00Z",roles:[{recipientId:"r1",name:"Client",order:1}]}]);await page.goto(`${origin}/settings/templates`);
+ const {page,set}=f;f.state.email=true;set("GET /api/manage/templates",[{id:"t1",name:"One signer",owner_id:"fixture-owner",created_at:"2026-11-27T00:00:00Z",roles:[{recipientId:"r1",name:"Client",order:1}]}]);await page.goto(`${origin}/settings/templates`);
  await page.getByLabel("Signing link template").selectOption("t1");await page.getByLabel("Public title").fill("Fictional link");const hold=gate();set("POST /api/manage/signing-links",[],{hold});await page.getByRole("button",{name:"Publish signing link"}).click();await page.waitForTimeout(200);
  assert.equal(await page.getByLabel("Public title").isDisabled(),true);assert.equal(await page.getByLabel("Signing link template").isDisabled(),true);hold.release();await page.getByText("Signing link published.").waitFor();
 });
@@ -66,7 +66,7 @@ await check("page forms: links and Back wait for the answer",async f=>{
  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("link",{name:"Team"}).click();await f.back();await page.waitForTimeout(400);assert.equal(page.url(),url,"the page was left before its save was answered");
  await page.getByRole("heading",{name:"Branding",exact:true}).click();const asked=page.waitForEvent("dialog").then(async dialog=>{assert.equal(dialog.type(),"beforeunload");await dialog.dismiss();});await Promise.all([asked,page.evaluate(()=>setTimeout(()=>location.reload()))]);
  hold.release();await page.getByText("Fictional branding failure.").waitFor();assert.equal(await page.getByLabel("Brand name",{exact:true}).inputValue(),"First");
- await page.getByRole("navigation",{name:"Main navigation"}).getByRole("link",{name:"Team"}).click();await page.waitForURL("**/team");
+ page.once("dialog",dialog=>void dialog.accept());await page.getByRole("navigation",{name:"Main navigation"}).getByRole("link",{name:"Team"}).click();await page.waitForURL("**/team");
 });
 await check("invite: locked while sending; its error shows in the dialog",async f=>{
  const {page,set}=f;set("GET /api/team",members);await page.goto(`${origin}/settings/contacts`);await page.locator(".contacts-panel").waitFor();await page.getByRole("link",{name:"Team",exact:true}).click();const hold=gate();set("POST /api/manage/invite",{error:"Fictional invite failure."},{hold,status:503});
@@ -82,7 +82,7 @@ await check("an older list answer does not replace a newer one",async f=>{
  const {page,set}=f;await contacts(f);await page.getByRole("link",{name:"Branding"}).click();await page.getByLabel("Brand name",{exact:true}).waitFor();
  const old=gate();set("GET /api/manage/contacts",[contact],{hold:old});await page.getByRole("link",{name:"Contacts"}).click();await page.getByRole("button",{name:"Add contact"}).click();
  const dialog=page.getByRole("dialog");await dialog.getByLabel("Contact name").fill("Jo Park");await dialog.getByLabel("Contact email").fill("jo@client.test");set("POST /api/manage/contacts",{});set("GET /api/manage/contacts",[contact,{id:"c2",name:"Jo Park",email:"jo@client.test"}]);
- await dialog.getByRole("button",{name:"Add contact"}).click();await page.getByRole("cell",{name:"Jo Park"}).waitFor();old.release();await page.waitForTimeout(400);assert.equal(await page.getByRole("cell",{name:"Jo Park"}).count(),1,"an older answer removed the new contact");
+ await dialog.getByRole("button",{name:"Add contact"}).click();await page.getByRole("cell",{name:"Jo Park",exact:true}).waitFor();old.release();await page.waitForTimeout(400);assert.equal(await page.getByRole("cell",{name:"Jo Park",exact:true}).count(),1,"an older answer removed the new contact");
 });
 await check("first file: the drawer stays while the draft is made, and typing goes on",async f=>{
  const {page,set,state}=f;await f.start();await page.getByRole("link",{name:"Create envelope"}).click();const open=page.locator(".envelope-drawer"),hold=gate();
@@ -123,9 +123,12 @@ await check("sharing and template save: locked while saving, for a sent envelope
  const {page,set,state,answers}=f;set("GET /api/manage/colleagues",[{id:"u2",name:"Sam Okafor",email:"sam@accord.test",role:"sender"}]);
  const acts=[
   ["Share with a colleague",async where=>{await where.getByLabel("Share with colleague").click();await page.getByRole("option",{name:/Sam Okafor/}).click();},"POST /api/envelopes/fixture-envelope/share"],
-  ["Save as a template",async where=>{await where.getByLabel("Template name").fill("Fictional template");await where.getByLabel("Named roles").fill("Client");await where.getByRole("button",{name:"Save template"}).click();},"POST /api/manage/template-save"],
+  ["Save as a template",async where=>{await where.getByLabel("Template name").fill("Fictional template");await where.getByLabel(/^What is /).first().fill("Client");await where.getByRole("button",{name:"Save template"}).click();},"POST /api/manage/template-save"],
  ];
- let open=await drawer(f);
+ const [draft]=state.envelopes;let open=await drawer(f);
+ // A template keeps people and fields, so it says so until there are any.
+ await open.getByRole("button",{name:"More for this draft"}).click();await page.getByRole("menuitem",{name:"Save as a template"}).click();await page.getByRole("dialog").getByText("Add the people and place the fields first.",{exact:false}).waitFor();assert.equal(await page.getByRole("button",{name:"Save template"}).count(),0);await page.keyboard.press("Escape");
+ Object.assign(draft,{recipients:[{id:"r1",name:"Avery Morgan",email:"avery@client.test",routing_order:1,status:"pending"}],fields:[{id:"f1",documentId:"d1",recipientId:"r1",type:"signature",page:0,x:60,y:300,width:180,height:40,required:true}]});open=await drawer(f);
  for(const [title,act,key] of acts){
   await open.getByRole("button",{name:"More for this draft"}).click();await page.getByRole("menuitem",{name:title}).click();const dialog=page.getByRole("dialog",{name:title}),hold=gate();set(key,{},{hold});await act(dialog);await page.waitForTimeout(200);await f.staysOpen(dialog);
   hold.release();await page.waitForFunction(()=>document.querySelector("[data-draft]").getAttribute("aria-busy")==="false");await page.keyboard.press("Escape");await dialog.waitFor({state:"detached"});answers.delete(key);
@@ -263,9 +266,9 @@ await check("a form opens without an old failure and leaves the list’s own err
 });
 // ---- What is kept between pages
 await check("lost access and sign-out drop everything kept",async f=>{
- const {page,set,state}=f;await contacts(f);await page.getByRole("cell",{name:contact.email}).waitFor();state.status=403;await page.evaluate(()=>window.dispatchEvent(new Event("focus")));await page.getByText("Fictional workspace access denied.").waitFor();
+ const {page,set,state}=f;await contacts(f);await page.getByRole("cell",{name:contact.email,exact:true}).waitFor();state.status=403;await page.evaluate(()=>window.dispatchEvent(new Event("focus")));await page.getByRole("heading",{name:"You no longer have access"}).waitFor();
  assert.equal(await page.getByText(contact.email).count(),0);state.status=200;const hold=gate();set("GET /api/manage/contacts",[contact],{hold});await page.getByRole("button",{name:/again|retry/i}).click();await page.locator(".settings-nav").waitFor();await page.waitForTimeout(300);
- assert.equal(await page.getByText(contact.email).count(),0,"the old list came back after access was lost");hold.release();await page.getByRole("cell",{name:contact.email}).waitFor();
+ assert.equal(await page.getByText(contact.email).count(),0,"the old list came back after access was lost");hold.release();await page.getByRole("cell",{name:contact.email,exact:true}).waitFor();
  const stored=await page.evaluate(()=>JSON.stringify([{...localStorage},{...sessionStorage}]));for(const text of [contact.name,contact.email,"Fictional"])assert.ok(!stored.includes(text),`browser storage holds ${text}`);
  set("DELETE /api/auth/managed",{});state.status=401;const before=(await f.identity()).sentinel;await page.getByRole("button",{name:"Sign out"}).click();await page.waitForURL("**/login*");await page.goBack();await page.getByRole("heading",{name:"Welcome back"}).waitFor();
  assert.notEqual((await f.identity()).sentinel,before,"Back brought the signed-in page back");assert.equal(await page.getByText(contact.email).count(),0);

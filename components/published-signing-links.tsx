@@ -12,7 +12,7 @@ import { Label } from "./ui/label";
 type Template={id:string;name:string;roles:unknown[]};
 type Publication={id:string;template_id:string;template_name:string;title:string;active:boolean;publisher_active:boolean;titleHint?:string};
 
-export function PublishedSigningLinks({templates}:{templates:Template[]}) {
+export function PublishedSigningLinks({templates,emailOff}:{templates:Template[];emailOff:boolean}) {
   const [links,setLinks]=useState<Publication[]>([]);
   const [templateId,setTemplateId]=useState("");
   const [title,setTitle]=useState("");
@@ -30,12 +30,12 @@ export function PublishedSigningLinks({templates}:{templates:Template[]}) {
   }
   return <Card><CardHeader><CardTitle>Self-service signing links</CardTitle><p className="card-subtitle">A public link that creates a new envelope for each visitor after they verify their email.</p></CardHeader>
     <CardContent className="form-stack">
-      {!choices.length&&<p className="text-sm text-muted-foreground">Needs a template with one signer.</p>}
-      {!!choices.length&&<form className="form-stack" onSubmit={event=>{
+      {emailOff?<p className="text-sm text-muted-foreground">Visitors confirm their email address before they sign, so this needs email. Email is off in this workspace. You can publish a link once it is on.</p>:!choices.length&&<p className="text-sm text-muted-foreground">Needs a template with one signer.</p>}
+      {!emailOff&&!!choices.length&&<form className="form-stack" onSubmit={event=>{
         event.preventDefault();void change({action:"publish",templateId,title},"Signing link published.");
       }}>
         <Label htmlFor="public-template">Signing link template</Label>
-        <select id="public-template" className="min-h-10 w-full rounded-md border bg-background px-3" required disabled={busy} value={templateId} onChange={event=>setTemplateId(event.target.value)}>
+        <select id="public-template" className="h-(--control) w-full rounded-md border bg-background px-3" required disabled={busy} value={templateId} onChange={event=>setTemplateId(event.target.value)}>
           <option value="">Choose a template</option>
           {choices.map(template=><option key={template.id} value={template.id}>{template.name}</option>)}
         </select>
@@ -47,7 +47,7 @@ export function PublishedSigningLinks({templates}:{templates:Template[]}) {
         const startPath=`/start/${link.id}${link.titleHint?`?hint=${link.titleHint}`:""}`;
         return <div key={link.id} className="form-stack rounded-md border p-3">
         <strong className="break-words">{link.title}</strong>
-        <p className="text-sm text-muted-foreground">{link.template_name} · {link.active?(link.publisher_active?"Published":"Publisher inactive"):"Disabled"}</p>
+        <p className="text-sm text-muted-foreground">{link.template_name} · {link.active?(link.publisher_active?emailOff?"Published, but nobody can finish it while email is off":"Published":"Publisher inactive"):"Disabled"}</p>
         {link.active&&link.publisher_active&&<a className="break-all text-sm text-primary underline" href={startPath} target="_blank" rel="noreferrer">{typeof location!=="undefined"?location.origin:""}{startPath}</a>}
         {link.active&&<Button variant="outline" disabled={busy} onClick={()=>void change({action:"disable",linkId:link.id},"Signing link disabled.")}>Disable signing link</Button>}
       </div>;})}

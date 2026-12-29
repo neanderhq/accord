@@ -1,5 +1,5 @@
 import { titleFromFile } from "./file-name";
-import { bySender,isEmail,MAX_NOTE,type CopyTime,type Field } from "./model";
+import { bySender,isEmail,MAX_NOTE,MAX_SUBJECT,type CopyTime,type Field } from "./model";
 import { senderTextProblem } from "./signing";
 import type { CopyPerson,EnvelopeView,RecipientView,WorkspaceView } from "./ui-types";
 
@@ -22,7 +22,7 @@ export function envelopePermissions(workspace:WorkspaceView,envelope:EnvelopeVie
 
 const newPerson = ():RecipientView => ({id:crypto.randomUUID(),name:"",email:"",routing_order:1,status:"pending"});
 export const REMINDER_DAYS = 3;
-export const emptyDraft = ():EnvelopeView => ({id:"",title:"",state:"draft",version:0,routing:"parallel",folder:"",tags:[],note:"",copies:[],fields:[],created_at:"",documents:[],recipients:[newPerson()],events:[],outputs:[],deliveries:[]});
+export const emptyDraft = ():EnvelopeView => ({id:"",title:"",state:"draft",version:0,routing:"parallel",folder:"",tags:[],note:"",subject:"",copies:[],fields:[],created_at:"",documents:[],recipients:[newPerson()],events:[],outputs:[],deliveries:[]});
 /** A saved draft as the steps show it: there is always a row to type the first person in. */
 export const openDraft = (saved:EnvelopeView):EnvelopeView => saved.recipients.length?saved:{...saved,recipients:[newPerson()]};
 export const addPerson = (draft:EnvelopeView):RecipientView[] => [...draft.recipients,newPerson()];
@@ -37,6 +37,8 @@ export const namedByFile = (draft:EnvelopeView) => !draft.title||draft.documents
 
 export const personLabel = (person:{name:string;email:string},index:number) => person.name.trim()||person.email.trim()||`Person ${index+1}`;
 export const reminderDays = (envelope:EnvelopeView) => envelope.lifecycle?.reminder_days??REMINDER_DAYS;
+/** How often people who can sign and haven’t are reminded. */
+export const reminderText = (days:number) => days===0?"Never":days===1?"Every day":days===7?"Every week":`Every ${days} days`;
 const tagsOf = (envelope:EnvelopeView) => envelope.tags.map(tag=>tag.trim()).filter(Boolean);
 const tagsFit = (tags:string[]) => tags.length<=10&&tags.every(tag=>tag.length<=30);
 const unused = (envelope:EnvelopeView,person:RecipientView) => !person.name.trim()&&!person.email.trim()&&!person.accessCode&&!person.has_access_code&&!envelope.fields.some(field=>field.recipientId===person.id);
@@ -53,11 +55,18 @@ export function envelopeDraftPayload(draft:EnvelopeView,saved:EnvelopeView=draft
       ...(person.accessCode===null&&saved.recipients.some(old=>old.id===person.id&&old.has_access_code)?{accessCode:null}
         :person.accessCode&&person.accessCode.length>=6&&person.accessCode!==saved.recipients.find(old=>old.id===person.id)?.accessCode?{accessCode:person.accessCode}:{}),
     })),
-    note:(draft.note??"").trim().slice(0,MAX_NOTE),reminderDays:reminderDays(draft),copies:copyPeople(draft).map(({id,name,email,gets}):CopyPerson=>({id,name:name.trim(),email:email.trim().toLowerCase(),gets})),
+    note:(draft.note??"").trim().slice(0,MAX_NOTE),subject:(draft.subject??"").trim().slice(0,MAX_SUBJECT),reminderDays:reminderDays(draft),copies:copyPeople(draft).map(({id,name,email,gets}):CopyPerson=>({id,name:name.trim(),email:email.trim().toLowerCase(),gets})),
     ...(files.length===saved.documents.length&&files.some((file,index)=>file!==saved.documents[index].id)?{documentOrder:files}:{}),
   };
 }
 export const unsaved = (draft:EnvelopeView,saved:EnvelopeView) => JSON.stringify(envelopeDraftPayload(draft,saved))!==JSON.stringify(envelopeDraftPayload(saved));
+
+const partNames:Record<string,string>={title:"the envelope name",routing:"the signing order",folder:"the folder",tags:"the tags",fields:"the fields",recipients:"the people",note:"the note",subject:"the email subject",reminderDays:"the reminders",copies:"who gets a copy",documentOrder:"the order of the files"};
+/** The parts of a draft that differ from what is saved, by their names on the page. */
+export function changedParts(draft:EnvelopeView,saved:EnvelopeView):string[] {
+  const now:Record<string,unknown>=envelopeDraftPayload(draft,saved),before:Record<string,unknown>=envelopeDraftPayload(saved);
+  return Object.keys(partNames).filter(name=>JSON.stringify(now[name])!==JSON.stringify(before[name])).map(name=>partNames[name]);
+}
 
 /** Whether `now` holds what `payload` sent. Codes never come back, so they are left out. */
 export function sameSaved(payload:ReturnType<typeof envelopeDraftPayload>,now:EnvelopeView) {

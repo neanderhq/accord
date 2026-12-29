@@ -27,11 +27,15 @@ import { managedSignInError } from "../lib/managed-auth-client";
 import { envelopeStep,listFilters,noFilters,openEnvelope,withEnvelope,withEnvelopeStep,withEnvelopeTab,withFilters } from "../lib/envelope-address";
 import { TaskAnswer } from "../components/use-task";
 import { envelopeArrival,envelopeParts,envelopeStory } from "../lib/envelope-story";
-import { dayNow,formatCalendarDay,formatMinute,formatMinuteUtc,formatSecondUtc,parseCalendarDay } from "../lib/dates";
+import { dayNow,knownTimeZone,formatCalendarDay,formatMinute,formatMinuteUtc,formatSecondUtc,parseCalendarDay } from "../lib/dates";
 import { counted } from "../lib/utils";
+import { activityDetail,activityText } from "../lib/activity-text";
+import { plainProblems } from "../lib/plain-problem";
+import { matchContacts } from "../components/person-input";
+import { providerSend } from "../server/managed-mail";
 import { accountMessage, ORIGIN_MESSAGE, recoveryMessage, RequestTimeout, signInMessage, withLoginTimeout } from "../lib/login-feedback";
 import { originTrusted, trustedOrigins } from "../server/origins";
-import { matchesFilters } from "../lib/filters";
+import { envelopeFilter,type Filters } from "../lib/filters";
 import { AVATAR_PALETTE,avatarColor,avatarInitials } from "../lib/avatar";
 import { InitialsAvatar } from "../components/initials-avatar";
 import { DocumentCover,EnvelopeRecipients,statusFilterOptions } from "../components/dashboard";
@@ -97,6 +101,12 @@ test("only initial workspace bootstrap uses the logo; route and resource waits u
  }
  const section=renderToStaticMarkup(createElement(SettingsPage,{section:"contacts",workspace:{company:{id:"northstar",name:"Northstar Studio"},role:"admin",userId:"fixture-user",envelopes:[],verificationOnly:true,developmentLinks:false}}));
  assert.match(section,/aria-label="Settings navigation"/);assert.match(section,/<h1>Contacts/);assert.match(section,/Loading Contacts/);assert.match(section,/data-slot="skeleton"/);assert.doesNotMatch(section,/workspace-loading/);
+});
+
+// The overlay library looks for one name inside the other. A match lets a window that closes while it opens vanish at once.
+test("no animation name contains another",()=>{
+ const names:string[]=[];for(const file of ["motion","style","auth","globals"])postcss.parse(readFileSync(new URL(`../app/${file}.css`,import.meta.url),"utf8")).walkAtRules("keyframes",rule=>{names.push(rule.params);});
+ assert.ok(names.length>8);assert.deepEqual(names.flatMap(name=>names.filter(other=>other!==name&&other.includes(name)).map(other=>`${name} is part of ${other}`)),[]);
 });
 
 test("the workspace marks one page arrival and one highlight per navigation",()=>{
@@ -195,14 +205,14 @@ test("every screen writes dates through lib/dates",()=>{
 });
 
 test("non401 workspace errors retain diagnostics, setup guidance and recovery",()=>{
- for(const loading of [true,false])for(const [status,code,message] of [[503,"DATABASE_UNAVAILABLE","The database is unavailable."],[500,"INTERNAL_ERROR","The server could not load your workspace."],[403,"FORBIDDEN","Access to this workspace was denied."]] as const){
+ for(const loading of [true,false])for(const [status,code,message] of [[503,"DATABASE_SETUP_REQUIRED","The database is not connected."],[500,"INTERNAL_ERROR","The server could not load your workspace."],[403,"FORBIDDEN","Access to this workspace was denied."]] as const){
   const markup=renderToStaticMarkup(createElement(PathnameContext.Provider,{value:"/envelopes"},createElement(Shell,{loading,error:new ApiError(message,code,status),children:"Private agreement contents"})));
   assert.match(markup,/class="app-layout"/);assert.match(markup,/class="setup-state"/);assert.match(markup,/lucide-database/);
-  assert.match(markup,/>Workspace setup<\/p>/);assert.match(markup,/<h1>Your workspace needs a connection<\/h1>/);
-  assert.match(markup,/Private documents and signing records require the project’s PostgreSQL database\. Nothing is saved until setup is complete\./);
+  assert.ok(markup.includes(code==="DATABASE_SETUP_REQUIRED"?"<h1>Your workspace needs a database</h1>":"<h1>Your workspace couldn’t be opened</h1>"));
+  assert.equal(/PostgreSQL/.test(markup),code==="DATABASE_SETUP_REQUIRED","only a missing database is explained as one");
   assert.match(markup,/role="alert"/);assert.match(markup,/>Action needed<\/div>/);assert.ok(markup.includes(message));
-  assert.match(markup,/<a\b[^>]*href="\/settings"[^>]*>View setup steps<\/a>/);assert.match(markup,/>Check again<\/button>/);
-  assert.match(markup,/Contact your workspace administrator if you need access or help with setup\./);
+  assert.match(markup,/>Check again<\/button>/);
+  assert.match(markup,/tell the person who runs this workspace\./);
   assert.doesNotMatch(markup,/Welcome back|data-auth-page|href="\/login"|workspace-loading|Private agreement contents/);
  }
 });
@@ -433,7 +443,7 @@ test("signed-in shell keeps readable footer roles, navigation and one conditiona
  assert.match(markup,/<nav aria-label="Main navigation">.*?href="\/team"/);
  assert.match(markup,/aria-current="page"[^>]*class="settings-link active"/);
  assert.equal((markup.match(/class="email-setup-note"/g)??[]).length,1);
- assert.match(markup,/Email delivery is off/);assert.match(markup,/test or email-disabled mode/);assert.match(markup,/href="\/settings\/email-jobs"[^>]*>Setup Guide/);
+ assert.match(markup,/Email delivery is off/);assert.match(markup,/copy each person’s link and pass it on yourself/);assert.match(markup,/href="\/settings\/email-jobs"[^>]*>What to do/);
  assert.doesNotMatch(markup,/Verification mode|Verification workspace|Synthetic records|Live workspace|Email live|workspace-footnote/);
  const enabled=render({...workspace,verificationOnly:false});
  assert.doesNotMatch(enabled,/email-setup-note|Email delivery is off|Email live|delivered by email/);
@@ -556,26 +566,13 @@ test("delivery tables show independent accessible empty rows only when their own
  assert.doesNotMatch(loading,/No (mail|webhook) deliveries yet\./);
 });
 
-test("Branding saves preserve the saved webhook URL and omit its unchanged secret",()=>{
- const current={brand_name:"Northstar Studio",brand_color:"#9b5272",logo:"data:image/png;base64,fictional-logo",retention_days:730,webhook_url:"https://events.example.com/accord"};
- const edits={brandName:"Northstar Legal",brandColor:"#345678",logo:current.logo,retentionDays:180};
- const payload=JSON.parse(JSON.stringify(brandingSettingsPayload(current,edits)));
- assert.deepEqual(payload,{...edits,webhookUrl:current.webhook_url});
- assert.equal("webhookSecret" in payload,false);
- assert.equal(brandingSettingsPayload({...current,webhook_url:null},edits).webhookUrl,null);
- assert.equal(current.brand_name,"Northstar Studio");assert.equal(current.retention_days,730);
-});
-
-test("Webhook saves preserve brand, logo and retention and change the secret only when supplied",()=>{
- const current={brand_name:"Northstar Studio",brand_color:"#9b5272",logo:"data:image/png;base64,fictional-logo",retention_days:730,webhook_url:"https://events.example.com/accord"};
- const expected={brandName:current.brand_name,brandColor:current.brand_color,logo:current.logo,retentionDays:current.retention_days,webhookUrl:"https://hooks.example.com/updated"};
- const unchanged=JSON.parse(JSON.stringify(webhookSettingsPayload(current,{url:expected.webhookUrl,secret:""})));
- assert.deepEqual(unchanged,expected);assert.equal("webhookSecret" in unchanged,false);
+test("each settings page sends only its own settings, and the secret only when there is a new one",()=>{
+ const edits={brandName:"Northstar Legal",brandColor:"#345678",logo:"data:image/png;base64,fictional-logo",retentionDays:180};
+ assert.deepEqual(brandingSettingsPayload(edits),edits);assert.equal(brandingSettingsPayload({...edits,logo:null}).logo,null);
+ assert.deepEqual(webhookSettingsPayload({url:"https://hooks.example.com/updated",secret:""}),{webhookUrl:"https://hooks.example.com/updated"});
  const secret="fictional-unit-secret-with-at-least-32-characters";
- assert.deepEqual(webhookSettingsPayload(current,{url:expected.webhookUrl,secret}),{...expected,webhookSecret:secret});
- assert.deepEqual(webhookSettingsPayload(current,{url:"",secret:""}),{...expected,webhookUrl:null});
- assert.equal(webhookSettingsPayload({...current,logo:null},{url:expected.webhookUrl,secret:""}).logo,null);
- assert.equal(current.webhook_url,"https://events.example.com/accord");
+ assert.deepEqual(webhookSettingsPayload({url:"https://hooks.example.com/updated",secret}),{webhookUrl:"https://hooks.example.com/updated",webhookSecret:secret});
+ assert.deepEqual(webhookSettingsPayload({url:"",secret:""}),{webhookUrl:null});
 });
 
 test("drawn signatures and initials retain screen orientation and placement at all page rotations and crop offsets",async t=>{
@@ -815,18 +812,18 @@ test("status filter options use sentence-case labels and preserve list and CSV f
  ]);
  for(const {value:state} of statusFilterOptions.slice(1)){
   const e={title:"Supplier NDA",owner_name:"Sam",state,folder:"",tags:[],created_at:"2026-11-10T09:00:00Z"};
-  for(const {value:status} of statusFilterOptions)assert.equal(matchesFilters(e,{status}),status==="all"||status===state);
+  for(const {value:status} of statusFilterOptions)assert.equal(envelopeFilter({status})(e),status==="all"||status===state);
  }
 });
 
 test("status export filters treat 'all' as unset and match recipients like the dashboard",()=>{
  const e={title:"Supplier NDA",owner_name:"Sam",state:"sent",folder:"",tags:[],created_at:"2026-11-10T09:00:00Z",recipients:[{name:"Avery Morgan",email:"avery@client.test"}]};
- assert.equal(matchesFilters(e,{recipient:"all",status:"all",folder:"all",tag:"all",search:""}),true);
- assert.equal(matchesFilters(e,{recipient:"AVERY@client"}),true);
- assert.equal(matchesFilters(e,{recipient:"morgan"}),true);
- assert.equal(matchesFilters(e,{recipient:"other@client.test"}),false);
- assert.equal(matchesFilters(e,{from:"2026-11-11"}),false);
- assert.equal(matchesFilters(e,{from:"2026-11-01",to:"2026-11-10"}),true);
+ assert.equal(envelopeFilter({recipient:"all",status:"all",folder:"all",tag:"all",search:""})(e),true);
+ assert.equal(envelopeFilter({recipient:"AVERY@client"})(e),true);
+ assert.equal(envelopeFilter({recipient:"morgan"})(e),true);
+ assert.equal(envelopeFilter({recipient:"other@client.test"})(e),false);
+ assert.equal(envelopeFilter({from:"2026-11-11"})(e),false);
+ assert.equal(envelopeFilter({from:"2026-11-01",to:"2026-11-10"})(e),true);
 });
 test("drawn signatures require complete strokes and drawing-compatible fields",()=>{
  assert.deepEqual(parseDrawing(DRAW_PREFIX+JSON.stringify([[[0.1,0.5],[0.3,0.4]]])),[[[0.1,0.5],[0.3,0.4]]]);
@@ -1186,12 +1183,12 @@ test("visibility filter separates active, archived and deleted envelopes (list a
   const archived = { ...base, archived_at: "2026-11-21T19:42:50.503Z", deleted_at: null };
   const deleted = { ...base, archived_at: "2026-11-21T19:42:50.503Z", deleted_at: "2026-11-22T00:00:00.000Z" };
   for (const v of [undefined, "active"] as const) {
-    assert.equal(matchesFilters(active, { visibility: v }), true);
-    assert.equal(matchesFilters(archived, { visibility: v }), false);
-    assert.equal(matchesFilters(deleted, { visibility: v }), false);
+    assert.equal(envelopeFilter({ visibility: v })(active), true);
+    assert.equal(envelopeFilter({ visibility: v })(archived), false);
+    assert.equal(envelopeFilter({ visibility: v })(deleted), false);
   }
-  assert.deepEqual([active, archived, deleted].map(e => matchesFilters(e, { visibility: "archived" })), [false, true, false]);
-  assert.deepEqual([active, archived, deleted].map(e => matchesFilters(e, { visibility: "deleted" })), [false, false, true]);
+  assert.deepEqual([active, archived, deleted].map(e => envelopeFilter({ visibility: "archived" })(e)), [false, true, false]);
+  assert.deepEqual([active, archived, deleted].map(e => envelopeFilter({ visibility: "deleted" })(e)), [false, false, true]);
 });
 
 
@@ -1448,4 +1445,28 @@ test("the signing day follows the server's clock in the signer's time zone",()=>
  assert.equal(dayNow(ahead,"UTC",device),"2026-12-28");assert.equal(dayNow(ahead,"Asia/Tokyo",device),"2026-12-29");assert.equal(dayNow(ahead,"Pacific/Honolulu",device),"2026-12-28");
  const now=new Date(server);for(const [day,fine] of [["2026-12-27",false],["2026-12-28",true],["2026-12-29",true],["2026-12-30",false]] as const)assert.equal(isTodaySomewhere(day,now),fine,day);
  assert.equal(isTodaySomewhere("2026-12-27",new Date("2026-12-28T11:00:00Z")),true);
+});
+test("a date filter means a day where the person is, across midnight and a clock change",()=>{
+ const row=(created_at:string)=>({created_at,title:"Fictional",state:"sent",folder:"",tags:[]}),fits=(at:string,day:string,zone:string)=>envelopeFilter({from:day,to:day},zone)(row(at));
+ assert.equal(fits("2026-12-27T20:00:00Z","2026-12-28","Asia/Kolkata"),true);assert.equal(fits("2026-12-27T20:00:00Z","2026-12-27","Asia/Kolkata"),false);assert.equal(fits("2026-12-28T03:00:00Z","2026-12-27","America/New_York"),true);
+ assert.equal(fits("2026-03-08T06:30:00Z","2026-03-08","America/New_York"),true);assert.equal(fits("2026-03-09T03:30:00Z","2026-03-08","America/New_York"),true);assert.equal(knownTimeZone("Not/AZone"),false);assert.equal(knownTimeZone("Asia/Kolkata"),true);
+});
+test("activity is told in sentences, with what a correction changed",()=>{
+ const entry=(event:string,values={})=>({id:event,event,actor:"recipient:Avery Morgan",created_at:"2026-12-22T10:00:00Z",data:{},...values}) as EnvelopeView["events"][number];
+ assert.equal(activityText(entry("signed")),"Avery Morgan signed");assert.equal(activityText(entry("reminder_queued",{actor:"u1",actor_name:"Alex Rivera",about:"Jordan Lee"})),"Alex Rivera sent Jordan Lee a reminder");assert.equal(activityText(entry("expired",{actor:"scheduler"})),"The time to sign ended");
+ const corrected=entry("recipient_corrected",{actor_name:"Alex Rivera",data:{from:{name:"Avery Morgan",email:"a@client.test"},to:{name:"Casey Stone",email:"c@client.test"}}});assert.equal(activityDetail(corrected),"Avery Morgan → Casey Stone · a@client.test → c@client.test");
+ for(const event of ["signed","code_failed","viewed","voided","shared","something_new"])assert.doesNotMatch(activityText(entry(event)),/_|recipient:/,event);
+});
+test("a refused value is named with its person and in plain words",()=>{
+ const check=(input:unknown)=>{const result=draftInput.safeParse(input);assert.equal(result.success,false);return plainProblems(result.error!);},person=(values={})=>({id:randomUUID(),name:"Avery Morgan",email:"avery@client.test",order:1,...values});
+ const text=check({version:1,title:"",routing:"parallel",recipients:[person(),person({order:2,accessCode:"123"})],fields:[]});assert.match(text,/Enter a name of the envelope\./);assert.match(text,/Person 2: .*access code/);assert.doesNotMatch(text,/recipients|accessCode|Invalid|expected|string|_/);
+});
+test("saved contacts match by the start of a word or address, each person once",()=>{
+ const people=["Avery Morgan","Dana Okafor","Mina Danvers"].map((name,index)=>({id:String(index),name,email:`${name.split(" ")[0].toLowerCase()}@client.test`})),found=(typed:string,taken:string[]=[])=>matchContacts(people,typed,taken).map(({name})=>name);
+ assert.deepEqual(found("dan"),["Dana Okafor","Mina Danvers"]);assert.deepEqual(found("DAN",["Dana@client.test"]),["Mina Danvers"]);assert.deepEqual(found("ana"),[]);assert.equal(found("").length,3);
+});
+test("replies go to the sender when there is one, and a test address is never written to",async()=>{
+ const settings={AWS_REGION:"ap-south-1",AWS_SES_CONFIGURATION_SET:"fixture",NEANDER_EMAIL_FROM:"signed@example.com"},before=Object.fromEntries(Object.keys(settings).map(key=>[key,process.env[key]])),asked:unknown[]=[],send=async(command:{input:{ReplyToAddresses?:string[]}})=>{asked.push(command.input.ReplyToAddresses);return {MessageId:"fictional"};};
+ try{Object.assign(process.env,settings);const mail={email:"person@example.com",subject:"Fictional",text:"Fictional",html:"<p>Fictional</p>"};await providerSend({...mail,replyTo:"alex@example.com"},send);await providerSend(mail,send);assert.deepEqual(asked,[["alex@example.com"],undefined]);assert.equal((await providerSend({...mail,email:"person@client.test"},send)).status,"qa_blocked");assert.equal(asked.length,2);}
+ finally{for(const [key,value] of Object.entries(before))if(value===undefined)delete process.env[key];else process.env[key]=value;}
 });

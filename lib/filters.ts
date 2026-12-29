@@ -1,2 +1,15 @@
+import { dayIn } from "./dates";
 export type Filters={from?:string;to?:string;recipient?:string;search?:string;status?:string;folder?:string;tag?:string;visibility?:string};
-export function matchesFilters(e:any,f:Filters){const day=new Date(e.created_at).toISOString().slice(0,10);return (!f.from||day>=f.from)&&(!f.to||day<=f.to)&&(!f.recipient||f.recipient==='all'||e.recipients?.some((r:any)=>`${r.name} ${r.email}`.toLowerCase().includes(f.recipient!.toLowerCase())))&&(!f.status||f.status==='all'||e.state===f.status)&&(!f.folder||f.folder==='all'||e.folder===f.folder)&&(!f.tag||f.tag==='all'||e.tags.includes(f.tag))&&(!f.search||`${e.title} ${e.owner_name} ${e.recipients?.map((r:any)=>r.name+' '+r.email).join(' ')??''}`.toLowerCase().includes(f.search.toLowerCase()))&&(f.visibility==='deleted'?!!e.deleted_at:f.visibility==='archived'?!!e.archived_at&&!e.deleted_at:!e.deleted_at&&!e.archived_at);}
+type Row={created_at:string|Date;title:string;state:string;folder:string;tags:string[];owner_name?:string;recipients?:{name:string;email:string}[]|null;deleted_at?:string|Date|null;archived_at?:string|Date|null};
+const chosen=(value?:string)=>value&&value!=="all"?value:"";
+/** One rule for the list and its CSV export. A day is a day in `timeZone`, which is the browser's own when left out. */
+export function envelopeFilter(f:Filters,timeZone?:string):(e:Row)=>boolean{
+ const dayOf=dayIn(timeZone),search=(f.search??"").toLowerCase(),recipient=chosen(f.recipient).toLowerCase(),status=chosen(f.status),folder=chosen(f.folder),tag=chosen(f.tag);
+ return e=>{
+  const day=f.from||f.to?dayOf(e.created_at):"";
+  return (!f.from||day>=f.from)&&(!f.to||day<=f.to)&&(!status||e.state===status)&&(!folder||e.folder===folder)&&(!tag||e.tags.includes(tag))
+   &&(!recipient||!!e.recipients?.some(r=>`${r.name} ${r.email}`.toLowerCase().includes(recipient)))
+   &&(!search||`${e.title} ${e.owner_name??""} ${e.recipients?.map(r=>`${r.name} ${r.email}`).join(" ")??""}`.toLowerCase().includes(search))
+   &&(f.visibility==="deleted"?!!e.deleted_at:f.visibility==="archived"?!!e.archived_at&&!e.deleted_at:!e.deleted_at&&!e.archived_at);
+ };
+}

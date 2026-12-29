@@ -20,6 +20,8 @@ async function signingAnswers({set},{consented=true,fields=[part("f1","text",{re
  set(documentPath,null,{file:await pdf()});return token;
 }
 async function signingPage(f,options){await signingAnswers(f,options);await f.page.goto(`${origin}/sign/${token}`);await f.page.getByRole("heading",{name:"Fictional agreement"}).waitFor();await f.page.locator(".document-page[data-drawn]").first().waitFor();return parts(f.page);}
+// The page has no links of its own, so this one stands for any way to another page.
+const leave=page=>page.evaluate(()=>{const link=document.createElement("a");link.href="/login";document.body.append(link);link.click();link.remove();});
 // Locators only, so one set works for the whole check.
 const parts=page=>({field:page.locator("#field-f1"),agree:page.getByRole("checkbox",{name:"I agree to use electronic records and signatures"}),go:page.getByRole("button",{name:"Continue",exact:true}),end:page.getByRole("button",{name:"Finish",exact:true}),next:page.getByRole("button",{name:"Next field"}),refuse:page.getByRole("button",{name:"Decline to sign"}),guide:page.getByRole("region",{name:"What to do next"}),dialog:page.getByRole("dialog")});
 const locked=async field=>assert.equal(await field.evaluate(node=>node.readOnly||node.getAttribute("aria-disabled")==="true"),true,"a field is open too early");
@@ -151,7 +153,7 @@ await check("signing: leaving waits for the signature, and a lost answer can be 
 });
 await check("signing: a lost decline or consent says so, and links wait",async f=>{
  const {page,set}=f,hold=gate(),{agree,go,refuse,dialog}=await signingPage(f,{consented:false});set(`POST /api/sign/${token}/consent`,"offline",{hold});await agree.click();await go.click();
- await page.locator(".signing-bar a").click();await page.waitForTimeout(400);assert.ok(page.url().endsWith(token),"the page left while consent was being recorded");hold.release();await page.getByText(/couldn’t confirm that your consent was recorded/).waitFor();
+ await leave(page);await page.waitForTimeout(400);assert.ok(page.url().endsWith(token),"the page left while consent was being recorded");hold.release();await page.getByText(/couldn’t confirm that your consent was recorded/).waitFor();
  set(`POST /api/sign/${token}/decline`,"offline");await refuse.click();await dialog.getByLabel("Reason").fill("Fictional reason");await dialog.getByRole("button",{name:"Decline",exact:true}).click();await dialog.getByText(/your decline may have been recorded/).waitFor();
 });
 await check("signing: the expiry reads like every other date",async f=>{
@@ -213,7 +215,7 @@ await check("signing: leaving asks once something is filled in, and not after si
  const {page,set}=f,{field,end}=await signingPage(f),asked=[];page.on("dialog",box=>{asked.push([box.type(),box.message()]);void box.dismiss();});
  await page.reload();await field.waitFor();assert.deepEqual(asked,[],"an untouched page asked");await page.locator(".document-page[data-drawn]").waitFor();
  await field.fill("Avery Morgan");await page.reload({timeout:1500}).catch(()=>{});assert.deepEqual(asked.map(([type])=>type),["beforeunload"]);
- await page.locator(".signing-bar a").click();await page.waitForTimeout(400);assert.deepEqual(asked[1],["confirm","Leave without signing? What you filled in will be lost."]);assert.ok(page.url().endsWith(token));assert.equal(await field.inputValue(),"Avery Morgan");
+ await leave(page);await page.waitForTimeout(400);assert.deepEqual(asked[1],["confirm","Leave without signing? What you filled in will be lost."]);assert.ok(page.url().endsWith(token));assert.equal(await field.inputValue(),"Avery Morgan");
  set(submit,{state:"completed"});await end.click();await signed(page);await page.reload();assert.equal(asked.length,2,"a signed page asked");
 });
 for(const width of [1440,390])await check(`signing: an answer that can’t be printed says so while typing (${width}px)`,async f=>{
@@ -236,7 +238,7 @@ for(const width of [1440,390])await check(`a copy without signing: says what it 
 },{width});
 await check("public signing: the one-time email link waits for its answer",async f=>{
  const {page,set}=f,path="/start/verify/fictional-verify-token",hold=gate();await signingAnswers(f);set("POST /api/public-signing/verify/fictional-verify-token",{path:"/sign/fictional-signing-token"},{hold});const asked=[];page.on("dialog",box=>{asked.push(box.type());void box.accept();});
- await page.goto(origin+path);await page.getByRole("button",{name:"Continue to signing"}).click();await page.locator("[data-ui=auth-brand]").click();await page.waitForTimeout(500);assert.equal(new URL(page.url()).pathname,path,"the page left before its answer");
+ await page.goto(origin+path);await page.getByRole("button",{name:"Continue to signing"}).click();assert.equal(await page.locator("[data-ui=auth-brand] a,a[data-ui=auth-brand]").count(),0);await page.waitForTimeout(500);assert.equal(new URL(page.url()).pathname,path,"the page left before its answer");
  hold.release();await page.waitForURL("**/sign/fictional-signing-token");await page.getByRole("heading",{name:"Fictional agreement"}).waitFor();assert.deepEqual(asked,[],"opening the document asked whether to leave");
 });
 await check("public signing: a lost email link stays unconfirmed while offline",async f=>{
@@ -272,6 +274,26 @@ await check("documents: a slow one keeps loading, a silent one stops",async f=>{
  assert.equal(await frame.getByRole("alert").count(),0);await page.evaluate(()=>window.part.close());await page.locator(".document-page[data-drawn]").waitFor();
  await page.reload();await page.waitForFunction(()=>window.part);await page.evaluate(()=>window.part.enqueue(new Uint8Array([1])));await page.waitForTimeout(50);await page.clock.fastForward(61000);await frame.getByText("This is taking too long to load.",{exact:false}).waitFor();
 });
+// ---- Before the document
+for(const [code,title,text] of [["WAITING_FOR_RECIPIENT","It is not your turn yet","Somebody else signs first."],["CODE_LOCKED","Signing is locked","Ask the sender for a new code."]])await check(`signing: ${title.toLowerCase()}, without a field for a code`,async f=>{
+ const {page,set}=f;set(`GET /api/sign/${token}`,{error:text,code},{status:409});await page.goto(`${origin}/sign/${token}`);await page.getByRole("heading",{name:title}).waitFor();await page.getByText(text).waitFor();assert.equal(await page.getByLabel("Access code").count(),0);
+ await signingAnswers(f);await page.getByRole("button",{name:"Check again"}).click();await page.getByRole("heading",{name:"Fictional agreement"}).waitFor();
+});
+await check("signing: the logo leads nowhere, before and after the code",async f=>{
+ const {page,set}=f;set(`GET /api/sign/${token}`,{error:"Enter the code.",code:"CODE_REQUIRED"},{status:401});await page.goto(`${origin}/sign/${token}`);await page.getByRole("heading",{name:"Enter your access code"}).waitFor();assert.equal(await page.locator("a").count(),0);await signingAnswers(f);await page.getByLabel("Access code").fill("fixture-code");await page.getByRole("button",{name:"Continue"}).click();await page.getByRole("heading",{name:"Fictional agreement"}).waitFor();assert.equal(await page.locator("a[href^='/']").count(),0);
+});
+await check("signing: letters that can’t be typed are named while typing",async f=>{
+ const {page}=f,{dialog}=await signingPage(f,{fields:[part("f1","signature")]});await page.locator("#field-f1").click();await dialog.getByRole("textbox",{name:"Full name"}).fill("Дана");await dialog.getByText("Choose Draw instead.",{exact:false}).waitFor();await dialog.getByRole("textbox",{name:"Full name"}).fill("Dana");await dialog.getByText("Choose Draw instead.",{exact:false}).waitFor({state:"detached"});
+});
+for(const width of [1440,390,320])await check(`signing: zoom keeps the spot and the bar, and two fingers still work (${width}px)`,async f=>{
+ const {page,set}=f;await signingAnswers(f,{fields:[part("f1","text",{y:600})]});set(documentPath,null,{file:await pages(2)});set(`GET /api/sign/${token}`,()=>({branding:{name:"Northstar Studio",color:"#2563eb",logo:null},id:"e1",title:"Fictional agreement",state:"sent",now:new Date().toISOString(),expiresAt:"2026-12-31T00:00:00Z",recipient:{id:"r1",name:"Avery Morgan",email:"avery@client.test",consented:true},fields:[part("f1","text",{y:600})],documents:[{id:"d1",name:"a.pdf",sha256:"0",size:1,geometry:[paper(),paper()]}]}));
+ await page.goto(`${origin}/sign/${token}`);await page.locator(".document-page[data-drawn]").first().waitFor();const zoom=page.getByRole("group",{name:"Zoom"}),sheet=()=>page.locator(".document-page").first().boundingBox(),before=await sheet(),middle=box=>(480-box.y)/box.height,was=middle(before);
+ for(const _ of [1,2,3])await zoom.getByRole("button",{name:"Zoom in"}).click();await page.waitForFunction(width=>document.querySelector(".document-page").getBoundingClientRect().width>width*1.9,before.width);if(process.env.SHOTS)await page.screenshot({path:`${process.env.SHOTS}/zoom-sign-${width}.png`});
+ const now=await sheet();assert.ok(Math.abs(middle(now)-was)<.05,`what was in the middle moved away: ${was} and ${middle(now)}`);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,"the bar scrolls away sideways");
+ for(const area of [zoom,page.locator(".signing-bar")]){const box=await area.boundingBox();assert.ok(box.x>=0&&box.x+box.width<=width&&box.y>=0&&box.y<300,"the bar or the zoom control left the screen");}
+ await page.locator("#field-f1").fill("Typed while larger");assert.equal(await page.locator("#field-f1").inputValue(),"Typed while larger");assert.doesNotMatch(await page.locator("meta[name=viewport]").getAttribute("content"),/user-scalable|maximum-scale/);assert.equal(await page.locator(".signing-documents").evaluate(node=>["auto","manipulation"].includes(getComputedStyle(node).touchAction)),true);
+ await zoom.getByRole("button",{name:/Back to 100%/}).click();await page.waitForFunction(width=>Math.abs(document.querySelector(".document-page").getBoundingClientRect().width-width)<1,before.width);
+},{width});
 }finally{await finish();}
 }
 if(process.argv[1]===fileURLToPath(import.meta.url))await runSigningTests(choice(process.argv[2]));

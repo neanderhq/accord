@@ -18,6 +18,7 @@ import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
+import { useZoom,ZoomControl } from "./zoom";
 
 type Kind=Field["type"];
 /** Whose fields are placed, the tool in hand and the field that is open. */
@@ -31,7 +32,7 @@ const layerAt=(x:number,y:number)=>document.elementFromPoint(x,y)?.closest<HTMLE
 
 export function DraftFields({draft,placing,onPlacing,onFields,say}:{draft:EnvelopeView;placing:Placing;onPlacing:(change:Partial<Placing>)=>void;onFields:(fields:Field[])=>void;say:(text:string)=>void}) {
   const root=useRef<HTMLDivElement>(null),desk=useRef<HTMLDivElement>(null),ghost=useRef<HTMLDivElement>(null),pointer=useRef({x:-1000,y:-1000}),dragged=useRef(false),drag=useRef<{cancel:()=>void}|null>(null),latest=useRef(draft.fields);
-  const [full,setFull]=useState(false),held=useRef(false);
+  const [full,setFull]=useState(false),held=useRef(false),zoom=useZoom(desk);
   useLayoutEffect(()=>{latest.current=draft.fields;});
   const {recipients,documents,fields}=draft,ordered=recipients.length>1&&draft.routing==="sequential";
   const active=Math.max(0,recipients.findIndex(person=>person.id===placing.person)),person=recipients[active],tool=placing.tool,selected=fields.find(field=>field.id===placing.selected);
@@ -79,6 +80,7 @@ export function DraftFields({draft,placing,onPlacing,onFields,say}:{draft:Envelo
       if(next.pointerId!==id)return;
       const view=desk.current!.getBoundingClientRect();
       if(next.clientX>view.left&&next.clientX<view.right){if(next.clientY<view.top+36)desk.current!.scrollBy(0,-14);else if(next.clientY>view.bottom-36)desk.current!.scrollBy(0,14);}
+      if(next.clientY>view.top&&next.clientY<view.bottom){if(next.clientX<view.left+24)desk.current!.scrollBy(-14,0);else if(next.clientX>view.right-24)desk.current!.scrollBy(14,0);}
       move(next);
     };
     const finish=(next:PointerEvent|null)=>{window.removeEventListener("pointermove",follow);window.removeEventListener("pointerup",up);window.removeEventListener("pointercancel",cancel);drag.current=null;end(next);};
@@ -186,7 +188,7 @@ export function DraftFields({draft,placing,onPlacing,onFields,say}:{draft:Envelo
         <div className="place-actions"><Button type="button" variant="outline" onClick={()=>copy(selected)}><Copy/>Copy</Button><Button type="button" variant="outline" title="Put this field on every page" onClick={()=>everyPage(selected)}><CopyPlus/>Every page</Button><Button type="button" variant="outline" onClick={()=>remove(selected)}><Trash2/>Remove</Button></div>
       </section>}
     </aside>
-    <div ref={desk} className="place-desk">
+    <div ref={desk} className="place-desk" style={{"--zoom":zoom.zoom/100} as CSSProperties}>
       {documents.length>1&&<nav className="place-jump" aria-label="Documents">{documents.map(file=><button key={file.id} type="button" title={file.name} onClick={()=>document.getElementById(`draft-document-${file.id}`)?.scrollIntoView({block:"start",behavior:matchMedia("(prefers-reduced-motion:reduce)").matches?"auto":"smooth"})}>{file.name}</button>)}</nav>}
       {documents.map(file=><DocumentPages key={file.id} id={`draft-document-${file.id}`} name={file.name} url={`/api/envelopes/${draft.id}/documents?file=${file.id}`} geometry={file.geometry}>{page=><div className="place-layer" data-place={layerId(file.id,page)} onClick={event=>{if(tool)place(tool,event.currentTarget,event.clientX,event.clientY);else if(event.target===event.currentTarget&&!held.current)onPlacing({selected:""});}}>
         {fields.filter(field=>field.documentId===file.id&&field.page===page).map(field=>{
@@ -199,6 +201,7 @@ export function DraftFields({draft,placing,onPlacing,onFields,say}:{draft:Envelo
       </div>}</DocumentPages>)}
       {hint&&<p className="place-hint" role="status">{hint}</p>}
     </div>
+    <ZoomControl {...zoom}/>
     {tool&&Ghost&&createPortal(<div ref={ghost} hidden className="place-box place-ghost" data-paper="" data-kind={tool} style={colours(active)} aria-hidden="true"><Ghost/>{tool!=="checkbox"&&<span>{fieldKinds[tool].label}</span>}</div>,document.body)}
   </div>;
 }

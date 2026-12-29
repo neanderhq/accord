@@ -49,7 +49,7 @@ export async function envelopeChecks(origin,{only,part:share="1/1"}={}){
  async function open({role="admin",width=1440,height=960,touch=false,dark=false,email=false,list=[envelope("Fixture existing agreement",{folder:"Fixture folder",tags:["fixture"]})]}={}){
   const context=await browser.newContext({viewport:{width,height},serviceWorkers:"block",hasTouch:touch,...(dark?{colorScheme:"dark"}:{})}),envelopes=new Map(list.map(one=>[one.id,one]));
   // `answers` replaces an answer by "METHOD action": a function, "offline", or an object with status and body. `lost` saves the change and then drops the answer.
-  const state={role,created:0,saves:0,uploads:0,uploadTypes:[],sends:0,reads:0,calls:[],patches:[],sent:[],answers:new Map(),lost:new Set(),hold:null,allow:[],blocked:[],errors:[]};
+  const state={role,created:0,saves:0,uploads:0,uploadTypes:[],sends:0,reads:0,calls:[],patches:[],sent:[],answers:new Map(),lost:new Set(),hold:null,contacts:[],allow:[],blocked:[],errors:[]};
   const json=(route,value,status=200)=>route.fulfill({status,contentType:"application/json",body:JSON.stringify(value)});
   await context.route("**/*",async route=>{
    const request=route.request(),url=new URL(request.url()),method=request.method(),write=!["GET","HEAD"].includes(method);
@@ -64,6 +64,7 @@ export async function envelopeChecks(origin,{only,part:share="1/1"}={}){
    const reply=value=>state.lost.delete(key)?route.abort("connectionreset"):json(route,value);
    const add=to=>{const name=decodeURIComponent(request.headers()["x-file-name"]);state.uploads++;state.uploadTypes.push(request.headers()["content-type"]);to.documents.push({...file(name)});return to;};
    if(key==="GET workspace"){state.reads++;return json(route,{company:{id:"fixture-company",name:"Northstar Studio"},role:state.role,userId:owner,user:{name:"Alex Rivera",email:"alex@accord.test"},verificationOnly:!email,developmentLinks:true,envelopes:[...envelopes.values()].filter(one=>!one.lifecycle?.deleted_at).map(one=>({...one,document_count:one.documents.length}))});}
+   if(key==="GET manage/contacts")return json(route,state.contacts);
    if(key==="GET manage/colleagues")return json(route,[{id:"fixture-colleague",name:"Jordan Lee",email:"jordan@client.test",role:"sender"}]);
    if(key==="POST envelopes"){
     state.created++;const typed=request.headers()["content-type"]==="application/json",made=envelope("Untitled",{documents:[],recipients:[],fields:[],events:[]});

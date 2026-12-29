@@ -14,7 +14,7 @@ const maxCsvBytes = 64 * 1024;
 const maxCopiedBytes = 64 * 1024 * 1024;
 const previewInput = z.object({ templateId: z.uuid(), csv: z.string().max(maxCsvBytes) });
 export const externalEmail = z.string().trim().toLowerCase().pipe(z.email().max(200))
-  .refine(email => process.env.NODE_ENV === "production" || email.endsWith(".test"), "Use a synthetic .test address in development.");
+  .refine(email => process.env.NODE_ENV === "production" || email.endsWith(".test"), "This test workspace accepts only addresses that end with .test.");
 export const externalRecipient = z.object({ name: z.string().trim().min(1).max(100), email: externalEmail });
 
 const snapshotInput = z.object({

@@ -48,7 +48,7 @@ try{
  {
   // When the workspace cannot load, the row names nobody and the menu still switches.
   const f=await navigationFixture(browser,origin),{page}=f,row=page.locator('#desktop-workspace-navigation [data-ui="user-menu"]');
-  f.state.status=503;await page.goto(origin+"/envelopes");await page.getByRole("heading",{name:"Your workspace needs a connection"}).waitFor();
+  f.state.status=503;await page.goto(origin+"/envelopes");await page.getByRole("heading",{name:"Your workspace couldn’t be opened",exact:true}).waitFor();
   assert.equal((await row.innerText()).trim(),"User menu");const size=await row.boundingBox();
   await row.click();await page.getByRole("menuitem",{name:"Dark theme"}).click();await page.waitForFunction(()=>document.documentElement.classList.contains("dark"));
   assert.equal(await page.locator("[data-account-email]").count(),0);await page.keyboard.press("Escape");
