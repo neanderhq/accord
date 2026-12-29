@@ -220,6 +220,14 @@ await check("no connection: pages, downloads and previews say so plainly",async 
  await open.getByRole("button",{name:"Download signed.pdf"}).click();await open.locator("#envelope-documents").getByText(says).waitFor();await open.getByRole("button",{name:"Download signed file"}).click();await open.locator(".envelope-answer").getByText(says).waitFor();
  const evidence=await part(f,open,"Evidence details");await evidence.getByRole("button",{name:"Verify bytes & download"}).click();await evidence.getByText(says).waitFor();
 });
+await check("saved contacts: Escape closes the list from the moment it is drawn, not the drawer behind it",async f=>{
+ const {page,set,state}=f,hold=gate();state.envelopes[0].recipients=[{id:"11111111-1111-4111-8111-111111111111",name:"",email:"",routing_order:1,status:"pending"}];set("GET /api/manage/contacts",[contact],{hold});
+ const open=await drawer(f),name=open.getByLabel("Name",{exact:true}).first();await name.pressSequentially(contact.name.slice(0,2));
+ // The contacts come after the typing. Escape is pressed as soon as their list is in the page, earlier than any person could.
+ await page.evaluate(()=>{window.pressed=0;new MutationObserver((_,watch)=>{if(!document.querySelector("[role=listbox]"))return;watch.disconnect();window.pressed++;document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",code:"Escape",bubbles:true,cancelable:true,composed:true}));}).observe(document.body,{childList:true,subtree:true});});
+ hold.release();await page.waitForFunction(()=>window.pressed===1);await page.waitForTimeout(400);
+ assert.deepEqual([await open.count(),await page.getByRole("alertdialog").count()],[1,0],"Escape reached the drawer");assert.equal(await page.getByRole("listbox").count(),0,"the list is still open");assert.equal(await name.inputValue(),contact.name.slice(0,2));
+});
 await check("no answer: times out, says it may be saved and keeps the text",async f=>{
  const {page,set}=f;await page.clock.install();const open=await drawer(f),hold=gate(),title=open.locator("#envelope-title");await title.fill("Fictional kept title");set("PATCH /api/envelopes/fixture-envelope",{},{hold});await page.clock.runFor(1600);await open.getByText("Saving…").waitFor();
  await page.clock.fastForward(61000);await open.getByText("The server took too long to answer. Your change may have been saved, so check before trying again.").waitFor();await open.getByText("Not saved yet.").waitFor();assert.equal(await title.inputValue(),"Fictional kept title");assert.equal(await title.isEnabled(),true);
