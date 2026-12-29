@@ -1,4 +1,4 @@
-import { personInitials,personName } from "../lib/person";
+import { personName } from "../lib/person";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -36,8 +36,8 @@ import { providerSend } from "../server/managed-mail";
 import { accountMessage, ORIGIN_MESSAGE, recoveryMessage, RequestTimeout, signInMessage, withLoginTimeout } from "../lib/login-feedback";
 import { originTrusted, trustedOrigins } from "../server/origins";
 import { envelopeFilter,type Filters } from "../lib/filters";
-import { AVATAR_PALETTE,avatarColor,avatarInitials } from "../lib/avatar";
-import { InitialsAvatar } from "../components/initials-avatar";
+import { personColor,SOFT_PALETTE } from "../lib/colors";
+import { AVATAR_PALETTE,avatarInitials,avatarStyle,InitialsAvatar } from "../components/initials-avatar";
 import { DocumentCover,EnvelopeRecipients,statusFilterOptions } from "../components/dashboard";
 import { RecipientPill,RecipientOverflowList } from "../components/envelope-recipients";
 import { recipientDisplay,packRecipientRows } from "../lib/recipient-layout";
@@ -239,48 +239,32 @@ test("avatar initials use first and last graphemes with safe empty-name fallback
  ];
  const segmenter=new Intl.Segmenter("en",{granularity:"grapheme"});
  for(const [name,expected] of cases){const initials=avatarInitials(name);assert.equal(initials,expected);assert.ok(Array.from(segmenter.segment(initials)).length<=2);}
- assert.equal(avatarInitials(undefined,"ME"),"ME");
- assert.equal(avatarInitials(null,"SY"),"SY");
- assert.equal(avatarInitials("\t\n\u00a0","A"),"A");
- assert.equal(avatarInitials(""),"?");
- assert.equal(avatarInitials("","  "),"?");
- assert.equal(avatarInitials("","👩🏽‍💻XYZ"),"👩🏽‍💻X");
+ for(const nobody of [undefined,null,"","\t\n\u00a0"])assert.equal(avatarInitials(nobody),"");
 });
 test("avatar colors prefer stable IDs and normalize name fallbacks deterministically",()=>{
- const expected=avatarColor("user-17","Sam Taylor");
- for(let render=0;render<10;render++)assert.deepEqual(avatarColor("user-17","Sam Taylor"),expected);
- assert.deepEqual(avatarColor(" USER-17 ","Renamed Person"),expected);
- assert.deepEqual(avatarColor("user-17",undefined,"ME"),expected);
- assert.deepEqual(avatarColor(undefined," Élodie   Durand "),avatarColor("", "e\u0301lodie\tDURAND"));
- assert.deepEqual(avatarColor("  ","Sam Taylor"),avatarColor(null,"sam taylor"));
- assert.deepEqual(avatarColor(null,null,"ME"),avatarColor(undefined,"","me"));
- assert.ok(AVATAR_PALETTE.includes(avatarColor()));
- assert.equal(new Set(Array.from({length:128},(_,index)=>avatarColor(`user-${index}`))).size,AVATAR_PALETTE.length);
+ const expected=avatarStyle("user-17","Sam Taylor");
+ assert.deepEqual(avatarStyle(" USER-17 ","Renamed Person"),expected);
+ assert.deepEqual(avatarStyle(undefined," Élodie   Durand "),avatarStyle("", "e\u0301lodie\tDURAND"));
+ assert.deepEqual(avatarStyle("  ","Sam Taylor"),avatarStyle(null,"sam taylor"));
+ assert.ok(new Set(Array.from({length:128},(_,index)=>JSON.stringify(avatarStyle(`user-${index}`)))).size>=6);
 });
-test("avatar pastel palettes have darker initials with at least 4.5 to 1 contrast in either theme",()=>{
+test("letters on avatars and words on soft tints have at least 4.5 to 1 contrast",()=>{
  const luminance=(hex:string)=>{
   const [r,g,b]=hex.slice(1).match(/.{2}/g)!.map(channel=>{const value=parseInt(channel,16)/255;return value<=0.04045?value/12.92:((value+0.055)/1.055)**2.4;});
   return 0.2126*r+0.7152*g+0.0722*b;
  };
- assert.ok(AVATAR_PALETTE.length>=6&&AVATAR_PALETTE.length<=8);
- for(const {background,foreground} of AVATAR_PALETTE){
-  const light=luminance(background),dark=luminance(foreground);
-  assert.ok(light>dark);
-  assert.ok((light+0.05)/(dark+0.05)>=4.5,`${foreground} on ${background}`);
- }
+ const people=Array.from({length:6},(_,index)=>personColor(index)),pairs=[...AVATAR_PALETTE.flatMap(([top,bottom,ink])=>[[top,ink],[bottom,ink]]),...[...SOFT_PALETTE,...people].map(({background,foreground})=>[background,foreground])];
+ for(const [background,foreground] of pairs)assert.ok((luminance(background)+0.05)/(luminance(foreground)+0.05)>=4.5,`${foreground} on ${background}`);
+ assert.equal(new Set(people.map(person=>person.avatar)).size,6);
 });
-test("avatar component renders decorative identity colors with the circular 36px footprint",()=>{
- const props={id:"user-17",name:"Sam Taylor"},markup=renderToStaticMarkup(createElement(InitialsAvatar,props));
- const {background,foreground}=avatarColor(props.id,props.name);
- assert.equal(renderToStaticMarkup(createElement(InitialsAvatar,props)),markup);
- assert.match(markup,/class="avatar"/);assert.match(markup,/aria-hidden="true"/);assert.match(markup,/>ST<\/span>$/);
- assert.ok(markup.includes(`--tint:${background}`));assert.ok(markup.includes(`--ink:${foreground}`));
- assert.ok(!markup.includes(props.id));
- for(const fallback of ["ME","SY"])assert.ok(renderToStaticMarkup(createElement(InitialsAvatar,{id:props.id,fallback})).endsWith(`>${fallback}</span>`));
- const declarations=new Map<string,string>();
- postcss.parse(readFileSync(new URL("../app/style.css",import.meta.url),"utf8")).walkRules(".avatar",rule=>{rule.walkDecls(declaration=>{declarations.set(declaration.prop,declaration.value);});});
- assert.equal(declarations.get("width"),"36px");assert.equal(declarations.get("height"),"36px");
- assert.equal(declarations.get("border-radius"),"50%");assert.equal(declarations.get("border"),"0");assert.equal(declarations.get("box-shadow"),"none");
+test("avatars show two letters, one in a small circle and a person icon for nobody",()=>{
+ const render=(props:Parameters<typeof InitialsAvatar>[0])=>renderToStaticMarkup(createElement(InitialsAvatar,props));
+ const markup=render({id:"user-17",name:"Sam Taylor"});
+ assert.match(markup,/aria-hidden="true"/);assert.match(markup,/>ST<\/span>$/);assert.ok(!markup.includes("user-17"));
+ assert.match(render({name:"Sam Taylor",size:"tiny"}),/>S<\/span>$/);assert.match(render({id:"user-17"}),/#cbccd1.*<svg/);
+ const sizes=new Map<string,string|undefined>();
+ postcss.parse(readFileSync(new URL("../app/style.css",import.meta.url),"utf8")).walkRules(/^\[data-avatar/,rule=>{rule.walkDecls("width",declaration=>{sizes.set(rule.selector,declaration.value);});});
+ assert.deepEqual([sizes.get("[data-avatar]"),sizes.get('[data-avatar="small"]'),sizes.get('[data-avatar="tiny"]')],["36px","30px","20px"]);
 });
 
 test("document covers remain stable across renders and ordering, with varied decorative illustrations",()=>{
@@ -299,13 +283,13 @@ test("document covers remain stable across renders and ordering, with varied dec
 test("recipient avatars use email identity across envelopes and names when no email is available",()=>{
  const recipient:RecipientView={id:"recipient-first-envelope",name:"Avery Morgan",email:"avery@client.test",routing_order:1,status:"pending"};
  const render=(value:RecipientView)=>renderToStaticMarkup(createElement(RecipientPill,{recipient:value}));
- const colors=(markup:string)=>markup.match(/class="avatar avatar-tiny"[^>]*style="([^"]+)"/)?.[1];
+ const colors=(markup:string)=>markup.match(/data-avatar="tiny"[^>]*style="([^"]+)"/)?.[1];
  const original=render(recipient);
- assert.ok(colors(original));assert.match(original,/>AM<\/span>/);
+ assert.ok(colors(original));assert.match(original,/>A<\/span>/);
  assert.ok(original.includes(recipient.name));assert.ok(!original.includes(recipient.email));
  assert.equal(colors(render({...recipient,id:"recipient-other-envelope",name:"Avery Renamed",email:" AVERY@client.test "})),colors(original));
  assert.equal(colors(render({...recipient,email:"",name:" Avery  Morgan "})),colors(render({...recipient,id:"different-id",email:" ",name:"avery morgan"})));
- assert.match(render({...recipient,email:"",name:""}),/>\?<\/span>/);
+ assert.match(render({...recipient,email:"",name:""}),/data-avatar="tiny"[^>]*><svg/);
 });
 
 test("recipient pills choose one trimmed label, with email and safe blank fallbacks",()=>{
@@ -352,13 +336,13 @@ test("recipient overflow and truncated labels expose accessible buttons without 
  assert.match(measurements,/aria-hidden="true" inert=""/);assert.doesNotMatch(measurements,/<button|tabindex|<a\b/);
  const overflow=renderToStaticMarkup(createElement(RecipientOverflowList,{recipients}));
  assert.equal((overflow.match(/<li>/g)??[]).length,5);
- assert.equal((overflow.match(/class="avatar avatar-tiny"/g)??[]).length,5);
+ assert.equal((overflow.match(/data-avatar="tiny"/g)??[]).length,5);
  for(const r of recipients){assert.ok(overflow.includes(r.name));assert.ok(!overflow.includes(r.email));}
  const long={...recipients[0],name:"A very long recipient name ".repeat(30)};
  const truncated=renderToStaticMarkup(createElement(TooltipProvider,null,createElement(RecipientPill,{recipient:long,truncated:true})));
  assert.ok(truncated.includes(`aria-label="${long.name.trim()}"`));assert.match(truncated,/aria-haspopup="dialog"/);
  const empty=renderToStaticMarkup(createElement(EnvelopeRecipients,{recipients:[]}));
- assert.match(empty,/Not added/);assert.doesNotMatch(empty,/class="avatar/);
+ assert.match(empty,/Not added/);assert.doesNotMatch(empty,/data-avatar/);
 });
 
 test("recipient styles constrain labels and keep muted pills and circular avatars borderless",()=>{
@@ -369,7 +353,6 @@ test("recipient styles constrain labels and keep muted pills and circular avatar
  for(const [property,value] of [["border","0"],["box-shadow","none"],["background","var(--muted)"],["max-width","min(100%,200px)"]])assert.equal(rules.get(".recipient-pill")?.get(property),value);
  assert.equal(rules.get(".recipient-label")?.get("text-overflow"),"ellipsis");
  assert.equal(rules.get(".recipient-measurements")?.get("position"),"absolute");
- assert.equal(rules.get(".avatar-tiny")?.get("width"),"20px");
 });
 
 test("signed-in controls use muted borders, enabled hover and clear focus while errors take precedence",()=>{
@@ -452,7 +435,7 @@ test("signed-in shell keeps readable footer roles, navigation and one conditiona
 
 test("the user row names people without a stored name by their email address",()=>{
  const email="nora.reed@example.test";
- for(const [name,shown,initials] of [["Nora Reed","Nora Reed","NR"],[" ","Nora Reed","NR"],["Nora","Nora","NO"]]){const person=personName({name,email});assert.equal(person,shown);assert.equal(personInitials(person),initials);}
+ for(const [name,shown,initials] of [["Nora Reed","Nora Reed","NR"],[" ","Nora Reed","NR"],["Nora","Nora","N"]]){const person=personName({name,email});assert.equal(person,shown);assert.equal(avatarInitials(person),initials);}
  assert.equal(personName({name:"",email:"@example.test"}),"@example.test");
 });
 

@@ -1,11 +1,11 @@
 "use client";
-import { useRef,useState,type CSSProperties,type ReactNode } from "react";
+import { useRef,useState,type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { ChevronDown,CircleAlert,GripVertical,LoaderCircle,Lock,LockOpen,Plus,Upload,UserRound,X } from "lucide-react";
-import { personColor } from "@/lib/avatar";
+import { ChevronDown,CircleAlert,GripVertical,LoaderCircle,Lock,LockOpen,Plus,Upload,X } from "lucide-react";
+import { personGradient } from "@/lib/colors";
 import { addPerson,copyTimeNames,newCopy,personLabel,REMINDER_DAYS,reminderDays } from "@/lib/envelope-wizard";
 import { copyTimes,DOCX_NOTICE,fromDocx,MAX_COPIES,MAX_NOTE,MAX_SUBJECT,pdfNotice,usualSubject,type CopyTime } from "@/lib/model";
-import { personInitials } from "@/lib/person";
+import { InitialsAvatar,avatarInitials } from "./initials-avatar";
 import type { CopyPerson,DocumentView,EnvelopeView,RecipientView } from "@/lib/ui-types";
 import type { UploadResult } from "@/lib/uploads";
 import { counted } from "@/lib/utils";
@@ -22,8 +22,8 @@ import { useReorder } from "./use-reorder";
 
 /** A person's colour, with the number they sign at or their initials. */
 export function PersonDot({person,index,ordered}:{person:{name:string};index:number;ordered:boolean}) {
-  const {background,foreground}=personColor(index);
-  return <span className="avatar avatar-small" style={{"--tint":background,"--ink":foreground} as CSSProperties} aria-hidden="true">{ordered?index+1:person.name.trim()?personInitials(person.name):<UserRound size={14}/>}</span>;
+  const label=ordered?index+1:avatarInitials(person.name);
+  return label?<span data-avatar="small" style={personGradient(index)} aria-hidden="true">{label}</span>:<InitialsAvatar size="small"/>;
 }
 /** Moves on within the press itself, so nothing typed right after it lands elsewhere and a phone opens its keyboard. */
 function focusAfter(change:()=>void,id:string) {flushSync(change);document.getElementById(id)?.focus();}

@@ -5,7 +5,7 @@ import { usePathname,useSearchParams } from "next/navigation";
 import { Plus,Search,Download,Clock3,FileCheck2,FilePenLine,Send,ChevronRight,SlidersHorizontal,Users,Check,Maximize2 } from "lucide-react";
 import { useWorkspace,Status,StatusBadge,Choice,CountBadge,Empty } from "./app-kit";
 import { InitialsAvatar } from "./initials-avatar";
-import { avatarColor,identityHash } from "@/lib/avatar";
+import { coverColor,identityHash } from "@/lib/colors";
 import { EnvelopeRecipients } from "./envelope-recipients";
 export { EnvelopeRecipients } from "./envelope-recipients";
 import { Button } from "./ui/button";
@@ -27,7 +27,7 @@ export const statusFilterOptions=[{value:"all",label:"All statuses"},...envelope
 
 // Decorative covers identify envelopes consistently; they never fetch document contents.
 export function DocumentCover({id}:{id:string}) {
- const {background,foreground}=avatarColor(`document:${id}`),motif=identityHash(id)%3;
+ const {background,foreground}=coverColor(id),motif=identityHash(id)%3;
  return <svg className="document-cover" width="48" height="52" viewBox="0 0 48 52" fill="none" style={{"--tint":background,"--ink":foreground} as CSSProperties} aria-hidden="true" focusable="false">
   <rect className="document-cover-tile" width="48" height="52" rx="10"/>
   <circle cx="43" cy="6" r="17" fill={foreground} opacity=".06"/>
