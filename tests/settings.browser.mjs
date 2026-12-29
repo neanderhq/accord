@@ -10,7 +10,9 @@ const theirs={id:"t2",name:"Photo release",owner_id:"u2",created_at:made,can_man
 const colleagues=[["fixture-owner","Alex Rivera","admin"],["u2","Jordan Lee","sender"],["u3","Riley Brooks","sender"]].map(([id,name,role])=>({id,name,role,email:`${id}@accord.test`}));
 const contacts=[{id:"c1",name:"Avery Morgan",email:"avery@client.test"},{id:"c2",name:"Dana Okafor",email:"dana@client.test"}];
 const mail=(id,values)=>({id,envelope_id:"fixture-envelope",title:"Fixture agreement",name:"Avery Morgan",email:"avery@client.test",kind:"signing_request",status:"pending",attempts:0,last_error:null,created_at:made,...values});
-const look=async({page},name)=>{await page.waitForTimeout(250);if(process.env.SHOTS)await page.screenshot({path:`${process.env.SHOTS}/${name}.png`});await fits(page,name);};
+// Measured once everything has come to rest: a drawer that still slides in stands partly outside.
+const rest=page=>page.evaluate(()=>Promise.all(document.getAnimations().filter(move=>move.effect?.getComputedTiming().iterations!==Infinity).map(move=>move.finished.catch(()=>{}))));
+const look=async({page},name)=>{await page.waitForTimeout(250);await rest(page);if(process.env.SHOTS)await page.screenshot({path:`${process.env.SHOTS}/${name}.png`});await fits(page,name);};
 const save="POST /api/manage/settings";
 const check=(name,work,options)=>run(name,async f=>{f.go=async section=>{await f.page.goto(`${origin}/${section==="team"?section:`settings/${section}`}`);await f.page.locator('main[aria-busy="false"]').waitFor();};await work(f);},options);
 /** Answers with a list that a request can change, and keeps what was asked. */
