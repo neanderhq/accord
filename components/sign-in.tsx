@@ -30,7 +30,7 @@ export function SignIn({onSignedIn}:{onSignedIn:()=>void}){
       setCode(code);
     });
   },[]);
-  // A new installation has nobody who could sign in yet.
+  // A new installation has nobody who could sign in yet. The answer can come late, so it never replaces a form somebody already uses.
   const chosen=useRef(false),[first,setFirst]=useState(false);
   useEffect(()=>{
     let active=true;
@@ -54,8 +54,8 @@ export function SignIn({onSignedIn}:{onSignedIn:()=>void}){
       <button type="button" data-action="secondary" disabled={busy} onClick={()=>toggle("setup")}>{setup?"Back to sign in":"Set up a new company"}</button>
       {!setup&&<button type="button" data-action="secondary" disabled={busy} onClick={()=>toggle("staff")}>{mode==="staff"?"Back to sign in":"Set up staff sign-in"}</button>}
     </>}>
-    <form method="post" data-auth-form="" onSubmit={async event=>{
-      event.preventDefault();setBusy(true);setError(null);setStatus("");
+    <form method="post" data-auth-form="" onInput={()=>{chosen.current=true;}} onSubmit={async event=>{
+      event.preventDefault();chosen.current=true;setBusy(true);setError(null);setStatus("");
       try{
         if(setup){
           const body=code?{action:"claim",email,company,name,password,code}:{action:"request-link",email};
