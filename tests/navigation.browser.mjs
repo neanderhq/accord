@@ -101,8 +101,8 @@ try{
  await page.goBack();await page.getByRole("heading",{name:"Envelopes",exact:true}).waitFor();await f.stable();await page.goForward();await page.getByRole("heading",{name:"Team",exact:true}).waitFor();await f.stable();
  assert.deepEqual(await f.identity(),initial);assert.equal(state.documents,documentCount);assert.ok(state.workspaceReads>=3);assert.equal(state.maxActive,1);
  pass("slow soft routes and back/forward retain shell DOM identity with zero document reloads");
- const again=gate();await page.goBack();await page.getByRole("heading",{name:"Envelopes",exact:true}).waitFor();state.gates.set("/api/team",again);await page.goForward();
- await page.getByText("Team members",{exact:true}).waitFor();assert.equal(await page.locator("main .content-loading:not(.content-loading-compact)").count(),0);again.release();state.gates.clear();
+ const again=gate();await page.goBack();await page.getByRole("heading",{name:"Envelopes",exact:true}).waitFor();for(const path of ["/api/team","/api/manage/invites","/api/workspace"])state.gates.set(path,again);await page.goForward();
+ await page.getByText("Team members",{exact:true}).waitFor();await page.waitForTimeout(300);assert.equal(await page.locator('main :is([role="status"][aria-busy="true"],[data-slot="skeleton"]):visible').count(),0,"a page seen before shows that it is refreshing");again.release();state.gates.clear();
  await page.evaluate(()=>{window.arrivals=0;document.addEventListener("animationstart",event=>{if(event.animationName==="ui-rise")window.arrivals++;},true);});
  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("link",{name:/Envelopes/}).click();await f.waitReady();await page.waitForFunction(()=>window.arrivals>0&&!document.querySelector("[data-page-enter]").getAnimations({subtree:true}).length);
  const arrivals=await page.evaluate(()=>window.arrivals);await page.getByLabel("Search envelopes",{exact:true}).fill("Fictional");await page.evaluate(()=>window.dispatchEvent(new Event("focus")));await page.waitForTimeout(300);await f.waitReady();

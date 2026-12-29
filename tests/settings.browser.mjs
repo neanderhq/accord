@@ -135,6 +135,19 @@ await check("bulk send: an envelope opens over the page, and what was typed stay
   await go("templates");await page.locator("#bulk-roster").fill("name,email\nJo Park,jo@client.test");await page.getByLabel("Bulk send history").getByRole("link",{name:"Avery Morgan"}).click();const drawer=page.getByRole("dialog");await drawer.getByRole("button",{name:"Close",exact:true}).click();await drawer.waitFor({state:"detached"});
   assert.match(page.url(),/settings\/templates$/);assert.match(await page.locator("#bulk-roster").inputValue(),/Jo Park/);
 });
+await check("the forms show what was known at once, keep typed text when the current values arrive, and save only then",async f=>{
+  const {page,set,go}=f,known={brand_name:"Northstar Studio",brand_color:"#2563eb",logo:null,retention_days:365,webhook_url:"https://hooks.example.com/accord",webhook_configured:true},bodies=[],link=name=>page.getByRole("navigation",{name:"Settings navigation"}).getByRole("link",{name,exact:true}).click();
+  set("GET /api/manage/settings",known);set(save,request=>{bodies.push(request.postDataJSON());return {};});await go("branding");
+  const name=page.getByLabel("Brand name",{exact:true}),days=page.getByLabel("Retention days"),button=page.getByRole("button",{name:"Save workspace branding"});await name.waitFor();
+  await link("Webhook endpoint");await page.getByLabel("HTTPS endpoint").waitFor();
+  // Somebody else changes the days meanwhile.
+  const held=gate();set("GET /api/manage/settings",{...known,retention_days:90},{hold:held});await link("Branding");await name.waitFor();
+  assert.equal(await name.inputValue(),"Northstar Studio");assert.equal(await page.locator("main .content-loading").count(),0);assert.equal(await button.isDisabled(),true);
+  await name.fill("Northstar Legal");held.release();await page.waitForFunction(()=>document.querySelector("#retention").value==="90");
+  assert.equal(await name.inputValue(),"Northstar Legal");assert.equal(await days.inputValue(),"90");await button.click();await page.getByText("Branding saved.").waitFor();
+  const sent=bodies.pop();assert.deepEqual([sent.brandName,sent.retentionDays],["Northstar Legal",90]);
+});
+
 for(const [width,dark] of [[1440,false],[1440,true],[390,false]])await check(`saving the branding shows the name and logo in the menu at once (${width}px${dark?", dark":""})`,async f=>{
   const {page,set,go,state}=f,logo="data:image/svg+xml;base64,"+Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="90" height="60"><rect width="90" height="60" fill="#123456"/></svg>').toString("base64");
   let brand={brand_name:"Northstar Studio",brand_color:"#2563eb",logo:null,retention_days:365,webhook_url:null};set("GET /api/manage/settings",()=>({...brand}));
