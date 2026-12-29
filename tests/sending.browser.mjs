@@ -80,7 +80,7 @@ await check("closing without a file leaves nothing behind, and typing asks first
 },{list:[]});
 
 await check("a draft saves itself while typing, before closing, and keeps an unfinished address",async({page,state,list,drawer,show})=>{
- const [draft]=list;await show();await mailed(drawer).fill("avery@");await saved(state,1);assert.equal(draft.recipients[0].email,"avery@");assert.equal(await footer(drawer).textContent(),"Your draft is saved.");
+ const [draft]=list;await show();await mailed(drawer).fill("avery@");await saved(state,1);assert.equal(draft.recipients[0].email,"avery@");await wait(async()=>await footer(drawer).textContent()==="Your draft is saved.","the draft does not say that it is saved");
  await drawer.locator("#envelope-title").fill("Renamed agreement");await button(drawer,"Close").click();await drawer.waitFor({state:"detached"});assert.equal(draft.title,"Renamed agreement");assert.equal(await page.getByRole("alertdialog").count(),0);
  await page.locator(".document-link").filter({hasText:"Renamed agreement"}).click();await drawer.locator("#envelope-title").waitFor();assert.equal(await mailed(drawer).inputValue(),"avery@");
  // What can't be saved is a question.
