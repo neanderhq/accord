@@ -2,6 +2,7 @@
 import { useRef,useState } from "react";
 import { ImageUp } from "lucide-react";
 import { Button } from "./ui/button";
+import { SettingRow } from "./setting-row";
 
 const MAX_BYTES=128*1024;
 /** Makes a picture small enough to keep: a PNG of at most 512 points on its longer side. */
@@ -27,12 +28,10 @@ export function LogoField({value,disabled,onChange}:{value:string|null;disabled:
     setProblem("");
     try{onChange(await readLogo(file));}catch(error){setProblem((error as Error).message);}
   }
-  return <div className="settings-field" role="group" aria-labelledby="logo-name"><p id="logo-name" className="text-sm font-medium">Logo</p>
+  return <SettingRow id="logo" label="Logo" help="PNG, JPEG or WebP. People see it at the top of the page where they sign." error={problem}>
     <input ref={input} type="file" className="upload-input" tabIndex={-1} aria-hidden="true" accept="image/png,image/jpeg,image/webp" disabled={disabled} onChange={event=>{const file=event.target.files?.[0];event.target.value="";if(file)void choose(file);}}/>
     <div className="logo-field">{value&&<span className="logo-preview" data-paper=""><img src={value} alt="Your logo"/></span>}
       <Button ref={button} type="button" variant="outline" disabled={disabled} aria-describedby="logo-help" onClick={()=>input.current?.click()}><ImageUp/>{value?"Change logo":"Choose a logo"}</Button>
       {value&&<Button type="button" variant="ghost" disabled={disabled} onClick={()=>{setProblem("");onChange(null);button.current?.focus();}}>Remove logo</Button>}</div>
-    {problem&&<p className="draft-problem" role="alert">{problem}</p>}
-    <p id="logo-help" className="draft-help">PNG, JPEG or WebP. People see it at the top of the page where they sign.</p>
-  </div>;
+  </SettingRow>;
 }

@@ -159,7 +159,7 @@ for(const [width,dark] of [[1440,false],[1440,true],[390,false]])await check(`sa
 },{width,dark});
 await check("while email is off the note leads to a guide, and no signing link can be published",async f=>{
   const {page,set,go}=f;templates(f,[theirs]);await go("templates");await page.getByText("You can publish a link once it is on.",{exact:false}).waitFor();assert.equal(await page.getByRole("button",{name:"Publish signing link"}).count(),0);
-  await page.getByRole("link",{name:"What to do while email is off"}).click();await page.getByRole("heading",{name:"Until then"}).waitFor();assert.equal(await page.locator(".email-guide li").count(),4);await look(f,"email-guide");
+  await page.getByRole("link",{name:"What to do while email is off"}).click();await page.getByRole("group",{name:"Until then"}).waitFor();assert.equal(await page.locator(".email-guide li").count(),4);await look(f,"email-guide");
   set("GET /api/manage/signing-links",[{id:"l1",template_id:"t2",template_name:"Photo release",title:"Fictional link",active:true,publisher_active:true,titleHint:null}]);await go("templates");await page.getByText("nobody can finish it while email is off",{exact:false}).waitFor();
   f.state.email=true;set("GET /api/manage/signing-links",[]);await go("templates");await page.getByRole("button",{name:"Publish signing link"}).waitFor();
 });
