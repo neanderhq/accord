@@ -1,5 +1,5 @@
 "use client";
-import { BookUser,Download,Pencil,Plus,Save,Trash2,Upload } from "lucide-react";
+import { BookUser,Download,FileText,History,Mail,Palette,Pencil,Plus,Save,Trash2,Upload,Webhook,type LucideIcon } from "lucide-react";
 import { BulkSend } from "./bulk-send";
 import { DeliveryLogPage,type DeliveryLog } from "./delivery-log";
 export { SettingsDeliveryLog } from "./delivery-log";
@@ -39,8 +39,9 @@ export async function loadSettingsSection(section:SettingsSectionId,role:string,
   case "templates":{const [templates,colleagues]=await Promise.all([request<Template[]>("/api/manage/templates"),request<Colleague[]>("/api/manage/colleagues")]);return {templates,colleagues};}
  }
 }
+const sectionIcons:Record<SettingsSectionId,LucideIcon>={contacts:BookUser,branding:Palette,"email-jobs":Mail,"delivery-log":History,webhook:Webhook,templates:FileText};
 export function SettingsNavigation({section,role}:{section:SettingsSectionId;role:string}){
- return <nav className="settings-nav" aria-label="Settings navigation" data-slide-track=""><SlideMark className="settings-nav-mark"/>{settingsSections.filter(item=>canAccessSettingsSection(item.id,role)).map(item=><Link key={item.id} href={settingsHref(item.id)} aria-current={item.id===section?"page":undefined}>{item.title}</Link>)}</nav>;
+ return <nav className="settings-nav" aria-label="Settings navigation" data-slide-track=""><SlideMark className="settings-nav-mark"/>{settingsSections.filter(item=>canAccessSettingsSection(item.id,role)).map(item=>{const Icon=sectionIcons[item.id];return <Link key={item.id} href={settingsHref(item.id)} aria-current={item.id===section?"page":undefined}><Icon aria-hidden="true"/><span>{item.title}</span></Link>;})}</nav>;
 }
 export function sectionOrder(section:SettingsSectionId){return settingsSections.findIndex(item=>item.id===section);}
 // `target` is the section just chosen, which the navigation shows before its content is ready.
