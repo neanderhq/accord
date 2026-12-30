@@ -1596,3 +1596,54 @@ test("image-prefixed signer and sender text stays literal in previews and PDFs",
   assert.throws(()=>validateValues([{...field,type}],{[field.id]:"image:v1:invalid"}),/couldn’t be read/);
  }
 });
+
+test("SES PDF attachments preserve bytes, sanitize names and fail explicitly above the MIME budget",async()=>{
+ const {providerSend,maxMailBytes,pdfAttachmentName}=await import('../server/managed-mail');
+ const config={AWS_REGION:'ap-south-1',NEANDER_EMAIL_FROM:'fictional@example.com',AWS_SES_CONFIGURATION_SET:'isolated'};
+ const saved=Object.fromEntries(Object.keys(config).map(key=>[key,process.env[key]]));Object.assign(process.env,config);
+ const bytes=await syntheticPdf('Fictional attachment');
+ const message={email:'fictional-recipient@example.com',subject:'Completed',text:'Signed',html:'<p>Signed</p>',attachments:[{name:'../../signed\r\nBcc:other@example.com.pdf',bytes}]};
+ try{
+  let calls=0;
+  const transport:NonNullable<Parameters<typeof providerSend>[1]>=async command=>{
+   calls++;const attachment=command.input.Content!.Simple!.Attachments![0];
+   assert.deepEqual(attachment.RawContent,bytes);assert.equal(attachment.ContentType,'application/pdf');
+   assert.equal(attachment.ContentDisposition,'ATTACHMENT');assert.equal(attachment.ContentTransferEncoding,'BASE64');
+   assert.match(attachment.FileName!,/^[a-zA-Z0-9._ -]+\.pdf$/);assert.ok(!/[\r\n/\\]/.test(attachment.FileName!));
+   return {MessageId:'synthetic-attachment'};
+  };
+  assert.equal((await providerSend(message,transport)).status,'provider_accepted');
+  assert.notEqual(pdfAttachmentName('same.pdf',0),pdfAttachmentName('same.pdf',1));
+  const oversized=await providerSend({...message,attachments:[{name:'large.pdf',bytes:Buffer.alloc(maxMailBytes)}]},transport);
+  assert.equal(oversized.status,'failed');assert.match(oversized.detail,/size limit/);assert.equal(calls,1);
+  assert.equal((await providerSend({...message,email:'fictional@qa.test'},transport)).status,'qa_blocked');assert.equal(calls,1);
+ }finally{for(const [key,value] of Object.entries(saved))if(value===undefined)delete process.env[key];else process.env[key]=value;}
+});
+
+test("completion attachments require every saved PDF, verify hashes and bound reads to the company and envelope",async()=>{
+ const {completionAttachments}=await import('../server/automation');
+ const {maxMailBytes}=await import('../server/managed-mail');
+ const {hash}=await import('../server/crypto');
+ const bytes=await syntheticPdf('Fictional saved evidence');
+ const job={company_id:'fictional-company',envelope_id:'fictional-envelope'};
+ const file={name:'signed.pdf',bytes,sha256:hash(bytes)};
+ const load=async(metadata:unknown[],files:unknown[])=>{
+  let calls=0;
+  const client={query:async(sql:string,params:unknown[])=>{
+   calls++;
+   if(calls===1){assert.match(sql,/e\.company_id=\$2/);assert.deepEqual(params,[job.envelope_id,job.company_id]);return {rows:metadata};}
+   assert.match(sql,/envelope_id=\$1/);assert.deepEqual(params,[job.envelope_id,['fictional-output']]);return {rows:files};
+  }} as unknown as Parameters<typeof completionAttachments>[0];
+  return {result:await completionAttachments(client,job),calls};
+ };
+ const metadata=[{id:'fictional-output',size:bytes.length}];
+ assert.deepEqual((await load(metadata,[file])).result,{attachments:[{name:file.name,bytes}]});
+ for(const files of [[],[{...file,sha256:'bad-digest'}],[{...file,bytes:Buffer.from('damaged')}]]){
+  const {result}=await load(metadata,files);assert.ok('error' in result);assert.match(result.error,/verification failed/);
+ }
+ for(const rows of [[],[{id:null,size:null}]]){
+  const failed=await load(rows,[]);assert.ok('error' in failed.result);assert.match(failed.result.error,/unavailable/);assert.equal(failed.calls,1);
+ }
+ const large=await load([{id:'fictional-output',size:maxMailBytes}],[]);
+ assert.ok('error' in large.result);assert.match(large.result.error,/size limit/);assert.equal(large.calls,1,"oversize PDFs are rejected before fetching bytes");
+});
