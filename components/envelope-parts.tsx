@@ -13,6 +13,7 @@ import { Downloads } from "./downloads";
 import { outputUrl } from "./envelope-files";
 import { useConfirmationPresence,type ConfirmationPresence } from "./envelope-frame";
 import { ScheduleFields,type ScheduleChange } from "./envelope-schedule";
+import { ButtonPopover } from "./button-popover";
 import { EnvelopeSharing,EnvelopeTemplate } from "./envelope-sharing";
 import { AlertDialog,AlertDialogAction,AlertDialogCancel,AlertDialogContent,AlertDialogDescription,AlertDialogFooter,AlertDialogHeader,AlertDialogTitle } from "./ui/alert-dialog";
 import { Button } from "./ui/button";
@@ -48,8 +49,8 @@ export function EnvelopeMenu({groups,busy,onChoose,triggerRef}:{groups:EnvelopeP
 
 type Changes={reread:(known?:Partial<EnvelopeView>)=>Promise<void>;onCopy:(id:string)=>ReactNode};
 type Link={name:string;email:string;path:string};
-/** One part of the menu, in a small dialog. What is typed there is never lost without a question. */
-export function EnvelopePartDialog({part,person,emailOff,open,envelope,disabled,onClose,onClosed,onBusy,onDirty,onDone,onSaved,onVersion,onConfirmationPresence,reread,onCopy}:{part:EnvelopePart;person?:RecipientView;emailOff:boolean;open:boolean;envelope:EnvelopeView;disabled:boolean;onClose:()=>void;onClosed:()=>void;onBusy:(busy:boolean)=>void;onDirty:(dirty:boolean)=>void;onDone:(done:ReactNode)=>void;onSaved?:(saved:boolean)=>void;onVersion:(version:number)=>void;onConfirmationPresence?:ConfirmationPresence}&Changes) {
+/** One part of the menu, in a small dialog. Sharing opens at the menu’s button. What is typed there is never lost without a question. */
+export function EnvelopePartDialog({part,button,person,emailOff,open,envelope,disabled,onClose,onClosed,onBusy,onDirty,onDone,onSaved,onVersion,onConfirmationPresence,reread,onCopy}:{part:EnvelopePart;button:React.RefObject<HTMLButtonElement|null>;person?:RecipientView;emailOff:boolean;open:boolean;envelope:EnvelopeView;disabled:boolean;onClose:()=>void;onClosed:()=>void;onBusy:(busy:boolean)=>void;onDirty:(dirty:boolean)=>void;onDone:(done:ReactNode)=>void;onSaved?:(saved:boolean)=>void;onVersion:(version:number)=>void;onConfirmationPresence?:ConfirmationPresence}&Changes) {
   const [discard,setDiscard]=useState(false),[reason,setReason]=useState(""),[copyToo,setCopyToo]=useState(false),[links,setLinks]=useState<Link[]>([]),dirty=useRef(false),returnTo=useRef<HTMLElement|null>(null);
   const task=useTask({onBusy,onSaved}),busy=task.busy||disabled,{title,text}=parts[part],id=envelope.id;
   const mark=(value:boolean)=>{dirty.current=value;onDirty(value);};
@@ -73,9 +74,9 @@ export function EnvelopePartDialog({part,person,emailOff,open,envelope,disabled,
     delete:{label:"Delete envelope",working:"Deleting…",danger:true,work:async()=>{await lifecycle({action:"delete",reason});await reread({lifecycle:{...envelope.lifecycle,deleted_at:new Date().toISOString()}});return "Envelope deleted. The reason is recorded.";}},
   };
   const action=act[part],reasoned=["void","reissue","delete"].includes(part),voided=part==="void"&&envelope.state==="voided",conflict=task.error instanceof ApiError&&task.error.code==="VERSION_CONFLICT";
+  if(part==="share")return <ButtonPopover open={open} onOpenChange={change} button={button} busy={busy} title={title} description={text} onClosed={()=>{if(release())onClosed();}}><div className="form-stack"><EnvelopeSharing id={id} busy={busy} run={work=>task.run("",work)} onError={task.fail}/></div><TaskAnswer task={task}/></ButtonPopover>;
   return <Dialog open={open} onOpenChange={change}><DialogContent className="envelope-confirmation" closeDisabled={busy} onCloseAutoFocus={event=>{event.preventDefault();if(release())onClosed();}}>
     <DialogHeader><DialogTitle>{part==="correct"&&person?.locked?"Set a new access code":title}</DialogTitle><DialogDescription>{part==="correct"&&person?.locked?`${person.name} typed a wrong access code five times, so signing is locked for them.`:text}</DialogDescription></DialogHeader>
-    {part==="share"&&<div className="form-stack"><EnvelopeSharing id={id} busy={busy} run={work=>task.run("",work)} onError={task.fail}/></div>}
     {part==="template"&&<div className="form-stack"><EnvelopeTemplate envelope={envelope} busy={busy} run={work=>task.run("",work)} onDirty={mark}/></div>}
     {part==="correct"&&person&&<CorrectPerson person={person} busy={busy} error={task.error} emailOff={emailOff} waitsFor={signingTurn(envelope,person)?.name} onDirty={mark} onCancel={()=>change(false)} onSave={next=>finish(async()=>{
       const onlyCode=next.name===person.name&&next.email===person.email.toLowerCase(),{emailed,newLink}=await api<{emailed:boolean;newLink:boolean}>("/api/manage/recipient-correct",{method:"POST",body:JSON.stringify({envelopeId:id,recipientId:person.id,...next})});await reread();

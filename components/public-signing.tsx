@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { AuthFrame } from "./auth-frame";
 import { api, ApiError, ErrorNotice } from "./app-kit";
+import { StartLoader } from "./content-loader";
 import { useSavingGuard } from "./navigation-guard";
 
 const progress:Record<string,string>={
@@ -49,9 +50,9 @@ export function PublicSigning({id,titleHint}:{id:string;titleHint?:string}) {
     try{setStatus((await api<{status:string}>(`/api/public-signing/status/${receipt}`)).status);}
     catch(err){setError(err as Error);}finally{setBusy(false);}
   }
+  if(!title&&!titleError)return <StartLoader label="Opening signing link"/>;
   const titleBusy=titleError instanceof ApiError&&titleError.code==="SIGNING_BUSY";
   return <AuthFrame title={title||"Start signing"} description={title||titleBusy?"Enter your name and email. After you confirm your email, you’ll open your own copy for signing.":undefined}>
-    {!title&&!titleError&&<p role="status">Opening signing link…</p>}
     {titleBusy&&<p role="status">The document title is temporarily unavailable. You can still request email verification.</p>}
     {!title&&!titleBusy&&titleError instanceof ApiError&&titleError.status===503&&
       <button type="button" data-action="secondary" onClick={()=>{setTitleError(null);setTitleAttempt((attempt)=>attempt+1);}}>

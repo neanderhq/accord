@@ -47,8 +47,8 @@ import { RecipientPill,RecipientOverflowList } from "../components/envelope-reci
 import { recipientDisplay,packRecipientRows } from "../lib/recipient-layout";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { Shell,ApiError } from "../components/app-kit";
-import { AccordBrand,WorkspaceLoader } from "../components/accord-brand";
-import { ContentLoader } from "../components/content-loader";
+import { AccordBrand } from "../components/accord-brand";
+import { ContentLoader,PartLoader,StartLoader } from "../components/content-loader";
 import { WorkspaceFrame } from "../components/workspace-frame";
 import RouteLoading from "../app/loading";
 import { Composer,EnvelopeEditor } from "../components/composer";
@@ -82,29 +82,29 @@ test("markup text inspection follows nested nodes without treating attribute val
  assert.equal(markupText('<span>&lt;script&gt;fictional&lt;/script&gt;</span>'),"&lt;script&gt;fictional&lt;/script&gt;");
 });
 
-test("branded loading shows only the Accord mark and a screen-reader status",()=>{
- const markup=renderToStaticMarkup(createElement(WorkspaceLoader));
- assert.match(markup,/<div class="workspace-loading" data-app-loader="" role="status">/);
+test("an app that opens shows only the beating logo and a screen-reader status",()=>{
+ const markup=renderToStaticMarkup(createElement(StartLoader,{label:"Loading your workspace"}));
+ assert.match(markup,/<div data-app-loader=""><span role="status"><span data-heart=""[^>]*aria-hidden="true"><span data-heart-ring=""><\/span><span data-heart-ring=""><\/span><span data-heart-logo=""/);
  assert.equal((markup.match(/<img\b/g)??[]).length,1);
  assert.ok(decodeURIComponent(markup).includes("/product-mark.svg"));
- assert.match(markup,/<img[^>]*alt=""[^>]*aria-hidden="true"[^>]*width="84"[^>]*height="84"/);
+ assert.match(markup,/<img[^>]*alt=""[^>]*width="84"[^>]*height="84"/);
  assert.match(markup,/<span class="sr-only">Loading your workspace<\/span>/);
  assert.equal(markupText(markup),"Loading your workspace");
  assert.doesNotMatch(markup,/<a\b|<aside\b|<footer\b|<nav\b|data-slot="card|skeleton|accord-brand/);
 });
 
-test("only initial workspace bootstrap uses the logo; route and resource waits use content skeletons",()=>{
+test("a page that loads shows the same logo once, inside its own menu and header",()=>{
+ const once=(markup:string)=>assert.equal((markup.match(/data-heart=""/g)??[]).length,1);
  const render=(children:ReturnType<typeof createElement>)=>renderToStaticMarkup(createElement(PathnameContext.Provider,{value:"/settings/contacts"},children));
- const content=renderToStaticMarkup(createElement(ContentLoader));
- assert.equal(renderToStaticMarkup(createElement(RouteLoading)),content);
- const initial=render(createElement(WorkspaceFrame,{children:"Private content"}));assert.match(initial,/workspace-loading/);assert.doesNotMatch(initial,/Private content|app-sidebar|topbar/);
+ assert.match(renderToStaticMarkup(createElement(RouteLoading)),/data-app-loader/);once(renderToStaticMarkup(createElement(ContentLoader)));
+ const initial=render(createElement(WorkspaceFrame,{children:"Private content"}));assert.match(initial,/data-app-loader/);once(initial);assert.doesNotMatch(initial,/Private content|app-sidebar|topbar/);
  const shell=render(createElement(Shell,{loading:true,children:"Private content"}));
- assert.match(shell,/<aside/);assert.match(shell,/class="topbar"/);assert.match(shell,/data-slot="skeleton"/);assert.doesNotMatch(shell,/workspace-loading|Private content/);
+ assert.match(shell,/<aside/);assert.match(shell,/class="topbar"/);assert.match(shell,/data-page-loader/);once(shell);assert.doesNotMatch(shell,/data-app-loader|skeleton|Private content/);
  for(const markup of [render(createElement(SettingsWorkspace,{section:"contacts"})),render(createElement(Composer,{id:"fictional-envelope"}))]){
-  assert.match(markup,/data-slot="skeleton"/);assert.match(markup,/role="status" aria-busy="true"/);assert.doesNotMatch(markup,/workspace-loading/);
+  assert.match(markup,/data-page-loader/);assert.match(markup,/role="status"/);once(markup);assert.doesNotMatch(markup,/data-app-loader|skeleton/);
  }
  const section=renderToStaticMarkup(createElement(SettingsPage,{section:"contacts",workspace:{company:{id:"northstar",name:"Northstar Studio"},role:"admin",userId:"fixture-user",envelopes:[],verificationOnly:true,developmentLinks:false}}));
- assert.match(section,/aria-label="Settings navigation"/);assert.match(section,/<h1>Contacts/);assert.match(section,/Loading Contacts/);assert.match(section,/data-slot="skeleton"/);assert.doesNotMatch(section,/workspace-loading/);
+ assert.match(section,/aria-label="Settings navigation"/);assert.match(section,/<h1>Contacts/);assert.match(section,/Loading Contacts/);assert.match(section,/data-page-loader/);once(section);assert.doesNotMatch(section,/data-app-loader|skeleton/);
 });
 
 // The overlay library looks for one name inside the other. A match lets a window that closes while it opens vanish at once.
@@ -122,8 +122,8 @@ test("the workspace marks one page arrival and one highlight per navigation",()=
 });
 
 test("content placeholders shimmer subtly and stop moving for reduced motion",()=>{
- const markup=renderToStaticMarkup(createElement(ContentLoader,{label:"Loading contacts"}));
- assert.match(markup,/role="status" aria-busy="true"/);assert.match(markup,/sr-only">Loading contacts/);assert.match(markup,/aria-hidden="true"/);assert.doesNotMatch(markup,/animate-pulse|<img/);
+ const markup=renderToStaticMarkup(createElement(PartLoader,{label:"Loading contacts"}));
+ assert.match(markup,/role="status"/);assert.match(markup,/sr-only">Loading contacts/);assert.match(markup,/aria-hidden="true"/);assert.doesNotMatch(markup,/animate-pulse|<img/);
  const css=postcss.parse(readFileSync(new URL("../app/style.css",import.meta.url),"utf8"));
  let shimmer=false,reduced=false;
  css.walkRules(".skeleton-shimmer::after",rule=>rule.walkDecls("animation",decl=>{
@@ -136,7 +136,7 @@ test("content placeholders shimmer subtly and stop moving for reduced motion",()
 test("branded loading yields immediately to content and usable workspace errors",()=>{
  const render=(loading:boolean,error?:ApiError)=>renderToStaticMarkup(createElement(PathnameContext.Provider,{value:"/"},createElement(Shell,{loading,error,children:"Private content"})));
  const ready=render(false);
- assert.match(ready,/Private content/);assert.doesNotMatch(ready,/workspace-loading/);
+ assert.match(ready,/Private content/);assert.doesNotMatch(ready,/data-app-loader/);
  for(const loading of [true,false]){
   const signedOut=render(loading,new ApiError("Your session ended.","UNAUTHENTICATED",401));
   assert.match(signedOut,/Welcome back/);assert.match(signedOut,/type="password"/);assert.doesNotMatch(signedOut,/Your session ended\.|Check again/);
@@ -221,18 +221,15 @@ test("non401 workspace errors retain diagnostics, setup guidance and recovery",(
  }
 });
 
-test("branded loading fills the viewport and stops spinning with reduced motion",()=>{
- const css=postcss.parse(readFileSync(new URL("../app/style.css",import.meta.url),"utf8"));
- const declarations=(selector:string)=>{const values=new Map<string,string>();css.walkRules(selector,rule=>{if(rule.parent?.type==="root")rule.walkDecls(declaration=>{values.set(declaration.prop,declaration.value);});});return values;};
- const screen=declarations(".workspace-loading"),mark=declarations(".workspace-loading-mark");
- assert.equal(screen.get("display"),"grid");assert.equal(screen.get("place-items"),"center");
- assert.equal(screen.get("width"),"100%");assert.equal(screen.get("min-height"),"100dvh");
- assert.equal(screen.get("background"),"var(--background)");assert.equal(screen.has("background-image"),false);
- assert.equal(mark.get("height"),"auto");assert.equal(mark.get("object-fit"),"contain");
- assert.match(mark.get("animation")??"",/^workspace-loading-spin [2-9]s linear infinite$/);
- let reducedMotionStopsSpin=false;
- css.walkAtRules("media",media=>{if(media.params.replaceAll(/\s/g,"")!=="(prefers-reduced-motion:reduce)")return;media.walkRules(".workspace-loading-mark",rule=>{rule.walkDecls("animation",declaration=>{if(declaration.value==="none")reducedMotionStopsSpin=true;});});});
- assert.equal(reducedMotionStopsSpin,true);
+test("the loading logo beats slowly and stands still with reduced motion",()=>{
+ const css=postcss.parse(readFileSync(new URL("../app/motion.css",import.meta.url),"utf8"));
+ const read=(selector:string,parent:"root"|"atrule")=>{const values=new Map<string,string>();css.walkRules(rule=>{if(rule.parent?.type===parent&&rule.selectors.includes(selector))rule.walkDecls(declaration=>{values.set(declaration.prop,declaration.value);});});return values;};
+ const screen=read("[data-app-loader]","root"),moving=read("[data-heart-logo]","atrule");
+ assert.equal(screen.get("display"),"grid");assert.equal(screen.get("place-items"),"center");assert.equal(screen.get("min-height"),"100dvh");assert.equal(screen.get("background"),"var(--background)");
+ assert.equal(read("[data-heart]","root").get("--heart-time"),"3.2s");assert.match(moving.get("animation")??"",/^heart-beat var\(--heart-time\)/);
+ // Without the wish for motion nothing moves: every animation of the logo and its rings stands inside this one condition.
+ css.walkRules(/data-heart/,rule=>rule.walkDecls(/^animation/,()=>{assert.equal(rule.parent?.type==="atrule"&&rule.parent.params,"(prefers-reduced-motion: no-preference)");}));
+ assert.equal(read("[data-heart]","root").has("animation"),false);
 });
 
 test("avatar initials use first and last graphemes with safe empty-name fallbacks",()=>{
@@ -391,11 +388,10 @@ test("portalled drawers and confirmations own the card background token outside 
  assert.equal(cards.get(":root"),"#ffffff");assert.ok(cards.get(".dark"));assert.notEqual(cards.get(".dark"),cards.get(":root"));
 });
 
-test("a recipient pill and the loading page keep their own surfaces",()=>{
+test("a recipient pill keeps its own surface",()=>{
  const css=postcss.parse(readFileSync(new URL("../app/style.css",import.meta.url),"utf8")),surfaces=new Map<string,string>();
  css.walkRules(rule=>{if(rule.parent?.type!=="root")return;rule.walkDecls("background",decl=>{for(const selector of rule.selectors)surfaces.set(selector,decl.value);});});
  assert.equal(surfaces.get(".recipient-pill"),"var(--muted)");
- assert.equal(surfaces.get(".workspace-loading"),"var(--background)");
 });
 
 test("the panel starts with the workspace, without a box, and ends with the product",()=>{
@@ -1271,10 +1267,10 @@ test("embedded editor retains owner and role gates and provides inline loading w
   const markup=show(envelope,workspace);
   for(const own of ["Who needs to sign?","More for this draft","Add file"])assert.equal(markup.includes(own),editable,own);
   assert.equal(/<input(?![^>]*disabled="")[^>]*id="envelope-title"/.test(markup),editable);
-  assert.equal(markup.includes('id="envelope-activity"'),!editable);assert.doesNotMatch(markup,/app-sidebar|workspace-loading|All envelopes|app-layout/);
+  assert.equal(markup.includes('id="envelope-activity"'),!editable);assert.doesNotMatch(markup,/app-sidebar|data-app-loader|All envelopes|app-layout/);
  }
  const loading=renderToStaticMarkup(createElement(EnvelopeEditor,{id:"fixture-envelope",workspace:drawerWorkspace,embedded:true}));
- assert.match(loading,/role="status" aria-busy="true"/);assert.match(loading,/sr-only">Loading envelope/);assert.doesNotMatch(loading,/workspace-loading|app-layout|app-sidebar/);
+ assert.match(loading,/data-page-loader/);assert.match(loading,/sr-only">Loading envelope/);assert.doesNotMatch(loading,/data-app-loader|app-layout|app-sidebar/);
  const sent=show({...drawerEnvelope,state:"sent"});
  assert.doesNotMatch(sent,/Who needs to sign|Add file|More for this draft/);assert.match(sent,/Waiting for Avery Morgan\./);assert.match(sent,/More for this envelope/);
  // A deleted draft is not something to go on with. Only an administrator can bring it back.

@@ -74,7 +74,7 @@ export function useReorder(ids:string[],onOrder:(ids:string[])=>void,say:(id:str
     Object.assign(slot.style,{transform:`translate(${now[from].left}px,${now[from].top}px)`,width:`${mine.width}px`,height:`${mine.height}px`});
    };
    const draw=()=>{
-    const moved=list.getBoundingClientRect(),x=column?0:at.x-start.x-(moved.left-origin.left),y=at.y-start.y-(moved.top-origin.top);
+    const moved=list.getBoundingClientRect(),x=at.x-start.x-(moved.left-origin.left),y=at.y-start.y-(moved.top-origin.top);
     own.style.transform=`translate(${x}px,${y}px)`;
     let next:number;
     if(column)next=boxes.filter((box,index)=>{const middle=box.top+box.height/2;return index!==from&&(index>from?mine.top+y+mine.height>middle:mine.top+y>middle);}).length;
