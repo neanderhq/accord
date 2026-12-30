@@ -1,4 +1,4 @@
-// One layout for every transactional email: product header, clear heading, short details,
+// One layout for every transactional email: the company's logo and name, clear heading, short details,
 // a prominent action button, a small footer, and a matching plain-text fallback.
 export const PRODUCT_NAME = "Neander E-Signatures";
 
@@ -45,6 +45,7 @@ export function renderEmail(v: {
   actionUrl?: string;
   company?: string;
   brandColor?: string | null;
+  /** A web address. Mail programs leave out a picture that is written into the email itself. */
   logo?: string | null;
 }) {
   // The workflow URL ends the text: after a colon, or on its own.
@@ -61,8 +62,8 @@ export function renderEmail(v: {
   const actionInk = whiteContrast >= 4.5 ? white : "#000000";
   const brandInk = whiteContrast >= 4.5 ? color : "#111827";
   const actionBorder = actionInk === white ? color : actionInk;
-  const logo = v.logo && /^(https:|data:image\/(png|jpeg|webp);base64,)/.test(v.logo)
-    ? `<img src="${escapeHtml(v.logo)}" alt="" height="32" style="height:32px;max-width:100%;margin:0 0 12px"/>`
+  const logo = webUrl(v.logo ?? undefined)
+    ? `<img src="${escapeHtml(v.logo!)}" alt="" height="32" style="display:block;height:32px;max-width:100%;margin:0 0 12px"/>`
     : "";
   const footer = `Sent by ${PRODUCT_NAME} on behalf of ${company}. ${url ? "This link is personal: please do not forward this email. " : ""}If you were not expecting it, you can ignore it.`;
   const wrap = "overflow-wrap:anywhere;word-wrap:break-word;word-break:break-word";
@@ -72,7 +73,7 @@ export function renderEmail(v: {
 <div data-email-preview aria-hidden="true" style="display:none;max-height:0;overflow:hidden;mso-hide:all">${escapeHtml(c.heading)} · ${escapeHtml(company)}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f5f7;table-layout:fixed;padding:32px 12px"><tr><td align="center">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;max-width:560px;background:#ffffff;border-radius:12px;border-top:4px solid ${color}">
-<tr><td style="padding:24px 24px 8px">${logo}<div style="font-size:13px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:${brandInk}">${PRODUCT_NAME}</div></td></tr>
+<tr><td style="padding:24px 24px 8px">${logo}<div style="font-size:15px;line-height:1.4;font-weight:600;color:${brandInk};${wrap}">${escapeHtml(company)}</div></td></tr>
 <tr><td style="padding:8px 24px 0;${wrap}"><h1 style="margin:0 0 12px;font-size:22px;line-height:1.3;color:#111827">${escapeHtml(c.heading)}</h1>
 ${detail ? `<p style="margin:0 0 8px;font-size:15px;line-height:1.6;font-weight:600;color:#111827">${escapeHtml(detail)}</p>` : ""}
 <p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#374151;white-space:pre-line">${escapeHtml(body)}</p></td></tr>
@@ -80,7 +81,7 @@ ${url ? `<tr><td style="padding:0 24px 24px"><a href="${escapeHtml(url)}" data-e
 <p style="margin:16px 0 0;font-size:12px;line-height:1.5;color:#6b7280">If the button does not work, copy this link into your browser:<br><span style="word-break:break-all;color:#374151">${escapeHtml(url)}</span></p></td></tr>` : ""}
 <tr><td style="padding:16px 24px 20px;border-top:1px solid #e5e7eb;font-size:12px;line-height:1.5;color:#6b7280;${wrap}">${escapeHtml(footer)}</td></tr>
 </table></td></tr></table></body></html>`;
-  const sections = [PRODUCT_NAME, c.heading, [detail, body].filter(Boolean).join("\n")];
+  const sections = [company, c.heading, [detail, body].filter(Boolean).join("\n")];
   if (url) sections.push(`${c.action}: ${url}`);
   sections.push(`--\n${footer}`);
   return { html, text: sections.filter(Boolean).join("\n\n") };

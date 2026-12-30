@@ -1,8 +1,12 @@
+"use client";
 import type { ReactNode,Ref } from "react";
 import Image from "next/image";
+import { useTabTitle } from "./tab-title";
 
 // One frame for every signed-out screen. The logo is no link: most people here have no account to sign in to. Layout and styles live in app/auth.css.
-export function AuthFrame({title,titleRef,description,options,children}:{title:string;titleRef?:Ref<HTMLHeadingElement>;description?:string;options?:ReactNode;children?:ReactNode}) {
+// The browser tab says the title too, or `tab` where the title is a greeting.
+export function AuthFrame({title,tab=title,titleRef,description,options,children}:{title:string;tab?:string;titleRef?:Ref<HTMLHeadingElement>;description?:string;options?:ReactNode;children?:ReactNode}) {
+ useTabTitle(tab,true);
  return <main data-auth-page="">
   <div data-auth-column="">
    <div data-ui="auth-brand">

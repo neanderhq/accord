@@ -14,6 +14,8 @@ export async function runSavingTests(options){
 const origin=process.env.ACCORD_SAVING_ORIGIN||"http://127.0.0.1:56327";
 const {check,finish}=await browserChecks(origin,options);
 async function contacts({page,set,start}){set("GET /api/manage/contacts",[contact]);await page.goto(`${origin}/team`);await page.getByText("Team members").waitFor();await page.locator(".settings-link").click();await page.getByRole("button",{name:"Add contact"}).waitFor();void start;}
+// Signing out is the last entry of the person's own menu.
+async function signOut(page){await page.locator('[data-ui="user-menu"]').filter({visible:true}).click();await page.getByRole("menuitem",{name:"Sign out"}).click();}
 async function drawer({page,start}){await start();await page.locator('.document-link[href="/envelopes/fixture-envelope"]').click();const open=page.locator(".envelope-drawer");await open.locator("#envelope-title,#envelope-now").waitFor();return open;}
 /** Opens one part of the menu of a sent envelope. */
 async function part({page},open,item,name=item){await open.getByRole("button",{name:"More for this envelope"}).click();await page.getByRole("menuitem",{name:item,exact:true}).click();const dialog=page.getByRole("dialog",{name});await dialog.waitFor();return dialog;}
@@ -168,7 +170,7 @@ await check("search: a refused history write does not stop the page",async f=>{
 });
 await check("history: filters, menu links and opening an envelope work while the browser refuses writes",async f=>{
  const {page,state,start}=f;state.envelopes.push({...structuredClone(state.envelopes[0]),id:"second",title:"Other fictional title",state:"completed"});await refusing(page);await start();await page.evaluate(()=>{window.refuse=true;});
- await page.getByRole("combobox",{name:"Status"}).click();await page.getByRole("option",{name:"Completed"}).click();await page.waitForTimeout(500);assert.equal(await page.locator(".document-link").count(),1);
+ await page.getByRole("button",{name:/^Status: /}).click();await page.getByRole("menuitemcheckbox",{name:"Completed"}).click();await page.keyboard.press("Escape");await page.waitForTimeout(500);assert.equal(await page.locator(".document-link").count(),1);
  await page.getByRole("link",{name:"Team",exact:true}).first().click();await page.getByRole("heading",{name:"Team",exact:true}).first().waitFor();
  await page.goto(`${origin}/envelopes`);await page.locator(".document-link").first().waitFor();await page.evaluate(()=>{window.refuse=true;});await page.locator(".document-link").first().click();await page.locator("#envelope-title").waitFor();
 });
@@ -185,7 +187,7 @@ await check("search: choosing Envelopes clears the list, also when the browser r
  await search.fill("Fictional nav");await page.waitForTimeout(500);assert.equal(await rows.count(),1);await menu.click();await page.waitForTimeout(500);assert.equal(await search.inputValue(),"");assert.equal(await rows.count(),2);
  await page.evaluate(()=>{window.refuse=false;});await page.waitForTimeout(3300);assert.equal(await search.inputValue(),"");await page.reload();await rows.first().waitFor();assert.equal(await search.inputValue(),"");
  // A status in the address goes too, and Back still returns to it.
- await page.getByRole("combobox",{name:"Status"}).click();await page.getByRole("option",{name:"Completed"}).click();await page.waitForURL("**status=completed");await search.fill("Other");await page.waitForTimeout(500);await menu.click();await page.waitForURL(url=>!url.search);assert.equal(await rows.count(),2);
+ await page.getByRole("button",{name:/^Status: /}).click();await page.getByRole("menuitemcheckbox",{name:"Completed"}).click();await page.keyboard.press("Escape");await page.waitForURL("**status=completed");await search.fill("Other");await page.waitForTimeout(500);await menu.click();await page.waitForURL(url=>!url.search);assert.equal(await rows.count(),2);
  await page.goBack();await page.waitForURL("**status=completed");await page.waitForTimeout(300);assert.equal(await search.inputValue(),"Other");
  await page.evaluate(()=>{window.refuse=true;});await menu.click();await page.waitForTimeout(500);assert.equal(await search.inputValue(),"");assert.equal(await rows.count(),2);
 });
@@ -213,12 +215,12 @@ for(const action of ["send","void"])await check(`connection lost after ${action}
 });
 for(const width of [1440,390])await check(`sign out: a failure says whether the person is still signed in (${width}px)`,async f=>{
  const {page,set,context}=f;await page.goto(`${origin}/team`);await page.getByText("Team members").waitFor();
- if(width===390)await page.getByRole("button",{name:"Toggle menu"}).click();const out=page.getByRole("button",{name:"Sign out"}).filter({visible:true}),dialog=page.getByRole("dialog",{name:/still signed in|wasn’t confirmed/}),url=page.url();
- set("DELETE /api/auth/managed","offline");await context.setOffline(true);await out.click();await dialog.getByText("There is no connection. Check it and try signing out again.").waitFor();assert.equal(await dialog.getByRole("heading").innerText(),"You’re still signed in");await context.setOffline(false);
+ if(width===390)await page.getByRole("button",{name:"Toggle menu"}).click();const row=page.locator('[data-ui="user-menu"]').filter({visible:true}),dialog=page.getByRole("dialog",{name:/still signed in|wasn’t confirmed/}),url=page.url();
+ set("DELETE /api/auth/managed","offline");await context.setOffline(true);await signOut(page);await dialog.getByText("There is no connection. Check it and try signing out again.").waitFor();assert.equal(await dialog.getByRole("heading").innerText(),"You’re still signed in");await context.setOffline(false);
  await page.waitForTimeout(400);assert.equal(await dialog.evaluate(node=>{const box=node.getBoundingClientRect();return box.left>=0&&box.right<=innerWidth;}),true);if(width===390)for(const button of await dialog.locator("[data-slot=dialog-footer] button").all())assert.ok((await button.boundingBox()).height>=44);
  const hold=gate();set("DELETE /api/auth/managed","offline",{hold});await dialog.getByRole("button",{name:"Try again"}).click();assert.equal(await dialog.getByRole("button",{name:"Signing out…"}).isDisabled(),true);await page.keyboard.press("Escape");await page.waitForTimeout(300);assert.equal(await dialog.count(),1);hold.release();await dialog.getByText("Sign out wasn’t confirmed").waitFor();
  set("DELETE /api/auth/managed",{error:"Fictional."},{status:503});await dialog.getByRole("button",{name:"Try again"}).click();await dialog.getByText("The server couldn’t sign you out. Try again.").waitFor();await dialog.getByRole("button",{name:"Cancel"}).click();await dialog.waitFor({state:"hidden"});assert.equal(page.url(),url);
- await page.waitForFunction(()=>document.activeElement?.getAttribute("aria-label")==="Sign out");set("DELETE /api/auth/managed",{});await out.click();await page.waitForURL("**/login*");
+ await page.waitForFunction(()=>document.activeElement?.getAttribute("data-ui")==="user-menu");assert.equal(await row.evaluate(node=>node===document.activeElement),true);set("DELETE /api/auth/managed",{});await signOut(page);await page.waitForURL("**/login*");
 },{width});
 await check("no connection: pages, downloads and previews say so plainly",async f=>{
  const {page,set,state}=f;Object.assign(state.envelopes[0],{state:"completed",outputs:[{id:"o1",document_id:"d1",name:"signed.pdf",sha256:"0".repeat(64),size:1,kind:"document"}],documents:[{id:"d1",name:"a.pdf",size:1,geometry:[{x:0,y:0,width:600,height:800}]}]});
@@ -285,7 +287,7 @@ await check("lost access and sign-out drop everything kept",async f=>{
  assert.equal(await page.getByText(contact.email).count(),0);state.status=200;const hold=gate();set("GET /api/manage/contacts",[contact],{hold});await page.getByRole("button",{name:/again|retry/i}).click();await page.locator(".settings-nav").waitFor();await page.waitForTimeout(300);
  assert.equal(await page.getByText(contact.email).count(),0,"the old list came back after access was lost");hold.release();await page.getByRole("cell",{name:contact.email,exact:true}).waitFor();
  const stored=await page.evaluate(()=>JSON.stringify([{...localStorage},{...sessionStorage}]));for(const text of [contact.name,contact.email,"Fictional"])assert.ok(!stored.includes(text),`browser storage holds ${text}`);
- set("DELETE /api/auth/managed",{});state.status=401;const before=(await f.identity()).sentinel;await page.getByRole("button",{name:"Sign out"}).click();await page.waitForURL("**/login*");await page.goBack();await page.getByRole("heading",{name:"Welcome back"}).waitFor();
+ set("DELETE /api/auth/managed",{});state.status=401;const before=(await f.identity()).sentinel;await signOut(page);await page.waitForURL("**/login*");await page.goBack();await page.getByRole("heading",{name:"Welcome back"}).waitFor();
  assert.notEqual((await f.identity()).sentinel,before,"Back brought the signed-in page back");assert.equal(await page.getByText(contact.email).count(),0);
 });
 // ---- Private links to copy
@@ -352,7 +354,7 @@ await check("ended session: another person gets a fresh app without the typed te
 });
 await check("signing out in one tab clears the others",async f=>{
  const {page,set,context,state}=f;await drawer(f);const second=await context.newPage();await second.goto(`${origin}/envelopes`);await second.locator(".document-link").first().waitFor();
- set("DELETE /api/auth/managed",{});state.status=401;await second.getByRole("button",{name:"Sign out"}).click();await page.waitForURL("**/login*");assert.equal(await page.locator(".envelope-drawer").count(),0);await second.close();
+ set("DELETE /api/auth/managed",{});state.status=401;await signOut(second);await page.waitForURL("**/login*");assert.equal(await page.locator(".envelope-drawer").count(),0);await second.close();
 });
 }finally{await finish();}
 }

@@ -370,9 +370,10 @@ test("signed-in controls use muted borders, enabled hover and clear focus while 
   `${controls}:is([aria-invalid=true],.border-destructive)`,
  ]);
  const declarations=rules.map(rule=>{const values=new Map<string,string>();rule.walkDecls(declaration=>{values.set(declaration.prop,declaration.value);});return values;});
- assert.deepEqual(declarations.map(values=>values.get("border-color")),["var(--border)","var(--input)","var(--ring)","var(--destructive)"]);
+ assert.deepEqual(declarations.map(values=>values.get("border-color")),["var(--input)","var(--field-hover)","var(--field-focus)","var(--destructive)"]);
  assert.equal(declarations[0].get("box-shadow"),"none");
- assert.equal(declarations[2].get("outline"),"2px solid var(--ring)");assert.equal(declarations[2].get("outline-offset"),"2px");
+ // Forced colours still draw this outline.
+ assert.equal(declarations[2].get("outline"),"2px solid transparent");
  for(const values of declarations)for(const property of ["color","opacity","pointer-events","cursor"])assert.equal(values.has(property),false);
 });
 
@@ -397,25 +398,24 @@ test("a recipient pill and the loading page keep their own surfaces",()=>{
  assert.equal(surfaces.get(".workspace-loading"),"var(--background)");
 });
 
-test("workspace identity is a static muted card with only its name and a rounded-square building icon",()=>{
- for(const role of ["admin","sender","read-only",""])for(const demo of [false,true]){
-  const workspace:WorkspaceView={company:{id:"northstar",name:"Northstar Studio"},role,userId:"fixture-user",envelopes:[],verificationOnly:false,developmentLinks:false};
-  const markup=renderToStaticMarkup(createElement(PathnameContext.Provider,{value:"/"},createElement(Shell,{workspace,demo,children:"Workspace content"})));
-  const card=markup.match(/<div class="workspace-card"[^>]*>.*?<\/div>/)?.[0];
-  assert.ok(card);assert.equal(markupText(card),"Northstar Studio");
-  assert.match(card,/<span class="workspace-icon" aria-hidden="true"><svg[^>]*class="[^"]*lucide-building-2[^"]*"/);
-  assert.doesNotMatch(card,/<a\b|<button\b|<small\b|\b(?:role|tabindex|href|aria-haspopup|aria-expanded|disabled)=|avatar|chevron/);
-  assert.doesNotMatch(markup,/workspace-switch|workspace-chevron|workspace-menu for/i);
-  // The user row is the only menu in the panel.
-  assert.deepEqual(markup.match(/<button[^>]*aria-haspopup="menu"/g)?.map(button=>button.match(/data-ui="([^"]*)"/)?.[1]),["user-menu"]);
- }
+test("the panel starts with the workspace, without a box, and ends with the product",()=>{
  const rules=new Map<string,Map<string,string>>();
  postcss.parse(readFileSync(new URL("../app/style.css",import.meta.url),"utf8")).walkRules(rule=>{
   const declarations=new Map<string,string>();rule.walkDecls(declaration=>{declarations.set(declaration.prop,declaration.value);});rules.set(rule.selector,declarations);
  });
- assert.equal(rules.get(".workspace-card")?.get("background"),"color-mix(in srgb,var(--secondary) 75%,var(--card))");
- assert.equal(rules.get(".workspace-card")?.get("border-radius"),"8px");
- for(const [property,value] of [["display","grid"],["place-items","center"],["width","28px"],["height","28px"],["border-radius","6px"],["background","var(--muted)"]])assert.equal(rules.get(".workspace-icon")?.get(property),value);
+ for(const role of ["admin","sender","read-only",""])for(const demo of [false,true])for(const logo of [undefined,"/api/company/logo"]){
+  const workspace:WorkspaceView={company:{id:"northstar",name:"Northstar Studio",logo},role,userId:"fixture-user",envelopes:[],verificationOnly:false,developmentLinks:false};
+  const markup=renderToStaticMarkup(createElement(PathnameContext.Provider,{value:"/"},createElement(Shell,{workspace,demo,children:"Workspace content"})));
+  const home=markup.match(/<a [^>]*class="workspace-home"[^>]*>.*?<\/a>/)?.[0];
+  assert.ok(home);assert.equal(markupText(home),logo?"Northstar Studio":"NNorthstar Studio");assert.match(home,/aria-label="Northstar Studio overview"/);
+  if(logo)assert.match(home,/<span class="workspace-icon" data-logo="" aria-hidden="true"><img src="\/api\/company\/logo" alt=""/);
+  // The product is named once, below the person.
+  const panel=markup.slice(markup.indexOf("<aside"),markup.indexOf("</aside>"));assert.equal((panel.match(/>Neander E-Signatures</g)??[]).length,1);assert.ok(panel.indexOf('data-ui="user-menu"')<panel.indexOf('class="sidebar-product"'));
+  // The user row is the only menu in the panel.
+  assert.deepEqual(markup.match(/<button[^>]*aria-haspopup="menu"/g)?.map(button=>button.match(/data-ui="([^"]*)"/)?.[1]),["user-menu"]);
+ }
+ assert.equal(rules.get(".workspace-home")?.has("background"),false);
+ for(const [property,value] of [["width","28px"],["height","28px"],["border-radius","8px"]])assert.equal(rules.get(".workspace-icon")?.get(property),value);
 });
 
 test("signed-in shell keeps readable footer roles, navigation and one conditional email setup notice",()=>{
@@ -426,7 +426,7 @@ test("signed-in shell keeps readable footer roles, navigation and one conditiona
  assert.match(markup,/data-ui="avatar"[^>]*>AR<\/span>/);assert.doesNotMatch(markup,/Your workspace/);
  // Without the person the row keeps its place and its menu, and names nobody.
  const nobody=render({...workspace,user:undefined});assert.match(nobody,/data-ui="user-menu"/);assert.doesNotMatch(nobody,/data-account-name|data-account-role|Your workspace/);
- assert.match(markup,/aria-label="Sign out"/);
+ assert.doesNotMatch(markup,/aria-label="Sign out"/);
  assert.match(markup,/<nav aria-label="Main navigation">.*?href="\/team"/);
  assert.match(markup,/aria-current="page"[^>]*class="settings-link active"/);
  assert.equal((markup.match(/class="email-setup-note"/g)??[]).length,1);
@@ -449,7 +449,7 @@ test("sidebar server render starts expanded with a named native toggle and label
  assert.match(markup,/data-sidebar-collapsed="false" data-sidebar-ready="false"/);
  assert.match(markup,/<button[^>]*aria-label="Collapse sidebar"[^>]*aria-expanded="true"[^>]*aria-controls="desktop-workspace-navigation"/);
  assert.equal((markup.match(/aria-label="Collapse sidebar"/g)??[]).length,1);
- for(const name of ["Overview","Envelopes 0","Team","Settings &amp; integrations","Sign out"])assert.ok(markup.includes(`aria-label="${name}"`));
+ for(const name of ["Overview","Envelopes 0","Team","Settings &amp; integrations"])assert.ok(markup.includes(`aria-label="${name}"`));
  assert.match(markup,/aria-label="Envelopes 0" aria-current="page"[^>]*href="\/envelopes"/);
  assert.match(markup,/href="\/settings\/email-jobs"/);assert.match(markup,/>Workspace content</);
 });
@@ -554,8 +554,8 @@ test("delivery tables show independent accessible empty rows only when their own
 });
 
 test("each settings page sends only its own settings, and the secret only when there is a new one",()=>{
- const edits={brandName:"Northstar Legal",brandColor:"#345678",logo:"data:image/png;base64,fictional-logo",retentionDays:180};
- assert.deepEqual(brandingSettingsPayload(edits),edits);assert.equal(brandingSettingsPayload({...edits,logo:null}).logo,null);
+ const edits={brandName:"Northstar Legal",brandColor:"#345678",retentionDays:180};
+ assert.deepEqual(brandingSettingsPayload(edits),edits);
  assert.deepEqual(webhookSettingsPayload({url:"https://hooks.example.com/updated",secret:""}),{webhookUrl:"https://hooks.example.com/updated"});
  const secret="fictional-unit-secret-with-at-least-32-characters";
  assert.deepEqual(webhookSettingsPayload({url:"https://hooks.example.com/updated",secret}),{webhookUrl:"https://hooks.example.com/updated",webhookSecret:secret});
@@ -807,16 +807,20 @@ test("loopback origin aliases are trusted only outside production; foreign origi
  assert.equal(originTrusted(null,"http://localhost:3000","development"),false);
  assert.deepEqual(trustedOrigins("https://esign.example.com","development"),["https://esign.example.com"]);
 });
-test("status filter options use sentence-case labels and preserve list and CSV filter values",()=>{
+test("status filter options use sentence-case labels, and one or several of them filter the list and the CSV file",()=>{
  assert.deepEqual(statusFilterOptions,[
-  {value:"all",label:"All statuses"},{value:"draft",label:"Draft"},{value:"sent",label:"Sent"},
+  {value:"draft",label:"Draft"},{value:"sent",label:"Sent"},
   {value:"viewed",label:"Viewed"},{value:"part-signed",label:"Part signed"},{value:"completed",label:"Completed"},
   {value:"declined",label:"Declined"},{value:"voided",label:"Voided"},{value:"expired",label:"Expired"},
  ]);
- for(const {value:state} of statusFilterOptions.slice(1)){
+ for(const {value:state} of statusFilterOptions){
   const e={title:"Supplier NDA",owner_name:"Sam",state,folder:"",tags:[],created_at:"2026-11-10T09:00:00Z"};
-  for(const {value:status} of statusFilterOptions)assert.equal(envelopeFilter({status})(e),status==="all"||status===state);
+  for(const {value:status} of statusFilterOptions)assert.equal(envelopeFilter({status})(e),status===state);
+  assert.equal(envelopeFilter({status:"all"})(e),true);assert.equal(envelopeFilter({status:"draft,part-signed"})(e),["draft","part-signed"].includes(state));
  }
+ // The address keeps the order of the list, and only statuses the list knows.
+ const read=(status:string)=>listFilters(new URLSearchParams({status})).status;
+ assert.deepEqual(["sent,draft","draft,other,draft","other",statusFilterOptions.map(option=>option.value).reverse().join(",")].map(read),["draft,sent","draft","all",statusFilterOptions.map(option=>option.value).join(",")]);
 });
 
 test("status export filters treat 'all' as unset and match recipients like the dashboard",()=>{
@@ -1035,9 +1039,13 @@ test('transactional email template: product heading, action button and plain-tex
   assert.match(m.html, /<a href="https:\/\/example.com\/sign\/abc"[^>]*>Review and sign<\/a>/);
   assert.ok(m.html.includes('NDA &lt;draft&gt;') && !m.html.includes('<draft>'), 'subject is escaped');
   assert.match(m.html, /#123456/); assert.match(m.html, /on behalf of Acme Demo Ltd/);
-  assert.match(m.text, /^Neander E-Signatures/); assert.match(m.text, /Review and sign: https:\/\/example.com\/sign\/abc/);
+  assert.match(m.text, /^Acme Demo Ltd\n/); assert.match(m.text, /Review and sign: https:\/\/example.com\/sign\/abc/);
   assert.ok(!/<(a|html|table|p)[\s>]/.test(m.text), 'plain text has no HTML markup');
   assert.doesNotMatch(m.html + m.text, /Neander(?! E-Signatures)|Team eSignature|DocuSign/i);
+  // The company stands at the top with its logo, which has a web address: mail programs leave out one written into the email.
+  const logo = (address: string) => renderEmail({ kind: 'signing_request', subject: 'S', text: 'T', company: 'Acme & Co', logo: address }).html;
+  assert.match(logo('https://example.com/api/logo/1?v=2'), /<img src="https:\/\/example.com\/api\/logo\/1\?v=2"[^>]*>\s*<div[^>]*>Acme &amp; Co<\/div>/);
+  assert.doesNotMatch(logo('data:image/png;base64,AAAA'), /<img/);
   // A reminder preserves the original message body and uses its own heading.
   const r = renderEmail({ kind: 'reminder', subject: 'Reminder: Signature requested: NDA', text: 'Review and sign NDA: https://example.com/sign/abc' });
   assert.equal((r.html.match(/NDA/g) ?? []).length, 2, 'title appears in <title> and once in the body');

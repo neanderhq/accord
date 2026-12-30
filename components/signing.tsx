@@ -8,6 +8,7 @@ import { api, ApiError, ErrorNotice } from "./app-kit";
 import { DocumentPages, type DocumentState } from "./document-pages";
 import { useZoom,ZoomControl } from "./zoom";
 import { SignatureDialog } from "./signature-dialog";
+import { useTabTitle } from "./tab-title";
 import { Button } from "./ui/button";
 import { SecretInput } from "./secret-input";
 import { Label } from "./ui/label";
@@ -219,8 +220,9 @@ export function Signing({token}:{token:string}) {
    }
  }
  async function run(fn:()=>Promise<void>){setBusy(true);setError(null);try{await fn();}catch(e){setError(e as Error);}finally{setBusy(false);}}
- if(view&&!done)return <SigningPage view={view} setView={setView} base={base} code={activeCode} post={post} busy={busy} run={run} error={error} setError={setError} unanswered={unanswered} closed={closed} onDone={setDone}/>;
  const problem=error instanceof ApiError?error.code:"",[title,text]=outcomes[done]??outcomes.signed,gone=error instanceof ApiError&&(error.code==="SIGNING_CLOSED"||error.status===404||error.status===410);
+ useTabTitle(done?title:view?view.title:loading?"":gone?"This signing link is no longer active":["CODE_REQUIRED","CODE_INVALID"].includes(problem)?"Enter your access code":closedTitles[problem]??"Your signing request couldn’t be opened");
+ if(view&&!done)return <SigningPage view={view} setView={setView} base={base} code={activeCode} post={post} busy={busy} run={run} error={error} setError={setError} unanswered={unanswered} closed={closed} onDone={setDone}/>;
  return <div className="signing-layout"><SigningHeader branding={view?.branding}/><main className="signing-content">{loading?<p role="status">Checking your private signing link…</p>:done?<Card className="max-w-xl mx-auto"><CardHeader><ShieldCheck className="text-primary" size={32} aria-hidden="true"/><CardTitle><h1 ref={heading=>heading?.focus()} tabIndex={-1} className="outline-none">{title}</h1></CardTitle></CardHeader><CardContent><p>{text}</p><p className="mt-4 text-muted-foreground">You may close this page.</p></CardContent></Card>:gone?<><ErrorNotice error={error}/><Card className="max-w-lg mx-auto mt-6"><CardHeader><CardTitle>This signing link is no longer active</CardTitle></CardHeader><CardContent><p>You may already have signed it. Otherwise the envelope was completed, declined, voided or has expired, or a newer link replaced this one. Contact the sender if you still need to sign.</p></CardContent></Card></>
   :["CODE_REQUIRED","CODE_INVALID"].includes(problem)?<Card className="max-w-lg mx-auto mt-6"><CardHeader><CardTitle><h1>Enter your access code</h1></CardTitle></CardHeader><CardContent><form className="form-stack" onSubmit={v=>{v.preventDefault();void load(code);}}><p>The sender protected this request with a code and told you what it is, separately from the link.</p><Label htmlFor="access-code">Access code</Label><SecretInput what="access code" id="access-code" maxLength={64} autoComplete="off" value={code} onChange={v=>setCode(v.target.value)}/>{problem==="CODE_INVALID"&&<ErrorNotice error={error}/>}<Button disabled={busy||!code}>{busy?"Checking…":"Continue"}</Button></form></CardContent></Card>
   :<Card className="max-w-lg mx-auto mt-6"><CardHeader><CardTitle><h1>{closedTitles[problem]??"Your signing request couldn’t be opened"}</h1></CardTitle></CardHeader><CardContent className="form-stack">{closedTitles[problem]?<p role="status">{error?.message}</p>:<ErrorNotice error={error}/>}<Button variant="outline" className="min-h-11 justify-self-start" disabled={busy} onClick={()=>void load(problem==="CODE_LOCKED"?"":code)}>{busy?"Checking…":closedTitles[problem]?"Check again":"Try again"}</Button></CardContent></Card>}</main></div>;

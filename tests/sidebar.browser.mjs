@@ -41,7 +41,7 @@ async function hint(page,target,label,focus=false){
 }
 async function noClippedControls(page){
  const side=sidebar(page);
- for(const target of [side.locator('.settings-link'),side.getByRole('button',{name:'Sign out',exact:true})]){
+ for(const target of [side.locator('.settings-link'),side.locator('[data-ui="user-menu"]')]){
   await target.scrollIntoViewIfNeeded();
   assert.equal(await target.evaluate(node=>{const r=node.getBoundingClientRect(),p=node.closest('aside').getBoundingClientRect();return r.left>=p.left&&r.right<=p.right&&r.top>=-.5&&r.bottom<=innerHeight+.5&&r.width>=30&&r.height>=30;}),true);
  }
@@ -77,20 +77,29 @@ try{
   const link=sidebar(page).getByRole('link',{name,exact:true});assert.equal(await link.count(),1);
   await hint(page,link,name);await hint(page,link,name,true);
  }
- const company=sidebar(page).locator('.workspace-card');await hint(page,company,'Northstar Studio · Administrator');await hint(page,company,'Northstar Studio · Administrator',true);
+ // The panel closed: one hint at a time while the pointer runs along the icons, and none is left when it leaves.
+ await page.evaluate(()=>{window.most=0;const look=()=>{const now=[...document.querySelectorAll('[data-slot="tooltip-content"]')].filter(node=>node.checkVisibility()&&+getComputedStyle(node).opacity>.2).length;window.most=Math.max(window.most,now);window.look=requestAnimationFrame(look);};look();});
+ const icons=await sidebar(page).locator('nav a,.settings-link').evaluateAll(all=>all.map(node=>{const at=node.getBoundingClientRect();return [at.x+at.width/2,at.y+at.height/2];}));
+ await page.mouse.move(...icons[0]);await page.waitForTimeout(500);for(const icon of icons)await page.mouse.move(...icon,{steps:4});await page.waitForTimeout(500);await page.mouse.move(700,450,{steps:6});
+ await page.waitForFunction(()=>!document.querySelector('[data-slot="tooltip-content"]'));assert.equal(await page.evaluate(()=>{cancelAnimationFrame(window.look);return window.most;}),1);
  assert.equal(await sidebar(page).locator('.email-setup-note').count(),0);assert.match(await page.locator('.app-main .email-setup-note').innerText(),/Email delivery is off/);
- await hint(page,sidebar(page).getByRole('button',{name:'Sign out',exact:true}),'Sign out',true);
- pass('every icon link has an accessible name and hover/focus tooltip; company, role and email status stay discoverable');
+ const row=sidebar(page).locator('[data-ui="user-menu"]'),person=await row.locator('[data-account-name]').innerText();
+ await hint(page,row,person);await hint(page,row,person,true);
+ // Collapsed, the picture opens the same menu, beside the panel.
+ await row.click();const entries=page.getByRole('menuitem');await entries.last().waitFor();assert.equal(await entries.last().innerText(),'Sign out');
+ assert.ok((await page.getByRole('menu').boundingBox()).x>=76);await page.mouse.move(700,60);await page.waitForFunction(()=>getComputedStyle(document.querySelector('#desktop-workspace-navigation [data-ui="user-menu"]')).backgroundColor!=='rgba(0, 0, 0, 0)');await page.keyboard.press('Escape');await entries.first().waitFor({state:'detached'});
+ assert.equal(await row.evaluate(node=>node===document.activeElement),true);await page.evaluate(()=>document.activeElement.blur());
+ pass('every icon link has an accessible name and hover/focus tooltip; one hint shows at a time and email status stays discoverable');
 
  await toggle(page).focus();const tabNames=[];
- for(let i=0;i<8;i++){
-  await page.keyboard.press('Tab');tabNames.push(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')));
+ for(let i=0;i<6;i++){
+  await page.keyboard.press('Tab');tabNames.push(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')||document.activeElement.dataset.ui));
  }
- assert.deepEqual(tabNames,['Northstar Studio · Administrator','Overview','Envelopes','Team','Settings & integrations','Sign out','Workspace setup','What to do while email is off']);
- assert.equal(await sidebar(page).locator('.brand-link').getAttribute('tabindex'),'-1');
+ assert.deepEqual(tabNames,['Overview','Envelopes','Team','Settings & integrations','user-menu','What to do while email is off']);
+ assert.equal(await sidebar(page).locator('.workspace-home').getAttribute('tabindex'),'-1');
  await toggle(page).focus();await page.keyboard.press('Enter');await layout(page,false);assert.equal(await toggle(page).evaluate(node=>node===document.activeElement),true);
  await page.keyboard.press('Space');await layout(page,true);assert.equal(await toggle(page).evaluate(node=>node===document.activeElement),true);
- pass('Tab skips hidden brand/setup links and reaches settings/sign out; Enter and Space toggle without losing focus');
+ pass('Tab skips the hidden workspace link and reaches settings and the user menu; Enter and Space toggle without losing focus');
 
  await sidebar(page).getByRole('link',{name:'Team',exact:true}).click();await page.getByRole('heading',{name:'Team',exact:true}).waitFor();await layout(page,true);await f.stable();
  await sidebar(page).getByRole('link',{name:'Settings & integrations',exact:true}).click();await page.locator('.contacts-panel').waitFor();await layout(page,true);await f.stable();
@@ -125,6 +134,8 @@ try{
  await sidebar(page).getByRole('link',{name:/^Envelopes( \d+)?$/}).click();await f.waitReady();
  for(const width of [901,1024,1280,1440,1920]){
   await page.setViewportSize({width,height:800});await layout(page,false);await noClippedControls(page);
+  // The longest status keeps its place and does not run into the date.
+  assert.ok(await page.locator('.envelopes-card .status-stack').evaluateAll(all=>all.length&&all.every(node=>[...node.children].every(badge=>badge.scrollWidth<=badge.clientWidth+1&&badge.getBoundingClientRect().right<=node.closest('td').getBoundingClientRect().right+.5))),`the status fits its column at ${width}px`);
   await toggle(page).click();await layout(page,true);await noClippedControls(page);await toggle(page).click();await layout(page,false);
  }
  for(const height of [600,480]){
@@ -132,22 +143,31 @@ try{
   const guide=page.getByRole('link',{name:'What to do while email is off',exact:true});await guide.scrollIntoViewIfNeeded();assert.equal(await guide.isVisible(),true);
   await toggle(page).scrollIntoViewIfNeeded();await toggle(page).click();await layout(page,true);await noClippedControls(page);await toggle(page).scrollIntoViewIfNeeded();await toggle(page).click();await layout(page,false);
  }
- pass('desktop/tablet widths 901–1920px and short viewports keep settings, setup and sign out reachable without horizontal overflow');
+ pass('desktop/tablet widths 901–1920px and short viewports keep settings, setup and the user menu reachable without horizontal overflow');
 
  await toggle(page).scrollIntoViewIfNeeded();await toggle(page).click();await layout(page,true);
  for(const width of [900,768,390]){
   await page.setViewportSize({width,height:800});
   assert.equal(await sidebar(page).isVisible(),false);assert.equal(await page.locator('.app-main').evaluate(node=>node.getBoundingClientRect().left),0);
   await page.getByRole('button',{name:'Toggle menu',exact:true}).click();const menu=page.getByRole('dialog',{name:'Workspace menu'});
-  await menu.waitFor();assert.equal(await menu.evaluate(node=>node===document.activeElement),true,'the menu itself has focus, not Sign out');assert.equal(await menu.locator('aside').getAttribute('data-collapsed'),'false');assert.equal(await menu.locator('.sidebar-toggle').count(),0);
-  for(const name of ['Neander E-Signatures overview','Overview','Envelopes','Team','Settings & integrations'])assert.equal(await menu.getByRole('link',name==='Envelopes'?{name:/^Envelopes \d+$/}:{name,exact:true}).isVisible(),true);
-  assert.ok((await menu.locator('.workspace-card').innerText()).includes('Northstar Studio'));assert.equal(await menu.getByRole('button',{name:'Sign out',exact:true}).isVisible(),true);
+  await menu.waitFor();assert.equal(await menu.evaluate(node=>node===document.activeElement),true,'the menu itself has focus, not an entry');assert.equal(await menu.locator('aside').getAttribute('data-collapsed'),'false');assert.equal(await menu.locator('.sidebar-toggle').count(),0);
+  for(const name of ['Northstar Studio overview','Overview','Envelopes','Team','Settings & integrations'])assert.equal(await menu.getByRole('link',name==='Envelopes'?{name:/^Envelopes \d+$/}:{name,exact:true}).isVisible(),true);
+  // The workspace is on top, the person below, and the product signs the panel.
+  const tops=await menu.evaluate(node=>['.workspace-home','.user-block','.sidebar-product'].map(part=>node.querySelector(part).getBoundingClientRect().top));assert.deepEqual([...tops].sort((a,b)=>a-b),tops);
+  assert.equal(await menu.locator('.workspace-home').innerText(),'N\nNorthstar Studio');assert.equal(await menu.locator('.sidebar-product').innerText(),'Neander E-Signatures');
+  // Nothing stands beside the person, whose menu is as wide as the row and ends with Sign out.
+  assert.equal(await menu.locator('.user-block button').count(),1);const row=menu.locator('[data-ui="user-menu"]'),wide=(await row.boundingBox()).width;await row.click();const last=page.getByRole('menuitem').last();await last.waitFor();
+  assert.equal(await last.innerText(),'Sign out');assert.ok(await last.evaluate(node=>node.offsetHeight)>=(width<720?44:36));assert.ok(Math.abs(await page.getByRole('menu').evaluate(node=>node.offsetWidth)-wide)<1);
+  await page.keyboard.press('Escape');await last.waitFor({state:'detached'});assert.equal(await menu.isVisible(),true,'Escape closes the user menu first');
+  // So does a press beside the panel. The second one closes the panel.
+  await row.click();await last.waitFor();await page.waitForTimeout(250);await page.mouse.click(width-20,400);await last.waitFor({state:'detached'});await page.waitForTimeout(300);assert.equal(await menu.isVisible(),true,'the first press closes only the user menu');
+  await page.mouse.click(width-20,400);await menu.waitFor({state:'hidden'});await page.getByRole('button',{name:'Toggle menu',exact:true}).click();await menu.waitFor();
   assert.equal(await menu.locator('.sidebar-label').first().evaluate(node=>+getComputedStyle(node).opacity),1);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await menu.getByRole('link',{name:'Team',exact:true}).click();await menu.waitFor({state:'hidden'});await page.getByRole('heading',{name:'Team',exact:true}).waitFor();
  }
  await page.getByRole('button',{name:'Toggle menu',exact:true}).click();
- const reopenedMenu=page.getByRole('dialog',{name:'Workspace menu'});await reopenedMenu.getByRole('link',{name:'Neander E-Signatures overview',exact:true}).focus();
+ const reopenedMenu=page.getByRole('dialog',{name:'Workspace menu'});await reopenedMenu.getByRole('link',{name:'Northstar Studio overview',exact:true}).focus();
  await reopenedMenu.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
  await page.keyboard.press('Escape');await reopenedMenu.waitFor({state:'hidden'});
  // A phone shows the page and its parent on one line; wider screens show every step.
@@ -166,7 +186,6 @@ try{
   assert.equal(await reduced.page.locator(selector).first().evaluate(node=>getComputedStyle(node).transitionDuration),'0s');
  }
  await reduced.page.keyboard.press('Shift');await toggle(reduced.page).focus();assert.equal(await reduced.page.locator('.sidebar-expand-icon').evaluate(node=>getComputedStyle(node).opacity),'1');
- await hint(reduced.page,sidebar(reduced.page).locator('.workspace-card'),'Northstar Studio · Viewer',true);
  assert.match(await reduced.page.locator('.app-main .email-setup-note').innerText(),/An administrator can see how to turn it on\./);
  assert.equal(await reduced.page.getByRole('link',{name:'What to do while email is off',exact:true}).count(),0);
  await reduced.page.screenshot({path:`${evidence}/reduced-motion.png`});await reduced.finish();
@@ -197,7 +216,19 @@ try{
   await side.getByRole('link',{name:/^Envelopes/}).click();await tint.waitReady();
  }
  await side.getByRole('link',{name:'Settings & integrations',exact:true}).click();await tint.page.locator('.contacts-panel').waitFor();await highlighted(side,'.nav-mark','Settings & integrations','Team');
- const list=tint.page.locator('.settings-nav');await highlighted(list,'.settings-nav-mark','Contacts','Branding');await glides(list.getByRole('link',{name:'Branding',exact:true}));await highlighted(list,'.settings-nav-mark','Branding','Contacts');
+ const list=tint.page.locator('.settings-nav');
+ // Each section has its own icon, and no name is cut off or broken, also in the columns of a phone. The narrowest one may use two lines.
+ for(const width of [1440,1000,390,320]){
+  await tint.page.setViewportSize({width,height:844});const looks=await list.getByRole('link').evaluateAll(all=>all.map(link=>({icon:link.querySelector('svg')?.getBoundingClientRect().width,drawn:link.querySelector('svg')?.innerHTML,fits:link.scrollWidth<=link.clientWidth+1,lines:Math.round(link.querySelector('span').offsetHeight/21)})));
+  assert.equal(new Set(looks.map(look=>look.drawn)).size,looks.length,'no icon twice');for(const look of looks)assert.deepEqual([look.icon,look.fits,look.lines<=(width<360?2:1)],[16,true,true],`${width}px: ${JSON.stringify(look)}`);
+ }
+ // Beside the side panel the section menu stands above the page until a table has room next to it.
+ for(const width of [901,1100,1101,1200]){
+  await tint.page.setViewportSize({width,height:844});const menu=await list.boundingBox(),content=await tint.page.locator('.contacts-panel').boundingBox();
+  assert.equal(content.y>=menu.y+menu.height,width<=1100,`${width}px: the menu stands ${width<=1100?'above':'beside'} the page`);
+  assert.deepEqual(await tint.page.locator('.content-area [data-slot=table-container]').evaluateAll(all=>all.filter(box=>box.scrollWidth>box.clientWidth+1).length),0,`${width}px: no column is cut off`);
+ }
+ await tint.page.setViewportSize({width:1440,height:900});await highlighted(list,'.settings-nav-mark','Contacts','Branding');await glides(list.getByRole('link',{name:'Branding',exact:true}));await highlighted(list,'.settings-nav-mark','Branding','Contacts');
  for(const width of [900,390]){
   await tint.page.setViewportSize({width,height:844});await highlighted(list,'.settings-nav-mark','Branding','Contacts');
   await tint.page.getByRole('button',{name:'Toggle menu',exact:true}).click();const menu=tint.page.getByRole('dialog',{name:'Workspace menu'});await menu.waitFor();await highlighted(menu.locator('aside'),'.nav-mark','Settings & integrations','Team');

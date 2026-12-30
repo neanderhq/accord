@@ -7,11 +7,13 @@ import { envelopePermissions,type EnvelopeGuard } from "@/lib/envelope-wizard";
 import type { EnvelopeView as Envelope,WorkspaceView } from "@/lib/ui-types";
 import { api,ErrorNotice,useWorkspace } from "./app-kit";
 import { ContentLoader } from "./content-loader";
+import { useKnown } from "./workspace-context";
 import { DraftEditor } from "./draft-editor";
 import { EnvelopeTopBar,useConfirmationPresence,useWhileVisible,type Confirmation,type ConfirmationPresence,type EditorSession } from "./envelope-frame";
 import { EnvelopeView } from "./envelope-view";
 import { useDrawerNavigationGuard } from "./navigation-guard";
 import { EnvelopeSent } from "./signing-progress";
+import { TabTitle } from "./tab-title";
 import { AlertDialog,AlertDialogAction,AlertDialogCancel,AlertDialogContent,AlertDialogDescription,AlertDialogFooter,AlertDialogHeader,AlertDialogTitle } from "./ui/alert-dialog";
 import { Dialog,DialogContent } from "./ui/dialog";
 
@@ -53,8 +55,11 @@ export function Composer({id}:{id:string}) {
 /** An envelope at any stage: a new one or a draft in three steps, and everything else as it was sent. */
 export function EnvelopeEditor({id,initialEnvelope,...props}:{id?:string;workspace:WorkspaceView;initialEnvelope?:Envelope;embedded?:boolean}&EditorSession) {
   const {workspace,onDismiss,onSaved}=props,router=useRouter();
-  const [e,setE]=useState<Envelope|null>(initialEnvelope??null),[error,setError]=useState<Error|null>(null),[sent,setSent]=useState<{problem:Error|null}|null>(null),[passed,setPassed]=useState(false);
-  useEffect(()=>{if(initialEnvelope||!id)return;let active=true;api<Envelope>(`/api/envelopes/${id}`).then(next=>{if(active)setE(next);}).catch(err=>{if(active)setError(err);});return()=>{active=false;};},[id,initialEnvelope]);
+  const {known,remember}=useKnown<Envelope>(`envelope:${id}`);
+  // Opened before and not changed since, it shows at once and is read again behind it. A draft waits: it is typed in.
+  const [e,setE]=useState<Envelope|null>(()=>initialEnvelope??(id&&known&&known.state!=="draft"&&workspace.envelopes.some(row=>row.id===known.id&&row.version===known.version&&row.state===known.state)?known:null)),[error,setError]=useState<Error|null>(null),[sent,setSent]=useState<{problem:Error|null}|null>(null),[passed,setPassed]=useState(false);
+  useEffect(()=>{if(initialEnvelope||!id)return;let active=true;api<Envelope>(`/api/envelopes/${id}`).then(next=>{if(active)setE(old=>old&&next.version<old.version?old:next);}).catch(err=>{if(active)setError(err);});return()=>{active=false;};},[id,initialEnvelope]);
+  useEffect(()=>{if(id&&e)remember(e);},[id,e,remember]);
   const {canManage,editable}=envelopePermissions(workspace,e),creating=!id&&!initialEnvelope&&!e,waiting=!!e&&underWay(e);
   // Others sign while this is open.
   useWhileVisible(()=>{if(e)api<Envelope>(`/api/envelopes/${e.id}`).then(next=>setE(old=>old&&next.version>=old.version?next:old)).catch(()=>{/* The next look may work. */});},20,waiting);
@@ -63,7 +68,8 @@ export function EnvelopeEditor({id,initialEnvelope,...props}:{id?:string;workspa
     setE(envelope);setSent({problem});
     replaceAddress(withEnvelopeStep(location.href,"details"));
   }} onDeleted={()=>{onSaved?.(true);if(onDismiss)onDismiss();else router.push("/envelopes");}}/>;
-  if(!e)return <div className="draft-editor">{onDismiss&&<EnvelopeTopBar title={workspace.envelopes.find(envelope=>envelope.id===id)?.title??(error?"Envelope unavailable":"Loading envelope…")} description={error?"This envelope could not be opened.":"Loading saved documents and recipients."} onDismiss={onDismiss}/>}<div className="envelope-loading"><ErrorNotice error={error}/>{!error&&<ContentLoader page label="Loading envelope"/>}</div></div>;
+  const listed=workspace.envelopes.find(envelope=>envelope.id===id)?.title;
+  if(!e)return <div className="draft-editor">{!onDismiss&&error&&<TabTitle name="Envelope unavailable"/>}{onDismiss&&<EnvelopeTopBar title={listed??(error?"Envelope unavailable":"Loading envelope…")} tab={listed??(error?"Envelope unavailable":"")} description={error?"This envelope could not be opened.":"Loading saved documents and recipients."} onDismiss={onDismiss}/>}<div className="envelope-loading"><ErrorNotice error={error}/>{!error&&<ContentLoader page label="Loading envelope"/>}</div></div>;
   if(sent)return <EnvelopeSent envelope={e} workspace={workspace} canManage={canManage} error={sent.problem} onDismiss={onDismiss} onDetails={()=>{setPassed(true);setSent(null);}}/>;
   return <EnvelopeView {...props} envelope={e} setEnvelope={setE} addressed={!!id||!!onDismiss} arrived={passed}/>;
 }

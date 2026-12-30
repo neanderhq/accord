@@ -10,6 +10,7 @@ import { usualSubject } from "../lib/model";
 import { renderEmail } from "./email-template";
 import { authConfiguration } from "./auth";
 import { mailConfigured, providerSend } from "./managed-mail";
+import { logoAddress } from "./pictures";
 import { publicVerificationKind, publicVerificationPerTick } from "./public-verification-mail";
 export { mailConfigured, providerSend } from "./managed-mail";
 
@@ -87,10 +88,11 @@ export async function queueStatus(c:PoolClient,e:any,event:string,eventId:string
  const s=(await c.query('SELECT * FROM company_settings WHERE company_id=$1',[e.company_id])).rows[0];
  if(s?.webhook_url&&s.webhook_secret){const payload=JSON.stringify({id:eventId,type:event==='sent_verification_only'?'sent':event,envelopeId:e.id,companyId:e.company_id,occurredAt:new Date().toISOString()});await c.query('INSERT INTO webhook_events(id,company_id,envelope_id,event,payload,endpoint,secret) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING',[eventId,e.company_id,e.id,event,payload,s.webhook_url,s.webhook_secret]);}
  if(['signed','completed','declined','voided','expired'].includes(event)&&!(event==='signed'&&options.completionPending)) {
-  const owner=(await c.query<{id:string;email:string}>(`SELECT u.id,u.email FROM envelopes e
+  // Only with the emails they chose on their own account page.
+  const owner=(await c.query<{id:string;email:string;wants:boolean}>(`SELECT u.id,u.email,CASE WHEN $3 THEN m.email_signed ELSE m.email_finished END AS wants FROM envelopes e
     JOIN memberships m ON m.company_id=e.company_id AND m.user_id=e.owner_id AND m.active
-    JOIN "user" u ON u.id=m.user_id WHERE e.id=$1 AND e.company_id=$2`,[e.id,e.company_id])).rows[0];
-  if(owner&&!(event==='completed'&&recipients.some(r=>r.email.trim().toLowerCase()===owner.email.trim().toLowerCase()))){
+    JOIN "user" u ON u.id=m.user_id WHERE e.id=$1 AND e.company_id=$2`,[e.id,e.company_id,event==='signed'])).rows[0];
+  if(owner?.wants&&!(event==='completed'&&recipients.some(r=>r.email.trim().toLowerCase()===owner.email.trim().toLowerCase()))){
    const actionUrl=`${publicOrigin()}/envelopes/${e.id}`;
    await queueMail(c,{companyId:e.company_id,envelopeId:e.id,senderUserId:owner.id,kind:'sender_notification',key:`notify:${eventId}`,email:owner.email,
      subject:`Envelope ${event}: ${e.title}`,
@@ -235,9 +237,9 @@ export async function runJobs(transport?:Parameters<typeof providerSend>[1]){
     const p=unseal(j.payload),eligible=await deliveryEligibility(c,j,p);let r:{status:string;detail:string;providerId?:string};
     if(eligible!=='eligible')r={status:eligible,detail:eligible==='waiting'?'Waiting for earlier recipient':'Request no longer eligible'};
     else {
-     const s=(await c.query('SELECT * FROM company_settings WHERE company_id=$1',[j.company_id])).rows[0],company=(await c.query('SELECT name FROM companies WHERE id=$1',[j.company_id])).rows[0];
+     const s=(await c.query(`SELECT s.brand_name,s.brand_color,${logoAddress} AS logo FROM company_settings s WHERE s.company_id=$1`,[j.company_id])).rows[0],company=(await c.query('SELECT name FROM companies WHERE id=$1',[j.company_id])).rows[0];
      const name=s?.brand_name||company.name,color=/^#[a-fA-F0-9]{6}$/.test(s?.brand_color??'')?s.brand_color:'#2563eb';
-     const m=renderEmail({kind:j.kind,subject:p.subject,text:p.text,actionUrl:p.actionUrl,company:name,brandColor:color,logo:s?.logo});
+     const m=renderEmail({kind:j.kind,subject:p.subject,text:p.text,actionUrl:p.actionUrl,company:name,brandColor:color,logo:s?.logo&&publicOrigin()+s.logo});
      r=await providerSend({...p,text:m.text,html:m.html,key:j.event_key},transport);result.mail++;
     }
     const count=['retry','failed','uncertain','provider_accepted'].includes(r.status)?1:0;

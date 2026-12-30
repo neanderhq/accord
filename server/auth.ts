@@ -105,6 +105,14 @@ export async function revokeStaffSession(headers:Headers){
   return cookie("",0);
 }
 
+/** Ends every session of one person, here and at the provider. */
+export async function endStaffSessions(identity:Identity){
+  const bound=(await getPool().query<{user_id:string}>("SELECT user_id FROM staff_identities WHERE tenant_id=$1 AND provider_uid=$2",[identity.tenant,identity.uid])).rows[0];
+  if(!bound)fail(403,"MEMBERSHIP_REQUIRED","An active company membership is required.");
+  await tenantAuth().revokeRefreshTokens(identity.uid);
+  await getPool().query("DELETE FROM session WHERE user_id=$1",[bound.user_id]);
+}
+
 async function getSession({headers}:{headers:Headers}){
   const token=cookieValue(headers);
   if(!token)return null;

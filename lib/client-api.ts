@@ -8,7 +8,7 @@ export function onSignOutElsewhere(clear:()=>void):()=>void{
  if(typeof BroadcastChannel==="undefined")return()=>{};
  const channel=new BroadcastChannel(signedOutChannel);channel.onmessage=event=>{if(event.data!==tab)clear();};return()=>channel.close();
 }
-const workspacePath=/^\/api\/(workspace|envelopes|team|manage)(\/|\?|$)/;
+const workspacePath=/^\/api\/(workspace|envelopes|team|manage|profile)(\/|\?|$)/;
 export function reportWorkspaceAccess(path:string,error:ApiError){
  if(typeof window!=="undefined"&&[401,403].includes(error.status)&&workspacePath.test(path))window.dispatchEvent(new CustomEvent(workspaceAccessEvent,{detail:error}));
 }
