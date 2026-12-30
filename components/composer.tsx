@@ -13,6 +13,7 @@ import { EnvelopeTopBar,useConfirmationPresence,useWhileVisible,type Confirmatio
 import { EnvelopeView } from "./envelope-view";
 import { useDrawerNavigationGuard } from "./navigation-guard";
 import { EnvelopeSent } from "./signing-progress";
+import { TabTitle } from "./tab-title";
 import { AlertDialog,AlertDialogAction,AlertDialogCancel,AlertDialogContent,AlertDialogDescription,AlertDialogFooter,AlertDialogHeader,AlertDialogTitle } from "./ui/alert-dialog";
 import { Dialog,DialogContent } from "./ui/dialog";
 
@@ -67,7 +68,8 @@ export function EnvelopeEditor({id,initialEnvelope,...props}:{id?:string;workspa
     setE(envelope);setSent({problem});
     replaceAddress(withEnvelopeStep(location.href,"details"));
   }} onDeleted={()=>{onSaved?.(true);if(onDismiss)onDismiss();else router.push("/envelopes");}}/>;
-  if(!e)return <div className="draft-editor">{onDismiss&&<EnvelopeTopBar title={workspace.envelopes.find(envelope=>envelope.id===id)?.title??(error?"Envelope unavailable":"Loading envelope…")} description={error?"This envelope could not be opened.":"Loading saved documents and recipients."} onDismiss={onDismiss}/>}<div className="envelope-loading"><ErrorNotice error={error}/>{!error&&<ContentLoader page label="Loading envelope"/>}</div></div>;
+  const listed=workspace.envelopes.find(envelope=>envelope.id===id)?.title;
+  if(!e)return <div className="draft-editor">{!onDismiss&&error&&<TabTitle name="Envelope unavailable"/>}{onDismiss&&<EnvelopeTopBar title={listed??(error?"Envelope unavailable":"Loading envelope…")} tab={listed??(error?"Envelope unavailable":"")} description={error?"This envelope could not be opened.":"Loading saved documents and recipients."} onDismiss={onDismiss}/>}<div className="envelope-loading"><ErrorNotice error={error}/>{!error&&<ContentLoader page label="Loading envelope"/>}</div></div>;
   if(sent)return <EnvelopeSent envelope={e} workspace={workspace} canManage={canManage} error={sent.problem} onDismiss={onDismiss} onDetails={()=>{setPassed(true);setSent(null);}}/>;
   return <EnvelopeView {...props} envelope={e} setEnvelope={setE} addressed={!!id||!!onDismiss} arrived={passed}/>;
 }

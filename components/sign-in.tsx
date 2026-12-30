@@ -52,6 +52,7 @@ export function SignIn({onSignedIn}:{onSignedIn:()=>void}){
 
   return <AuthFrame titleRef={titleRef}
     title={setup?"Set up your company":mode==="staff"?"Set up staff sign-in":"Welcome back"}
+    tab={setup||mode==="staff"?undefined:"Sign in"}
     description={setup?(code?"Enter the email that received the link and create your admin password.":first?"Nobody uses this workspace yet. Enter the email address you published with in Neander, and we send you a link to begin.":"Use the email address you published with in Neander."):mode==="staff"?"Use the email address already on your company’s staff list.":"Sign in to your company workspace."}
     options={<>
       <button type="button" data-action="secondary" disabled={busy} onClick={()=>toggle("setup")}>{setup?"Back to sign in":"Set up a new company"}</button>
