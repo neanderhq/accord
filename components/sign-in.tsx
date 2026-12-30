@@ -7,7 +7,6 @@ import { PasswordField } from "./password-field";
 import { api } from "@/lib/client-api";
 import { managedSignInError,recoverStaff,staffProof } from "@/lib/managed-auth-client";
 import { useEarlyTyping } from "@/lib/early-typing";
-import { withLoginTimeout } from "@/lib/login-feedback";
 import { parseUrl } from "@/lib/login-return";
 
 export function SignIn({onSignedIn}:{onSignedIn:()=>void}){
@@ -62,7 +61,7 @@ export function SignIn({onSignedIn}:{onSignedIn:()=>void}){
       try{
         if(setup){
           const body=code?{action:"claim",email,company,name,password,code}:{action:"request-link",email};
-          await withLoginTimeout(signal=>api("/api/company-setup",{method:"POST",signal,body:JSON.stringify(body)}));
+          await api("/api/company-setup",{method:"POST",body:JSON.stringify(body)});
           if(!code){setStatus("If this is the publisher’s address, check your email for a sign-in link.");return;}
           onSignedIn();
           return;
@@ -72,9 +71,9 @@ export function SignIn({onSignedIn}:{onSignedIn:()=>void}){
           setStatus("Verification email requested. Open the message and confirm your email, then return here and continue.");
           return;
         }
-        await withLoginTimeout(signal=>api("/api/auth/managed",{
-          method:"POST",signal,body:JSON.stringify({idToken:proof.idToken}),
-        }));
+        await api("/api/auth/managed",{
+          method:"POST",body:JSON.stringify({idToken:proof.idToken}),
+        });
         onSignedIn();
       }catch(error){setError(managedSignInError(error));}finally{setBusy(false);}
     }}>

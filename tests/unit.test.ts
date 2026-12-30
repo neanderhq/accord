@@ -38,7 +38,6 @@ import { activityRow } from "../lib/activity-text";
 import { plainProblems } from "../lib/plain-problem";
 import { matchContacts } from "../components/person-input";
 import { providerSend } from "../server/managed-mail";
-import { RequestTimeout, withLoginTimeout } from "../lib/login-feedback";
 import { originTrusted, trustedOrigins } from "../server/origins";
 import { envelopeFilter,type Filters } from "../lib/filters";
 import { personColor,SOFT_PALETTE } from "../lib/colors";
@@ -648,19 +647,43 @@ test("the signature font's numbers cover every character that can be typed",()=>
  for(const character of "\u2018\u2019\u201c\u201d\u2013\u2014\u2026\u20ac")assert.ok(scriptWidths[scriptCode(character)-32]>0,character);
  assert.ok(placeScript("AM",{width:200,height:60},36).letter>0);assert.equal(placeScript("Al",{width:200,height:60},36).letter,0);
 });
-test("login requests time out, abort, and preserve completed results and failures",async()=>{
- let signal:AbortSignal|undefined;
- await assert.rejects(withLoginTimeout(value=>{signal=value;return new Promise(()=>{});},10),RequestTimeout);
- assert.equal(signal?.aborted,true);
- assert.equal(await withLoginTimeout(async()=>"done",100),"done");
- await assert.rejects(withLoginTimeout(async()=>{throw new Error("failure");},100),/failure/);
+test("company setup and staff sessions accept answers after eight seconds",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]});
+ let signal:AbortSignal,answer:(response:Response)=>void;
+ t.mock.method(globalThis,"fetch",async(_path:string,init:RequestInit)=>{
+  signal=init.signal!;
+  return new Promise<Response>((resolve,reject)=>{answer=resolve;signal.addEventListener("abort",()=>reject(new DOMException("Stopped","AbortError")));});
+ });
+ for(const [path,body,result,status] of [
+  ["/api/company-setup",{action:"request-link",email:"owner@example.test"},{requested:true},200],
+  ["/api/company-setup",{action:"claim",email:"owner@example.test",company:"Fictional company",name:"Fictional owner",password:"Synthetic password!",code:"fictional-code"},{created:true},201],
+  ["/api/auth/managed",{idToken:"fictional-token"},{signedIn:true},200],
+ ] as const){
+  let completed=false;
+  const pending=api(path,{method:"POST",body:JSON.stringify(body)}).finally(()=>{completed=true;});
+  t.mock.timers.tick(10_000);await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(signal!.aborted,false);assert.equal(completed,false);
+  answer!(Response.json(result,{status}));assert.deepEqual(await pending,result);
+ }
+});
+test("a silent staff session request still aborts after sixty seconds and explains the timeout",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]});let signal:AbortSignal;
+ t.mock.method(globalThis,"fetch",async(_path:string,init:RequestInit)=>{
+  signal=init.signal!;
+  return new Promise<Response>((_resolve,reject)=>signal.addEventListener("abort",()=>reject(new DOMException("Stopped","AbortError"))));
+ });
+ const pending=api("/api/auth/managed",{method:"POST",body:JSON.stringify({idToken:"fictional-token"})});
+ const failed=assert.rejects(pending,(error:unknown)=>{
+  assert.equal((error as ApiError).code,"NO_ANSWER");assert.match(managedSignInError(error),/answer didn.t reach us/);return true;
+ });
+ t.mock.timers.tick(59_999);assert.equal(signal!.aborted,false);
+ t.mock.timers.tick(1);await failed;assert.equal(signal!.aborted,true);
 });
 test("a wrong sign-in, a lost connection and a turned-off account each say what happened",()=>{
  const said=(code:string)=>managedSignInError(Object.assign(new Error("Firebase: internal detail"),{code}));
  for(const code of ["auth/invalid-credential","auth/wrong-password","auth/user-not-found"])assert.equal(said(code),"The email or password is wrong. Check both and try again.");
  assert.match(said("auth/network-request-failed"),/Check your connection/);assert.match(said("auth/user-disabled"),/turned off/);assert.match(said("auth/something-new"),/Try again in a few minutes/);
 });
-test("a sign-in that times out says so",()=>{assert.match(managedSignInError(new RequestTimeout()),/answer didn.t reach us/);});
 test("requests and sign-in work without the newest browser features",async t=>{
  const any=Object.getOwnPropertyDescriptor(AbortSignal,"any")!,parse=Object.getOwnPropertyDescriptor(URL,"parse")!;
  t.after(()=>{Object.defineProperty(AbortSignal,"any",any);Object.defineProperty(URL,"parse",parse);});

@@ -46,7 +46,7 @@ export function managedSignInError(error:unknown){
   if(code&&["auth/invalid-credential","auth/wrong-password","auth/user-not-found","auth/invalid-email"].includes(code))return "The email or password is wrong. Check both and try again.";
   if(code==="auth/user-disabled")return "This account is turned off. Ask an admin of your workspace for help.";
   if(code==="NO_CONNECTION"||code==="auth/network-request-failed")return "We couldn’t reach the server. Check your connection and try again.";
-  if(code==="NO_ANSWER"||code==="REQUEST_TIMEOUT")return "The server’s answer didn’t reach us. Check your connection and try again.";
+  if(code==="NO_ANSWER")return "The server’s answer didn’t reach us. Check your connection and try again.";
   if(code==="auth/too-many-requests")return "Too many attempts. Wait a moment before trying again.";
   if(code==="auth/weak-password")return "Choose a longer password.";
   return error instanceof Error&&!code?.startsWith("auth/")?error.message:"Sign-in isn’t available right now. Try again in a few minutes.";
