@@ -204,11 +204,11 @@ html body { background: var(--background); color: var(--foreground); }
 .email-setup-note p{font-size:12px;line-height:1.6;margin:4px 0}
 .email-setup-note a{display:inline-flex;align-items:center;gap:4px;min-height:32px;font-size:12px;font-weight:500;text-underline-offset:3px;border-radius:3px}
 .email-setup-note a:hover{text-decoration:underline;color:var(--foreground)}
-.user-block{margin-bottom:-4px;padding:12px 4px 0 0;align-items:center;gap:5px}
+.user-block{display:grid;grid-template-columns:minmax(0,1fr);margin-bottom:-4px;padding-top:12px}
 [data-side-person]{display:grid;grid-template-columns:36px minmax(0,1fr) 14px;align-items:center;gap:9px;min-width:0;padding:4px;border-radius:8px;text-align:left;cursor:pointer}
 [data-side-person]:is(:hover,[data-state=open]){background:var(--secondary)}
 [data-side-person]>svg{width:14px;height:14px;color:var(--muted-foreground)}
-[data-side-menu]{z-index:60;width:224px;border-radius:10px;background:var(--popover);box-shadow:0 8px 24px rgb(0 0 0 / 10%)}
+[data-side-menu]{z-index:60;width:max(224px,var(--radix-dropdown-menu-trigger-width,0px));border-radius:10px;background:var(--popover);box-shadow:0 8px 24px rgb(0 0 0 / 10%)}
 [data-side-menu] [data-account-email]{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:6px 8px;font-size:12px;font-weight:400;line-height:20px;color:var(--muted-foreground)}
 [data-side-menu] [role=menuitem]{gap:8px;min-height:36px;padding:0 8px;border-radius:6px;font-size:14px;line-height:20px;cursor:pointer}
 [data-side-menu] [role=menuitem][data-highlighted]{background:var(--secondary);color:var(--foreground)}
@@ -233,8 +233,6 @@ html body { background: var(--background); color: var(--foreground); }
 .workspace-identity strong{width:137px}
 .email-setup-note{max-height:220px;overflow:hidden}
 .sidebar-note-copy{width:157px;min-width:157px}
-.user-block{display:grid;grid-template-columns:minmax(0,1fr) 32px}
-.user-block>[data-slot=button]{grid-column:2}
 .sidebar-user-copy{min-width:0;max-height:42px;overflow:hidden;white-space:nowrap}
 .app-sidebar[data-collapsed=true] :is(.sidebar-label,[data-count-badge]){max-width:0;opacity:0;transform:translateX(-6px)}
 .app-sidebar[data-collapsed=true] [data-count-badge]{min-width:0;padding-inline:0}
@@ -242,9 +240,9 @@ html body { background: var(--background); color: var(--foreground); }
 .app-sidebar[data-collapsed=true] .nav-caption{max-height:0;margin-bottom:0;opacity:0}
 .app-sidebar[data-collapsed=true] .email-setup-note{max-height:42px;padding:12px 13px;gap:0}
 .app-sidebar[data-collapsed=true] :is(.sidebar-note-copy,.sidebar-user-copy){opacity:0;transform:translateX(-6px)}
-.app-sidebar[data-collapsed=true] .user-block:not(.user-block-demo){gap:0}
-.app-sidebar[data-collapsed=true] .user-block:not(.user-block-demo)>[data-side-person]{grid-template-columns:0 minmax(0,1fr) 0;gap:0;padding-inline:0}
-.app-sidebar[data-collapsed=true] .user-block:not(.user-block-demo)>[data-side-person]>:is([data-avatar],svg){width:0;opacity:0}
+/* Collapsed, the picture stays and opens the same menu. */
+.app-sidebar[data-collapsed=true] [data-side-person]{grid-template-columns:36px minmax(0,1fr) 0;gap:0;padding-inline:3px}
+.app-sidebar[data-collapsed=true] [data-side-person]>svg{width:0;opacity:0}
 .app-layout[data-sidebar-ready=false] :is(.app-sidebar,.app-main){transition:none}
 .topbar{height:56px;flex-shrink:0;background:var(--card);border-bottom:1px solid var(--shell-border);display:flex;align-items:center;justify-content:space-between;padding:0 24px;gap:12px}
 .app-sidebar svg,.topbar svg{stroke-width:1.65}
@@ -316,7 +314,7 @@ html body { background: var(--background); color: var(--foreground); }
 .document-link small{display:block;color:var(--muted-foreground);font-size:12px;margin-top:4px;white-space:normal;overflow-wrap:anywhere}
 .document-link small span{margin:0 4px}
 .document-cover{display:block;width:48px;height:52px;flex-shrink:0}
-.recipient-cell{--recipient-gap:6px;position:relative;display:grid;gap:var(--recipient-gap);width:clamp(180px,24vw,360px);max-width:100%;min-width:0;contain:inline-size}
+.recipient-cell{--recipient-gap:6px;position:relative;display:grid;gap:var(--recipient-gap);width:clamp(180px,min(24vw,71vw - 602px),360px);max-width:100%;min-width:0;contain:inline-size}
 .recipient-row{display:flex;align-items:center;gap:var(--recipient-gap);min-width:0}
 .recipient-pill{display:inline-flex;flex:0 0 auto;align-items:center;gap:5px;max-width:min(100%,200px);min-width:0;height:28px;padding:4px 7px 4px 4px;border:0;border-radius:999px;box-shadow:none;background:var(--muted);color:var(--foreground);font:inherit;font-size:12px;line-height:20px;white-space:nowrap}
 .recipient-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -474,7 +472,6 @@ html body { background: var(--background); color: var(--foreground); }
 @media(max-width:450px){
  .advanced-filters{grid-template-columns:minmax(0,1fr)}
 }
-.mobile-workspace-menu .user-block{grid-template-columns:minmax(0,1fr) 44px}
 @media(max-width:719px),(pointer:coarse){[data-side-menu] [role=menuitem]{min-height:44px}}
 .mobile-workspace-menu .app-sidebar{display:flex;position:relative;z-index:auto;width:100%;min-height:100%;border:0}
 
@@ -763,7 +760,8 @@ select#bulk-template:not([multiple]):not([size]):dir(rtl) { background-position:
 .mail-problem-address{font-size:12px;color:var(--muted-foreground)}
 .mail-problem-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 /* One under the other, so that more than one leaves the title its room. */
-.status-stack{display:grid;justify-items:start;gap:4px}
+/* A badge may be cut in a tight row, so on its own it would let the column shrink below it. */
+.status-stack{display:grid;grid-template-columns:max-content;gap:4px}
 @media(max-width:900px){.envelope-drawer .mail-problems{margin:16px 16px 0}}
 /* Documents with all their pages under each other */
 .document{display:grid;gap:14px;scroll-margin-top:170px;outline:none}
