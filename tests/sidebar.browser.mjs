@@ -87,7 +87,7 @@ try{
  await hint(page,row,person);await hint(page,row,person,true);
  // Collapsed, the picture opens the same menu, beside the panel.
  await row.click();const entries=page.getByRole('menuitem');await entries.last().waitFor();assert.equal(await entries.last().innerText(),'Sign out');
- assert.ok((await page.getByRole('menu').boundingBox()).x>=76);await page.keyboard.press('Escape');await entries.first().waitFor({state:'detached'});
+ assert.ok((await page.getByRole('menu').boundingBox()).x>=76);await page.mouse.move(700,60);await page.waitForFunction(()=>getComputedStyle(document.querySelector('#desktop-workspace-navigation [data-ui="user-menu"]')).backgroundColor!=='rgba(0, 0, 0, 0)');await page.keyboard.press('Escape');await entries.first().waitFor({state:'detached'});
  assert.equal(await row.evaluate(node=>node===document.activeElement),true);await page.evaluate(()=>document.activeElement.blur());
  pass('every icon link has an accessible name and hover/focus tooltip; one hint shows at a time and email status stays discoverable');
 
@@ -159,6 +159,9 @@ try{
   assert.equal(await menu.locator('.user-block button').count(),1);const row=menu.locator('[data-ui="user-menu"]'),wide=(await row.boundingBox()).width;await row.click();const last=page.getByRole('menuitem').last();await last.waitFor();
   assert.equal(await last.innerText(),'Sign out');assert.ok(await last.evaluate(node=>node.offsetHeight)>=(width<720?44:36));assert.ok(Math.abs(await page.getByRole('menu').evaluate(node=>node.offsetWidth)-wide)<1);
   await page.keyboard.press('Escape');await last.waitFor({state:'detached'});assert.equal(await menu.isVisible(),true,'Escape closes the user menu first');
+  // So does a press beside the panel. The second one closes the panel.
+  await row.click();await last.waitFor();await page.waitForTimeout(250);await page.mouse.click(width-20,400);await last.waitFor({state:'detached'});await page.waitForTimeout(300);assert.equal(await menu.isVisible(),true,'the first press closes only the user menu');
+  await page.mouse.click(width-20,400);await menu.waitFor({state:'hidden'});await page.getByRole('button',{name:'Toggle menu',exact:true}).click();await menu.waitFor();
   assert.equal(await menu.locator('.sidebar-label').first().evaluate(node=>+getComputedStyle(node).opacity),1);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await menu.getByRole('link',{name:'Team',exact:true}).click();await menu.waitFor({state:'hidden'});await page.getByRole('heading',{name:'Team',exact:true}).waitFor();
@@ -213,7 +216,19 @@ try{
   await side.getByRole('link',{name:/^Envelopes/}).click();await tint.waitReady();
  }
  await side.getByRole('link',{name:'Settings & integrations',exact:true}).click();await tint.page.locator('.contacts-panel').waitFor();await highlighted(side,'.nav-mark','Settings & integrations','Team');
- const list=tint.page.locator('.settings-nav');await highlighted(list,'.settings-nav-mark','Contacts','Branding');await glides(list.getByRole('link',{name:'Branding',exact:true}));await highlighted(list,'.settings-nav-mark','Branding','Contacts');
+ const list=tint.page.locator('.settings-nav');
+ // Each section has its own icon, and no name is cut off or broken, also in the columns of a phone. The narrowest one may use two lines.
+ for(const width of [1440,1000,390,320]){
+  await tint.page.setViewportSize({width,height:844});const looks=await list.getByRole('link').evaluateAll(all=>all.map(link=>({icon:link.querySelector('svg')?.getBoundingClientRect().width,drawn:link.querySelector('svg')?.innerHTML,fits:link.scrollWidth<=link.clientWidth+1,lines:Math.round(link.querySelector('span').offsetHeight/21)})));
+  assert.equal(new Set(looks.map(look=>look.drawn)).size,looks.length,'no icon twice');for(const look of looks)assert.deepEqual([look.icon,look.fits,look.lines<=(width<360?2:1)],[16,true,true],`${width}px: ${JSON.stringify(look)}`);
+ }
+ // Beside the side panel the section menu stands above the page until a table has room next to it.
+ for(const width of [901,1100,1101,1200]){
+  await tint.page.setViewportSize({width,height:844});const menu=await list.boundingBox(),content=await tint.page.locator('.contacts-panel').boundingBox();
+  assert.equal(content.y>=menu.y+menu.height,width<=1100,`${width}px: the menu stands ${width<=1100?'above':'beside'} the page`);
+  assert.deepEqual(await tint.page.locator('.content-area [data-slot=table-container]').evaluateAll(all=>all.filter(box=>box.scrollWidth>box.clientWidth+1).length),0,`${width}px: no column is cut off`);
+ }
+ await tint.page.setViewportSize({width:1440,height:900});await highlighted(list,'.settings-nav-mark','Contacts','Branding');await glides(list.getByRole('link',{name:'Branding',exact:true}));await highlighted(list,'.settings-nav-mark','Branding','Contacts');
  for(const width of [900,390]){
   await tint.page.setViewportSize({width,height:844});await highlighted(list,'.settings-nav-mark','Branding','Contacts');
   await tint.page.getByRole('button',{name:'Toggle menu',exact:true}).click();const menu=tint.page.getByRole('dialog',{name:'Workspace menu'});await menu.waitFor();await highlighted(menu.locator('aside'),'.nav-mark','Settings & integrations','Team');

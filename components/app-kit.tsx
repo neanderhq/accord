@@ -59,6 +59,12 @@ export function Shell({children,workspace=emptyWorkspace,demo=false,loading=fals
    return () => desktop.removeEventListener("change", closeOnDesktop);
  }, []);
  const closeMenu = () => setMobile(false);
+ // A press beside the open user menu closes only that menu. Noted when the press starts, because it is gone when the panel hears of it.
+ const overMenu=useRef(false);
+ useEffect(()=>{
+   if(!mobile)return;const note=()=>{overMenu.current=!!document.querySelector('.mobile-workspace-menu [data-ui="user-menu"][aria-expanded="true"]');};
+   document.addEventListener("pointerdown",note,true);return ()=>document.removeEventListener("pointerdown",note,true);
+ },[mobile]);
  const signOutSent=useRef(false),personRow=useRef<HTMLButtonElement|null>(null),[signingOut,setSigningOut]=useState(false),[signOutFailed,setSignOutFailed]=useState(false),[signOutProblem,setSignOutProblem]=useState({title:"",text:""});
  async function signOut(){
    if(signOutSent.current)return;signOutSent.current=true;setSigningOut(true);
@@ -106,7 +112,7 @@ export function Shell({children,workspace=emptyWorkspace,demo=false,loading=fals
  return <PeoplePictures value={workspace.pictures??none}><TooltipProvider delayDuration={150} disableHoverableContent><div className="app-layout" data-sidebar-collapsed={collapsed} data-sidebar-ready={preferenceReady}>{sidebar()}
  <div className="app-main"><header className="topbar"><Dialog open={mobile} onOpenChange={setMobile}>
    <DialogTrigger asChild><Button variant="ghost" size="icon" className="mobile-menu" aria-label="Toggle menu"><Menu/></Button></DialogTrigger>
-   <DialogContent variant="menu" onOpenAutoFocus={event=>{event.preventDefault();(event.currentTarget as HTMLElement).focus();}} onKeyDown={event=>{if(event.key==="Escape"&&!(event.target as Element).closest("[role=menu]"))closeMenu();}} className="mobile-workspace-menu top-0 left-0 flex h-dvh w-[min(280px,100vw)] max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-y-auto rounded-none border-0 p-0 sm:max-w-none">
+   <DialogContent variant="menu" onPointerDownOutside={event=>{if(overMenu.current)event.preventDefault();}} onOpenAutoFocus={event=>{event.preventDefault();(event.currentTarget as HTMLElement).focus();}} onKeyDown={event=>{if(event.key==="Escape"&&!(event.target as Element).closest("[role=menu]"))closeMenu();}} className="mobile-workspace-menu top-0 left-0 flex h-dvh w-[min(280px,100vw)] max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-y-auto rounded-none border-0 p-0 sm:max-w-none">
      <DialogTitle className="sr-only">Workspace menu</DialogTitle>
      <DialogDescription className="sr-only">Navigate your Neander E-Signatures workspace.</DialogDescription>
      {sidebar(true)}
