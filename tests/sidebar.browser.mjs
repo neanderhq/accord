@@ -41,7 +41,7 @@ async function hint(page,target,label,focus=false){
 }
 async function noClippedControls(page){
  const side=sidebar(page);
- for(const target of [side.locator('.settings-link'),side.getByRole('button',{name:'Sign out',exact:true})]){
+ for(const target of [side.locator('.settings-link'),side.locator('[data-ui="user-menu"]')]){
   await target.scrollIntoViewIfNeeded();
   assert.equal(await target.evaluate(node=>{const r=node.getBoundingClientRect(),p=node.closest('aside').getBoundingClientRect();return r.left>=p.left&&r.right<=p.right&&r.top>=-.5&&r.bottom<=innerHeight+.5&&r.width>=30&&r.height>=30;}),true);
  }
@@ -83,18 +83,23 @@ try{
  await page.mouse.move(...icons[0]);await page.waitForTimeout(500);for(const icon of icons)await page.mouse.move(...icon,{steps:4});await page.waitForTimeout(500);await page.mouse.move(700,450,{steps:6});
  await page.waitForFunction(()=>!document.querySelector('[data-slot="tooltip-content"]'));assert.equal(await page.evaluate(()=>{cancelAnimationFrame(window.look);return window.most;}),1);
  assert.equal(await sidebar(page).locator('.email-setup-note').count(),0);assert.match(await page.locator('.app-main .email-setup-note').innerText(),/Email delivery is off/);
- await hint(page,sidebar(page).getByRole('button',{name:'Sign out',exact:true}),'Sign out',true);
+ const row=sidebar(page).locator('[data-ui="user-menu"]'),person=await row.locator('[data-account-name]').innerText();
+ await hint(page,row,person);await hint(page,row,person,true);
+ // Collapsed, the picture opens the same menu, beside the panel.
+ await row.click();const entries=page.getByRole('menuitem');await entries.last().waitFor();assert.equal(await entries.last().innerText(),'Sign out');
+ assert.ok((await page.getByRole('menu').boundingBox()).x>=76);await page.keyboard.press('Escape');await entries.first().waitFor({state:'detached'});
+ assert.equal(await row.evaluate(node=>node===document.activeElement),true);await page.evaluate(()=>document.activeElement.blur());
  pass('every icon link has an accessible name and hover/focus tooltip; one hint shows at a time and email status stays discoverable');
 
  await toggle(page).focus();const tabNames=[];
  for(let i=0;i<6;i++){
-  await page.keyboard.press('Tab');tabNames.push(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')));
+  await page.keyboard.press('Tab');tabNames.push(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')||document.activeElement.dataset.ui));
  }
- assert.deepEqual(tabNames,['Overview','Envelopes','Team','Settings & integrations','Sign out','What to do while email is off']);
+ assert.deepEqual(tabNames,['Overview','Envelopes','Team','Settings & integrations','user-menu','What to do while email is off']);
  assert.equal(await sidebar(page).locator('.workspace-home').getAttribute('tabindex'),'-1');
  await toggle(page).focus();await page.keyboard.press('Enter');await layout(page,false);assert.equal(await toggle(page).evaluate(node=>node===document.activeElement),true);
  await page.keyboard.press('Space');await layout(page,true);assert.equal(await toggle(page).evaluate(node=>node===document.activeElement),true);
- pass('Tab skips the hidden workspace link and reaches settings/sign out; Enter and Space toggle without losing focus');
+ pass('Tab skips the hidden workspace link and reaches settings and the user menu; Enter and Space toggle without losing focus');
 
  await sidebar(page).getByRole('link',{name:'Team',exact:true}).click();await page.getByRole('heading',{name:'Team',exact:true}).waitFor();await layout(page,true);await f.stable();
  await sidebar(page).getByRole('link',{name:'Settings & integrations',exact:true}).click();await page.locator('.contacts-panel').waitFor();await layout(page,true);await f.stable();
@@ -129,6 +134,8 @@ try{
  await sidebar(page).getByRole('link',{name:/^Envelopes( \d+)?$/}).click();await f.waitReady();
  for(const width of [901,1024,1280,1440,1920]){
   await page.setViewportSize({width,height:800});await layout(page,false);await noClippedControls(page);
+  // The longest status keeps its place and does not run into the date.
+  assert.ok(await page.locator('.envelopes-card .status-stack').evaluateAll(all=>all.length&&all.every(node=>[...node.children].every(badge=>badge.scrollWidth<=badge.clientWidth+1&&badge.getBoundingClientRect().right<=node.closest('td').getBoundingClientRect().right+.5))),`the status fits its column at ${width}px`);
   await toggle(page).click();await layout(page,true);await noClippedControls(page);await toggle(page).click();await layout(page,false);
  }
  for(const height of [600,480]){
@@ -136,18 +143,22 @@ try{
   const guide=page.getByRole('link',{name:'What to do while email is off',exact:true});await guide.scrollIntoViewIfNeeded();assert.equal(await guide.isVisible(),true);
   await toggle(page).scrollIntoViewIfNeeded();await toggle(page).click();await layout(page,true);await noClippedControls(page);await toggle(page).scrollIntoViewIfNeeded();await toggle(page).click();await layout(page,false);
  }
- pass('desktop/tablet widths 901–1920px and short viewports keep settings, setup and sign out reachable without horizontal overflow');
+ pass('desktop/tablet widths 901–1920px and short viewports keep settings, setup and the user menu reachable without horizontal overflow');
 
  await toggle(page).scrollIntoViewIfNeeded();await toggle(page).click();await layout(page,true);
  for(const width of [900,768,390]){
   await page.setViewportSize({width,height:800});
   assert.equal(await sidebar(page).isVisible(),false);assert.equal(await page.locator('.app-main').evaluate(node=>node.getBoundingClientRect().left),0);
   await page.getByRole('button',{name:'Toggle menu',exact:true}).click();const menu=page.getByRole('dialog',{name:'Workspace menu'});
-  await menu.waitFor();assert.equal(await menu.evaluate(node=>node===document.activeElement),true,'the menu itself has focus, not Sign out');assert.equal(await menu.locator('aside').getAttribute('data-collapsed'),'false');assert.equal(await menu.locator('.sidebar-toggle').count(),0);
+  await menu.waitFor();assert.equal(await menu.evaluate(node=>node===document.activeElement),true,'the menu itself has focus, not an entry');assert.equal(await menu.locator('aside').getAttribute('data-collapsed'),'false');assert.equal(await menu.locator('.sidebar-toggle').count(),0);
   for(const name of ['Northstar Studio overview','Overview','Envelopes','Team','Settings & integrations'])assert.equal(await menu.getByRole('link',name==='Envelopes'?{name:/^Envelopes \d+$/}:{name,exact:true}).isVisible(),true);
   // The workspace is on top, the person below, and the product signs the panel.
   const tops=await menu.evaluate(node=>['.workspace-home','.user-block','.sidebar-product'].map(part=>node.querySelector(part).getBoundingClientRect().top));assert.deepEqual([...tops].sort((a,b)=>a-b),tops);
-  assert.equal(await menu.locator('.workspace-home').innerText(),'N\nNorthstar Studio');assert.equal(await menu.locator('.sidebar-product').innerText(),'Neander E-Signatures');assert.equal(await menu.getByRole('button',{name:'Sign out',exact:true}).isVisible(),true);
+  assert.equal(await menu.locator('.workspace-home').innerText(),'N\nNorthstar Studio');assert.equal(await menu.locator('.sidebar-product').innerText(),'Neander E-Signatures');
+  // Nothing stands beside the person, whose menu is as wide as the row and ends with Sign out.
+  assert.equal(await menu.locator('.user-block button').count(),1);const row=menu.locator('[data-ui="user-menu"]'),wide=(await row.boundingBox()).width;await row.click();const last=page.getByRole('menuitem').last();await last.waitFor();
+  assert.equal(await last.innerText(),'Sign out');assert.ok(await last.evaluate(node=>node.offsetHeight)>=(width<720?44:36));assert.ok(Math.abs(await page.getByRole('menu').evaluate(node=>node.offsetWidth)-wide)<1);
+  await page.keyboard.press('Escape');await last.waitFor({state:'detached'});assert.equal(await menu.isVisible(),true,'Escape closes the user menu first');
   assert.equal(await menu.locator('.sidebar-label').first().evaluate(node=>+getComputedStyle(node).opacity),1);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await menu.getByRole('link',{name:'Team',exact:true}).click();await menu.waitFor({state:'hidden'});await page.getByRole('heading',{name:'Team',exact:true}).waitFor();

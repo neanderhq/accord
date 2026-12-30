@@ -132,8 +132,8 @@ async function halfway(page,width){
  };
  const drawer='[data-slot="dialog-content"].envelope-drawer';await watch(drawer);await click(page.getByRole("link",{name:"Create envelope",exact:true}));await reach(drawer,"x");await page.keyboard.press("Escape");leaves(await page.evaluate(()=>window.seen),"x","drawer");await emptyPortals(page);
  if(width>900){
-  const user=page.locator("button[data-slot=dropdown-menu-trigger]").first(),menu='[data-slot="dropdown-menu-content"]';await user.focus();await watch(menu);await page.keyboard.press("Enter");await reach(menu,"opacity");await page.keyboard.press("Escape");leaves(await page.evaluate(()=>window.seen),"opacity","menu");
-  await page.waitForFunction(()=>document.activeElement?.matches("button[data-slot=dropdown-menu-trigger]"));
+  const user=page.locator("[data-ui=user-menu]").first(),menu='[data-slot="dropdown-menu-content"]';await user.focus();await watch(menu);await page.keyboard.press("Enter");await reach(menu,"opacity");await page.keyboard.press("Escape");leaves(await page.evaluate(()=>window.seen),"opacity","menu");
+  await page.waitForFunction(()=>document.activeElement?.matches("[data-ui=user-menu]"));
  }
  check(`closing halfway through opening: a drawer${width>900?" and a menu":""} turn back and leave with their exit (${width}px)`);
 }

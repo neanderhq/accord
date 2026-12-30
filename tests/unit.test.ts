@@ -422,7 +422,7 @@ test("signed-in shell keeps readable footer roles, navigation and one conditiona
  assert.match(markup,/data-ui="avatar"[^>]*>AR<\/span>/);assert.doesNotMatch(markup,/Your workspace/);
  // Without the person the row keeps its place and its menu, and names nobody.
  const nobody=render({...workspace,user:undefined});assert.match(nobody,/data-ui="user-menu"/);assert.doesNotMatch(nobody,/data-account-name|data-account-role|Your workspace/);
- assert.match(markup,/aria-label="Sign out"/);
+ assert.doesNotMatch(markup,/aria-label="Sign out"/);
  assert.match(markup,/<nav aria-label="Main navigation">.*?href="\/team"/);
  assert.match(markup,/aria-current="page"[^>]*class="settings-link active"/);
  assert.equal((markup.match(/class="email-setup-note"/g)??[]).length,1);
@@ -445,7 +445,7 @@ test("sidebar server render starts expanded with a named native toggle and label
  assert.match(markup,/data-sidebar-collapsed="false" data-sidebar-ready="false"/);
  assert.match(markup,/<button[^>]*aria-label="Collapse sidebar"[^>]*aria-expanded="true"[^>]*aria-controls="desktop-workspace-navigation"/);
  assert.equal((markup.match(/aria-label="Collapse sidebar"/g)??[]).length,1);
- for(const name of ["Overview","Envelopes 0","Team","Settings &amp; integrations","Sign out"])assert.ok(markup.includes(`aria-label="${name}"`));
+ for(const name of ["Overview","Envelopes 0","Team","Settings &amp; integrations"])assert.ok(markup.includes(`aria-label="${name}"`));
  assert.match(markup,/aria-label="Envelopes 0" aria-current="page"[^>]*href="\/envelopes"/);
  assert.match(markup,/href="\/settings\/email-jobs"/);assert.match(markup,/>Workspace content</);
 });
