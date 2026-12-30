@@ -52,6 +52,16 @@ await check("the overview uses the same drawer, keeps the scroll position and le
  const opened=context.waitForEvent("page",{timeout:10000});await link.click({modifiers:[process.platform==="darwin"?"Meta":"Control"]});const tab=await opened;await tab.waitForLoadState("domcontentloaded");assert.ok(tab.url().includes("/envelopes/"));assert.equal(await drawer.count(),0);await tab.close();
 },()=>({list:Array.from({length:19},(_,index)=>envelope(`Fixture scroll agreement ${index}`))}));
 
+await check("every number of the overview opens the list it counts",async({page,start})=>{
+ await start();const home=`${new URL(page.url()).origin}/`,cards=page.getByRole("list",{name:"Envelopes in numbers"});
+ for(const [name,count] of [["All envelopes",4],["Awaiting signature",2],["Completed",1],["Drafts",1]]){
+  await page.goto(home);await cards.getByRole("link",{name:new RegExp(`^${name}`)}).click();await page.waitForURL(/\/envelopes/);await page.getByText(`${count} envelope${count===1?"":"s"}`,{exact:true}).waitFor();
+ }
+ await page.goto(home);for(const [name,count] of [["All envelopes",4],["Awaiting signature",2],["Completed",1],["Drafts",1]])assert.equal(await cards.getByRole("link",{name:new RegExp(`^${name}`)}).locator("strong").innerText(),String(count));
+ await cards.getByRole("button",{name:"Show sender usage"}).click();const usage=page.getByRole("dialog",{name:"Sender usage"});await usage.waitFor();await page.keyboard.press("Escape");await usage.waitFor({state:"detached"});
+ for(const width of [320,768,1024,1200,1440]){await page.setViewportSize({width,height:900});assert.equal(await cards.evaluate(list=>{const all=[...list.children].map(e=>e.getBoundingClientRect()),end=list.getBoundingClientRect().right;return all.at(-1).right>end-2&&all.every(b=>b.right<=end+1);}),true,`the row ends without a hole at ${width}px`);}
+},()=>({list:[...["draft","sent","viewed","completed"].map(state=>envelope(`Fixture ${state}`,{state})),envelope("Fixture put away",{state:"sent",archived_at:"2026-12-01T00:00:00Z"})]}));
+
 await check("envelopes and new ones also open on a page of their own, which fits the window",async({page,list,start})=>{
  await start();const {origin}=new URL(page.url()),[draft,done]=list;
  for(const path of [draft.id,"new"]){

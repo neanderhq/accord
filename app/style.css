@@ -1291,7 +1291,7 @@ main.content-area .draft-editor{border:1px solid var(--border);border-radius:12p
 
 /* Shared with the other apps: setting rows, summary numbers and the filter that takes several values. */
 .app-layout { --edge: var(--shell-border); }
-:is([data-setting-rows], [data-summary])[data-panel] { border: 1px solid var(--edge); border-radius: 14px; background: var(--card); overflow: clip; }
+:is([data-setting-rows], [data-stat])[data-panel] { border: 1px solid var(--edge); border-radius: 14px; background: var(--card); overflow: clip; }
 [data-multi-select] { border-radius: 8px; }
 [data-multi-select] > svg { opacity: .5; }
 [data-setting-value] > .color-field { width: 180px; }
@@ -1303,11 +1303,26 @@ main.content-area .draft-editor{border:1px solid var(--border);border-radius:12p
 [data-setting-row] p { margin: 0; color: var(--muted-foreground); }
 [data-setting-row] p[role="alert"] { color: var(--destructive); }
 [data-setting-value] { min-width: 0; text-align: end; overflow-wrap: anywhere; }
-[data-picture-setting] { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
-[data-picture] { display: grid; place-items: center; width: 40px; height: 40px; flex: none; margin-inline-end: 4px; overflow: hidden; border-radius: 10px; background: var(--foreground); color: var(--background); font-weight: 600; }
+[data-picture-setting] { display: flex; justify-content: flex-end; }
+[data-picture] { display: grid; place-items: center; width: 40px; height: 40px; flex: none; overflow: hidden; border-radius: 10px; background: var(--foreground); color: var(--background); font-weight: 600; }
 [data-picture="photo"] { border-radius: 50%; background: none; }
 [data-picture]:has(> img) { background: #fff; box-shadow: 0 0 0 1px var(--edge); }
 [data-picture] > :is(img, [data-avatar]) { width: 100%; height: 100%; object-fit: contain; }
+/* The picture is its own button. A camera fades in over it, and a finger, which can't hover, gets a small badge instead. */
+[data-picture-button] { position: relative; display: block; flex: none; margin: 0; padding: 0; border: 0; border-radius: 10px; background: none; cursor: pointer; }
+[data-picture-button="photo"] { border-radius: 50%; }
+[data-picture-button]::after { content: ""; position: absolute; inset: -2px; }
+[data-picture-button] > [data-picture] { position: relative; }
+[data-picture-layer] { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(0 0 0 / 58%); color: #fff; opacity: 0; transition: opacity 150ms ease-out; }
+[data-picture-layer] > svg { width: 16px; height: 16px; stroke-width: 2; }
+:is([data-picture-button]:focus-visible, [data-picture-button][data-state="open"], [data-picture-button][aria-expanded="true"], [data-picture-button][data-busy]) [data-picture-layer] { opacity: 1; }
+@media (hover: hover) { [data-picture-button]:hover [data-picture-layer] { opacity: 1; } }
+[data-picture-badge] { position: absolute; right: -4px; bottom: -4px; display: none; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--card); color: var(--foreground); box-shadow: 0 0 0 1px var(--edge), 0 1px 2px rgb(0 0 0 / 12%); }
+[data-picture-badge] > svg { width: 12px; height: 12px; }
+@media (hover: none) { [data-picture-button]:not([data-busy]) > [data-picture-badge] { display: grid; } }
+[data-picture-wait] { animation: picture-wait 1s linear infinite; }
+@keyframes picture-wait { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { [data-picture-layer] { transition: none; } [data-picture-wait] { animation-duration: 3s; } }
 [data-setting-row="wide"] { grid-template: auto / minmax(0, 1fr); row-gap: 12px; }
 [data-setting-row="wide"] > [data-setting-value] { text-align: start; }
 /* The text and its field share one size, and the tick takes the pencil's place. The cross stands in the margin of the row, so nothing moves. */
@@ -1331,7 +1346,6 @@ body [data-inline-field] > textarea, body [data-inline-field] > textarea:focus {
   [data-setting-row=""] > [data-setting-value] { font-size: 16px; line-height: 24px; text-align: start; }
   [data-setting-row=""] > [data-setting-value] > button { font-size: 14px; }
   [data-picture-setting] { justify-content: flex-start; }
-  [data-setting-row] [data-picture-setting] > button { font-size: 14px; }
   [data-inline-text] { --buttons: 92px; gap: 0; justify-content: flex-start; }
   [data-inline-text] > button { width: 44px; height: 44px; margin-block: -10px; }
   [data-inline-text] > button + button { margin-inline: 0; }
@@ -1352,36 +1366,33 @@ body [data-inline-field] > textarea, body [data-inline-field] > textarea:focus {
   [data-setting-foot] > button { flex: 1; }
 }
 
-/* Numbers in equal columns. Each cell draws its upper and left line, and the outer ones fall outside the panel. summary-numbers.tsx */
-[data-summary] { container-type: inline-size; overflow: clip; }
-[data-summary]:not([data-panel]) { border-top: 1px solid var(--edge); }
-[data-summary] > dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: -1px 0 0 -1px; }
-[data-summary] > dl > div { min-width: 0; padding: 16px 24px; border: solid var(--edge); border-width: 1px 0 0 1px; }
-[data-summary] dt { font-size: 12px; line-height: 16px; color: var(--muted-foreground); }
-[data-summary] dd { margin: 2px 0 0; font-size: 20px; line-height: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
-[data-summary] dd > small { font-size: 12px; font-weight: 400; color: var(--muted-foreground); }
-[data-summary] dd[data-tone="quiet"] { color: var(--muted-foreground); }
-[data-summary] dd[data-tone="warning"] { color: #996106; }
-.dark [data-summary] dd[data-tone="warning"] { color: #e2ad60; }
-[data-summary] dd[data-tone="critical"] { color: var(--destructive); }
-[data-summary] > dl[data-count="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-[data-summary] > dl[data-count="5"] > :last-child { grid-column: span 2; }
-@container (max-width: 479px) { [data-summary] > dl > div { padding-inline: 16px 8px; } }
-@container (min-width: 480px) { [data-summary] > dl[data-count="6"] { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@container (min-width: 704px) {
-  [data-summary] > dl[data-count="4"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  [data-summary] > dl[data-count="5"] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-  [data-summary] > dl[data-count="5"] > :last-child { grid-column: auto; }
-}
-@container (min-width: 832px) { [data-summary] > dl[data-count="6"] { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
-/* The whole column opens what is behind its number. */
-[data-summary] dl > div:has(dd > button) { position: relative; transition: background-color 200ms; }
-[data-summary] dl > div:has(dd > button:hover) { background: color-mix(in srgb, var(--muted) 50%, var(--card)); }
-[data-summary] dd > button { float: right; display: grid; place-items: center; width: 28px; height: 28px; margin-inline-end: -8px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); cursor: pointer; }
-[data-summary] dd > button::after { content: ""; position: absolute; inset: 0; }
-[data-summary] dd > button:focus-visible { outline: 0; }
-[data-summary] dd > button:focus-visible::after { outline: 2px solid var(--focus-soft, rgb(37 99 235 / 45%)); outline-offset: -3px; }
-[data-summary] dd > button > svg { width: 16px; height: 16px; }
+/* Key numbers of a dashboard: a card each, with its icon. See stat-cards.tsx. The row never leaves a hole. */
+[data-stats] { container-type: inline-size; }
+[data-stats] > ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
+[data-stats] > ul > li { display: grid; min-width: 0; }
+[data-stats] > ul:is([data-count="3"], [data-count="5"]) > :last-child { grid-column: span 2; }
+[data-panel][data-stat] { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 16px; color: inherit; text-decoration: none; transition: background-color 200ms; }
+[data-stat-head] { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; font-size: 14px; line-height: 20px; color: var(--muted-foreground); }
+[data-stat-head] > svg { width: 32px; height: 32px; flex: none; }
+[data-stat-head] > [data-widget-icon][data-tile] { padding: 8px; }
+/* When a longer name wraps, the numbers still stand on one line. */
+[data-stat] > strong { display: flex; align-items: center; justify-content: space-between; margin-top: auto; font-size: 24px; line-height: 28px; font-weight: 600; letter-spacing: -.025em; font-variant-numeric: tabular-nums; }
+[data-stat] > small { font-size: 13px; line-height: 18px; color: var(--muted-foreground); }
+[data-stat] > strong > button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); cursor: pointer; }
+[data-stat] > strong > button::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+[data-stat] > strong > button > svg { width: 16px; height: 16px; }
+[data-stat]:is(a:focus-visible, :has(> strong > button:focus-visible)) { outline: 2px solid var(--focus-soft, rgb(37 99 235 / 45%)); outline-offset: 2px; }
+[data-stat] > strong > button:focus-visible { outline: 0; }
+@media (hover: hover) { [data-stat]:is(a, :has(> strong > button)):hover { background: color-mix(in srgb, var(--muted) 50%, var(--card)); } }
+@container (min-width: 560px) { [data-stats] > ul[data-count="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); } [data-stats] > ul[data-count="3"] > :last-child { grid-column: auto; } }
+@container (min-width: 560px) and (max-width: 859.98px) { [data-stats] > ul[data-count="5"] { grid-template-columns: repeat(6, minmax(0, 1fr)); } [data-stats] > ul[data-count="5"] > li { grid-column: span 2; } [data-stats] > ul[data-count="5"] > li:nth-child(n + 4) { grid-column: span 3; } }
+@container (min-width: 720px) { [data-stats] > ul[data-count="4"] { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@container (min-width: 860px) { [data-stats] > ul[data-count="5"] { grid-template-columns: repeat(5, minmax(0, 1fr)); } [data-stats] > ul[data-count="5"] > :last-child { grid-column: auto; } }
+[data-stat] { --ui-blue: #2563eb; --ui-teal: #0f766e; --ui-violet: #7c3aed; --ui-amber: #92400e; }
+.dark [data-stat] { --ui-blue: #93c5fd; --ui-teal: #5eead4; --ui-violet: #c4b5fd; --ui-amber: #fcd34d; }
+[data-widget-icon][data-tile] { border-radius: 8px; background: color-mix(in srgb, currentColor 10%, transparent); }
+[data-widget-icon="work"] { color: var(--ui-blue); } [data-widget-icon="attention"] { color: var(--ui-amber); }
+[data-widget-icon="status"] { color: var(--ui-violet); } :is([data-widget-icon="time"], [data-widget-icon="complete"]) { color: var(--ui-teal); }
 
 /* A dropdown that takes several values. multi-select.tsx */
 [data-multi-select] { display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; height: 36px; padding: 0 12px; border: 1px solid var(--input); background: var(--card); color: var(--foreground); font-size: 14px; line-height: 20px; white-space: nowrap; cursor: pointer; }

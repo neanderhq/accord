@@ -46,7 +46,9 @@ export function SlideMark({className}:{className:string}){
   const changes=new MutationObserver(place),size=new ResizeObserver(follow);
   changes.observe(track,{subtree:true,childList:true,attributeFilter:["aria-current","aria-selected","aria-pressed"]});
   size.observe(track);
-  return()=>{cancelAnimationFrame(frame);changes.disconnect();size.disconnect();delete track.dataset.slideReady;};
+  // A font that arrives late widens the items while the track keeps its size.
+  document.fonts?.addEventListener("loadingdone",follow);
+  return()=>{cancelAnimationFrame(frame);document.fonts?.removeEventListener("loadingdone",follow);changes.disconnect();size.disconnect();delete track.dataset.slideReady;};
  },[]);
  return <span ref={ref} hidden aria-hidden="true" data-slide-mark="" className={className}/>;
 }
