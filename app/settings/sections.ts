@@ -11,7 +11,7 @@ export function settingsHref(section:SettingsSectionId){return `/settings/${sect
 export function canAccessSettingsSection(section:SettingsSectionId,role:string){
  return ["admin","sender","read-only"].includes(role)&&(!settingsSections.find(item=>item.id===section)!.adminOnly||role==="admin");
 }
-export type BrandingSettings={brandName:string;brandColor:string;logo:string|null;retentionDays:number};
-// Each page sends only its own settings. The others stay as they are.
-export function brandingSettingsPayload({brandName,brandColor,logo,retentionDays}:BrandingSettings){return {brandName,brandColor,logo,retentionDays};}
+export type BrandingSettings={brandName:string;brandColor:string;retentionDays:number};
+// Each page sends only its own settings. The others stay as they are. The logo is saved on its own, at once.
+export function brandingSettingsPayload({brandName,brandColor,retentionDays}:BrandingSettings){return {brandName,brandColor,retentionDays};}
 export function webhookSettingsPayload(webhook:{url:string;secret:string}){return {webhookUrl:webhook.url||null,...(webhook.secret?{webhookSecret:webhook.secret}:{})};}

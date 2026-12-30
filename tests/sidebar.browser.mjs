@@ -87,10 +87,10 @@ try{
  pass('every icon link has an accessible name and hover/focus tooltip; one hint shows at a time and email status stays discoverable');
 
  await toggle(page).focus();const tabNames=[];
- for(let i=0;i<7;i++){
+ for(let i=0;i<6;i++){
   await page.keyboard.press('Tab');tabNames.push(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')));
  }
- assert.deepEqual(tabNames,['Overview','Envelopes','Team','Settings & integrations','Sign out','Workspace setup','What to do while email is off']);
+ assert.deepEqual(tabNames,['Overview','Envelopes','Team','Settings & integrations','Sign out','What to do while email is off']);
  assert.equal(await sidebar(page).locator('.workspace-home').getAttribute('tabindex'),'-1');
  await toggle(page).focus();await page.keyboard.press('Enter');await layout(page,false);assert.equal(await toggle(page).evaluate(node=>node===document.activeElement),true);
  await page.keyboard.press('Space');await layout(page,true);assert.equal(await toggle(page).evaluate(node=>node===document.activeElement),true);

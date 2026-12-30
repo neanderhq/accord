@@ -33,6 +33,11 @@ import { GET as signerRoute } from "../app/api/sign/[token]/route";
 import { GET as publicSigningRoute } from "../app/api/public-signing/[action]/[token]/route";
 import { POST as recipientAction } from "../app/api/sign/[token]/[action]/route";
 import { POST as publicSigningAction } from "../app/api/public-signing/[action]/[token]/route";
+import { GET as logoRoute } from "../app/api/logo/[id]/route";
+import { GET as pictureRoute } from "../app/api/pictures/[id]/route";
+import { GET as profileRoute,PATCH as saveProfile } from "../app/api/profile/route";
+import { DELETE as removePicture,PUT as savePicture } from "../app/api/profile/picture/route";
+import { POST as passwordChanged } from "../app/api/auth/managed/password/route";
 import { GET as completionRoute } from "../app/api/complete/[token]/route";
 import { signingPdfFixture, assertPdfMatchesScreen, pdfTextItems } from "./helpers/signing-pdf";
 
@@ -2598,7 +2603,12 @@ test("a new workspace starts from its own name, and each settings page changes o
  await denied(f.saveSettings(p,{webhookUrl:"https://hooks.example.com/accord"}),"WEBHOOK_SECRET");await f.saveSettings(p,{webhookUrl:"https://hooks.example.com/accord",webhookSecret:randomBytes(24).toString("hex")});assert.equal((await f.settings(p)).brand_name,name);
  await f.saveSettings(p,{brandName:"Fictional brand",brandColor:"#123456",logo:null,retentionDays:90});const now=await f.settings(p);assert.deepEqual([now.brand_name,now.retention_days,now.webhook_url,now.webhook_configured],["Fictional brand",90,"https://hooks.example.com/accord",true]);
  // Everybody in the workspace sees the brand in the menu.
- const logo="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQMgkDAAD4AJ3MaiF4AAAAAElFTkSuQmCC",company=async()=>{const {name,logo}=(await workflow.workspace(p)).company;return [name,logo];};assert.deepEqual(await company(),["Fictional brand",null]);await f.saveSettings(p,{logo});assert.deepEqual(await company(),["Fictional brand",logo]);await getPool().query("DELETE FROM company_settings WHERE company_id=$1",[p.companyId]);assert.deepEqual(await company(),[name,null]);await f.saveSettings(p,{brandName:"Fictional brand"});
+ const logo="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQMgkDAAD4AJ3MaiF4AAAAAElFTkSuQmCC",company=async()=>{const {name,logo}=(await workflow.workspace(p)).company;return [name,logo];};assert.deepEqual(await company(),["Fictional brand",null]);await f.saveSettings(p,{logo});const [,address]=await company();
+ // The logo has a public address of its own, for emails and pages without a sign-in. It changes with the picture and not with the company.
+ assert.match(address!,/^\/api\/logo\/[0-9a-f-]{36}\?v=[0-9a-f]{12}$/);assert.equal(address!.includes(p.companyId),false);assert.equal((await f.settings(p)).logo,address);
+ const read=async(from:string)=>logoRoute(new Request(origin+from),{params:Promise.resolve({id:from.split("/").at(-1)!.split("?")[0]})}),shown=await read(address!);assert.equal(shown.status,200);assert.equal(shown.headers.get("content-type"),"image/png");assert.equal(shown.headers.get("x-content-type-options"),"nosniff");assert.equal(Buffer.from(await shown.arrayBuffer()).toString("base64"),logo.split(",")[1]);
+ for(const other of [`/api/logo/${p.companyId}`,"/api/logo/x"])assert.equal((await read(other)).status,404);
+ await f.saveSettings(p,{logo:null});assert.equal((await read(address!)).status,404);assert.deepEqual(await company(),["Fictional brand",null]);await f.saveSettings(p,{logo});await getPool().query("DELETE FROM company_settings WHERE company_id=$1",[p.companyId]);assert.deepEqual(await company(),[name,null]);await f.saveSettings(p,{brandName:"Fictional brand"});
 });
 test("the delivery log names the person and the envelope, for administrators only",async()=>{
  const {e,rs}=await sent("parallel"),mail=(await f.deliveryLog(admin())).mail.filter(one=>one.envelope_id===e.id);assert.deepEqual(mail.map(one=>[one.title,one.name,one.email]).sort(),rs.map(r=>[e.title,r.name,r.email]).sort());for(const one of mail)assert.equal("payload" in one,false);
@@ -2608,4 +2618,46 @@ test("the CSV export and the list agree on what a day is",async()=>{
  const {statusExport}=await import("../server/export"),{id,title}=(await makeDraft("parallel")).e,name=`${title} ${randomUUID()}`;await getPool().query("ALTER TABLE envelopes DISABLE TRIGGER USER");try{await getPool().query("UPDATE envelopes SET created_at='2026-03-10T20:00:00Z',title=$2 WHERE id=$1",[id,name]);}finally{await getPool().query("ALTER TABLE envelopes ENABLE TRIGGER USER");}
  const has=async(day:string,timeZone?:string)=>(await statusExport(sender(),{from:day,to:day,...(timeZone?{timeZone}:{})})).includes(name);
  assert.deepEqual([await has("2026-03-10"),await has("2026-03-11","Asia/Kolkata"),await has("2026-03-10","Asia/Kolkata"),await has("2026-03-10","Not/AZone")],[true,true,false,true]);
+});
+/** A JPEG frame header of this size: enough for the check, which never decodes a picture. */
+const jpeg=(width:number,height:number,length=200)=>{const head=Buffer.from([0xff,0xd8,0xff,0xc0,0,11,8,height>>8,height&255,width>>8,width&255,1,1,0x11,0]);return Buffer.concat([head,Buffer.alloc(length),Buffer.from([0xff,0xd9])]);};
+test("a person changes their own name and picture, and only colleagues see the picture",async()=>{
+ const me=users["a:other-sender"],[mine,colleague,stranger]=await Promise.all([me,admin(),users["b:sender"]].map(signIn));
+ const ask=(route:(req:Request)=>Promise<Response>,method:string,cookie:string,body?:BodyInit,from=origin)=>route(new Request(origin+"/api/profile",{method,headers:{cookie,origin:from},...(body?{body}:{})}));
+ const name=(value:unknown,cookie=mine,from?:string)=>ask(saveProfile,"PATCH",cookie,JSON.stringify(value),from);
+ for(const wrong of [{name:" "},{name:"x".repeat(101)},{name:"Two\nlines"},{role:"admin"},{emails:{all:false}}])assert.equal((await name(wrong)).status,400,JSON.stringify(wrong));
+ assert.equal((await name({name:"Nobody"},"")).status,401);assert.equal((await name({name:"Nobody"},mine,"https://elsewhere.example")).status,403);
+ assert.equal((await name({name:"  Renamed person "})).status,200);const view=async(p:Principal)=>workflow.workspace(p);assert.equal((await view(me)).user.name,"Renamed person");
+ const trail=(await getPool().query("SELECT data FROM audit_events WHERE company_id=$1 AND actor=$2 AND event='account_name_changed'",[me.companyId,me.userId])).rows;assert.deepEqual(trail,[{data:{from:"Synthetic other-sender",to:"Renamed person"}}]);
+ // The picture is a small JPEG, one per person.
+ const put=(bytes:Buffer,cookie=mine)=>ask(savePicture,"PUT",cookie,new Uint8Array(bytes));
+ for(const [wrong,status] of [[Buffer.from("<svg/>"),400],[jpeg(700,100),400],[jpeg(0,10),400],[jpeg(10,10,140*1024),413]] as const)assert.equal((await put(wrong)).status,status);
+ assert.deepEqual((await Promise.all([1,2,3].map(()=>put(jpeg(300,300))))).map(answer=>answer.status),[200,200,200]);const address=(await view(users["a:admin"])).pictures[me.userId];assert.match(address,/^\/api\/pictures\/[0-9a-f-]{36}\?v=\d+$/);
+ assert.equal((await view(users["b:sender"])).pictures[me.userId],undefined);
+ const read=(cookie:string)=>pictureRoute(new Request(origin+address,{headers:{cookie}}),{params:Promise.resolve({id:address.split("/").at(-1)!.split("?")[0]})});
+ const shown=await read(colleague);assert.equal(shown.status,200);assert.equal(shown.headers.get("content-type"),"image/jpeg");assert.match(shown.headers.get("cache-control")!,/^private/);assert.deepEqual(Buffer.from(await shown.arrayBuffer()),jpeg(300,300));
+ assert.equal((await read(stranger)).status,404);assert.equal((await read("")).status,401);
+ assert.equal((await ask(removePicture,"DELETE",mine)).status,200);assert.equal((await read(colleague)).status,404);assert.deepEqual((await view(me)).pictures[me.userId],undefined);
+ assert.equal((await name({name:"Synthetic other-sender"})).status,200);
+});
+test("a person chooses which emails about their envelopes they get",async()=>{
+ const me=sender(),{e}=await sent("parallel"),cookie=await signIn(me),emails=async()=>(await (await profileRoute(new Request(origin+"/api/profile",{headers:{cookie}}))).json()).emails,choose=(emails:unknown)=>saveProfile(new Request(origin+"/api/profile",{method:"PATCH",headers:{cookie,origin},body:JSON.stringify({emails})}));
+ const queued=async(event:string)=>{const id=randomUUID();await transaction(c=>automation.queueStatus(c,e,event,id));return (await getPool().query("SELECT 1 FROM delivery_jobs WHERE event_key=$1",[`notify:${id}`])).rowCount;};
+ assert.deepEqual(await emails(),{signed:true,finished:true});assert.deepEqual([await queued("signed"),await queued("declined")],[1,1]);
+ assert.equal((await choose({signed:false})).status,200);assert.deepEqual(await emails(),{signed:false,finished:true});assert.deepEqual([await queued("signed"),await queued("expired")],[0,1]);
+ assert.equal((await choose({signed:true,finished:false})).status,200);assert.deepEqual([await queued("signed"),await queued("declined"),await queued("expired")],[1,0,0]);
+ assert.equal((await choose({finished:true})).status,200);assert.deepEqual(await emails(),{signed:true,finished:true});
+});
+test("a new password signs the person out on every device, and nobody else",async()=>{
+ const me=users["a:other-sender"],[one,two,other]=[await signIn(me),await signIn(me),await signIn(admin())],open=async(cookie:string)=>(await workspaceRoute(new Request(origin+"/api/workspace",{headers:{cookie}}))).status;
+ const tell=(idToken:string,from=origin)=>passwordChanged(new Request(origin+"/api/auth/managed/password",{method:"POST",headers:{origin:from},body:JSON.stringify({idToken})}));
+ assert.equal((await tell("not a token")).status,401);const proof=await nativeToken(process.env,me.email,password);assert.equal((await tell(proof,"https://elsewhere.example")).status,403);assert.deepEqual([await open(one),await open(two)],[200,200]);
+ assert.equal((await tell(proof)).status,200);assert.deepEqual([await open(one),await open(two),await open(other)],[401,401,200]);
+ assert.equal(await open(await signIn(me)),200);
+});
+test("an invitation says whose workspace it is, on its page and in its email",async()=>{
+ const p=admin(),email=`company.${randomUUID()}@qa.test`,invited=await f.inviteStaff(p,{email,role:"sender"}) as {id:string;path?:string},{url}=await f.invitationLink(p,invited.id),token=url.split("/invite/")[1],{name}=(await workflow.workspace(p)).company;
+ assert.deepEqual(await f.checkInvitation({token}),{open:true,company:{name,logo:null}});
+ const job=(await getPool().query("SELECT payload FROM delivery_jobs WHERE event_key=$1",[`invite:${invited.id}`])).rows[0];assert.ok(automation.unseal<{text:string}>(job.payload).text.startsWith(`Synthetic admin invites you to the workspace of ${name}`));
+ await f.cancelInvitation(p,invited.id);await denied(f.checkInvitation({token}),"INVITE_CANCELLED");
 });
