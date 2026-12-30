@@ -1,6 +1,8 @@
 "use client";
 import { useEffect,useRef,useState } from "react";
 import { initialsOf,typable,type Mark,type Marks,type Point } from "@/lib/signing";
+import { readSignatureImage } from "@/lib/read-signature-image";
+import { SIGNATURE_IMAGE_HELP } from "@/lib/signature-image";
 import { AnswerInk } from "./answer-ink";
 import { Button } from "./ui/button";
 import { Dialog,DialogContent,DialogDescription,DialogFooter,DialogHeader,DialogTitle } from "./ui/dialog";
@@ -44,12 +46,22 @@ const Sample=({type,text}:{type:"signature"|"initials";text:string})=><span clas
 /** Asks for the kind of field that was pressed. The answer is then used in every field of that kind. */
 export function SignatureDialog({kind,name,marks,filled,onUse,onEmpty,onClose}:{kind:"signature"|"initials";name:string;marks:Marks;filled:boolean;onUse:(marks:Marks)=>void;onEmpty:()=>void;onClose:()=>void}){
  const usable=typable(name)?name:"",signature=kind==="signature",made=typed(marks.signature);
- const [mode,setMode]=useState(drawn(marks[kind])||!marks[kind]&&(drawn(marks.signature)||drawn(marks.initials))?"draw":"type");
+ const [mode,setMode]=useState(marks[kind]&&"image" in marks[kind]?"upload":drawn(marks[kind])||!marks[kind]&&(drawn(marks.signature)||drawn(marks.initials))?"draw":"type");
  const [text,setText]=useState(made?.name??made?.text??usable),[letters,setLetters]=useState(typed(marks.initials)?.text??initialsOf(text));
  const [shows,setShows]=useState(made?.name&&made.text!==made.name?"initials":"name");
  const [strokes,setStrokes]=useState<Strokes>(drawn(marks[kind])??[]),[problem,setProblem]=useState("");
+ const [image,setImage]=useState(()=>{const mark=marks[kind];return mark&&"image" in mark?mark.image:"";}),[loading,setLoading]=useState(false);
+ const upload=useRef<HTMLInputElement>(null),generation=useRef(0);
+ useEffect(()=>()=>{generation.current++;},[]);
+ async function choose(file:File){
+  const current=++generation.current;setProblem("");setImage("");setLoading(true);
+  try{const next=await readSignatureImage(file);if(current===generation.current)setImage(next);}
+  catch(error){if(current===generation.current)setProblem((error as Error).message);}
+  finally{if(current===generation.current)setLoading(false);}
+ }
  const input=useRef<HTMLInputElement>(null),value=signature?text:letters,what=signature?"signature":"initials";
  function use(){
+  if(mode==="upload"){if(loading)return;if(!image)return setProblem(`Choose a picture of your ${what} first.`);return onUse({...marks,[kind]:{image}}); }
   if(mode==="draw"){
    const message=drawingProblem(strokes,what);if(message)return setProblem(message);
    return onUse({...marks,[kind]:{strokes}});
@@ -58,7 +70,7 @@ export function SignatureDialog({kind,name,marks,filled,onUse,onEmpty,onClose}:{
   if(message){setProblem(message);return input.current?.focus();}
   if(!signature)return onUse({...marks,initials:{text:letters.trim()}});
   // The initials follow the name, so an initials field needs no second question.
-  onUse({signature:{text:shows==="initials"?letters:text.trim(),name:text.trim()},initials:drawn(marks.initials)?marks.initials:{text:letters}});
+  onUse({signature:{text:shows==="initials"?letters:text.trim(),name:text.trim()},initials:marks.initials&&!("text" in marks.initials)?marks.initials:{text:letters}});
  }
  const change=(next:string)=>{setProblem("");if(signature){setText(next);setLetters(initialsOf(next));}else setLetters(next);};
  // Letters that can’t be written are named while typing, not only at the end.
@@ -68,8 +80,8 @@ export function SignatureDialog({kind,name,marks,filled,onUse,onEmpty,onClose}:{
   if(field&&(matchMedia("(pointer:fine)").matches||!field.value)){event.preventDefault();field.focus();}}}>
   <DialogHeader><DialogTitle>{signature?"Your signature":"Your initials"}</DialogTitle><DialogDescription>{signature?"Make it once. It is used wherever you sign.":"Make them once. They are used wherever they are needed."}</DialogDescription></DialogHeader>
   <form className="grid gap-5" noValidate onSubmit={event=>{event.preventDefault();use();}}>
-   <Tabs value={mode} onValueChange={value=>{setMode(value);setProblem("");}} className="gap-5">
-    <TabsList className="grid w-full grid-cols-2 group-data-[orientation=horizontal]/tabs:h-12"><TabsTrigger value="type">Type</TabsTrigger><TabsTrigger value="draw">Draw</TabsTrigger></TabsList>
+   <Tabs value={mode} onValueChange={value=>{generation.current++;setLoading(false);setMode(value);setProblem("");}} className="gap-5">
+    <TabsList className="grid w-full grid-cols-3 group-data-[orientation=horizontal]/tabs:h-12"><TabsTrigger value="type">Type</TabsTrigger><TabsTrigger value="draw">Draw</TabsTrigger><TabsTrigger value="upload">Upload</TabsTrigger></TabsList>
     <TabsContent value="type" className="grid gap-5">
      <div className="grid gap-2"><Label htmlFor="signature-text">{signature?"Full name":"Initials"}</Label><Input ref={input} id="signature-text" className="h-11" autoComplete="off" maxLength={signature?100:10} value={value} aria-invalid={!!said||undefined} aria-describedby={said?"signature-problem":undefined} onFocus={event=>event.target.select()} onChange={event=>change(event.target.value)}/>{message}</div>
      {signature?<div className="grid gap-2"><p id="signature-shows" className="text-sm font-medium">Show in the document</p>
@@ -77,8 +89,15 @@ export function SignatureDialog({kind,name,marks,filled,onUse,onEmpty,onClose}:{
      :<Sample type="initials" text={letters}/>}
     </TabsContent>
     <TabsContent value="draw" className="grid gap-2"><DrawingPad label={`Draw your ${what} here`} strokes={strokes} onChange={value=>{setProblem("");setStrokes(value);}}/>{message}</TabsContent>
+    <TabsContent value="upload" className="grid gap-3">
+     <p id="signature-upload-help" className="text-sm text-foreground">{SIGNATURE_IMAGE_HELP}</p>
+     <input ref={upload} type="file" className="upload-input" tabIndex={-1} aria-label={`Upload your ${what}`} accept="image/png,image/jpeg" aria-invalid={!!said||undefined} aria-describedby={said?"signature-upload-help signature-problem":"signature-upload-help"} onChange={event=>{const file=event.target.files?.[0];event.target.value="";if(file)void choose(file);}}/>
+     <Button type="button" variant="outline" className="min-h-11" aria-describedby="signature-upload-help" onClick={()=>upload.current?.click()}>{image?"Choose another file":"Choose a file"}</Button>
+     {loading?<p role="status" className="text-sm">Preparing preview…</p>:image?<div role="img" aria-label={`${what} preview`} className="signature-sample" data-paper=""><AnswerInk type={kind} value={image} box={{width:220,height:44}}/></div>:<p className="text-sm text-foreground">No picture selected.</p>}
+     {message}
+    </TabsContent>
    </Tabs>
-   <DialogFooter className="max-[400px]:[&>button]:w-full">{filled&&<Button type="button" variant="ghost" className="sm:mr-auto sm:-ml-4 min-h-11" onClick={onEmpty}>Remove from this field</Button>}<Button type="button" variant="outline" className="min-h-11" onClick={onClose}>Cancel</Button><Button type="submit" className="min-h-11">{signature?"Use this signature":"Use these initials"}</Button></DialogFooter>
+   <DialogFooter className="max-[400px]:[&>button]:w-full">{filled&&<Button type="button" variant="ghost" className="sm:mr-auto sm:-ml-4 min-h-11" onClick={onEmpty}>Remove from this field</Button>}<Button type="button" variant="outline" className="min-h-11" onClick={onClose}>Cancel</Button><Button type="submit" disabled={mode==="upload"&&loading} className="min-h-11">{signature?"Use this signature":"Use these initials"}</Button></DialogFooter>
   </form>
  </DialogContent></Dialog>;
 }

@@ -1,10 +1,11 @@
+import { isSignatureImage,parseSignatureImage } from "./signature-image";
 import { DRAW_PREFIX,isDrawing } from "./drawing";
 import { displayedBox,SIDE,tooLong,type Box } from "./field-text";
 import { bySender,TYPABLE,type Field,type Geometry } from "./model";
 import { placeOnPage } from "./page-place";
 export type Point=[number,number];
-/** A signature or initials the signer made once: typed text with the full name it comes from, or strokes in points of the drawing pad, from its lower left. */
-export type Mark={text:string;name?:string}|{strokes:Point[][]};
+/** A signature or initials the signer made once: typed text with the full name it comes from, strokes in points of the drawing pad from its lower left, or a normalized raster. */
+export type Mark={text:string;name?:string}|{strokes:Point[][]}|{image:string};
 export type Marks={signature?:Mark;initials?:Mark};
 export type Answers=Record<string,string|boolean>;
 type SigningDocument={id:string;name:string;geometry:Geometry[]};
@@ -24,6 +25,9 @@ export function inReadingOrder(fields:Field[],documents:SigningDocument[]):Field
 /** Why an answer can’t be used, or null. An empty answer is not a mistake yet. */
 export function answerProblem(field:Field,value:string|boolean|undefined,rotation=0):string|null{
  if(typeof value!=="string"||!value||isDrawing(value))return null;
+ if((field.type==="signature"||field.type==="initials")&&isSignatureImage(value)){
+  try{parseSignatureImage(value);return null;}catch{return "This signature picture couldn’t be read. Upload it again.";}
+ }
  if(!typable(value))return "Use Western European characters. Letters with accents are fine.";
  return field.type==="text"?tooLong(value,displayedBox(field,rotation)):null;
 }
@@ -49,4 +53,4 @@ export function drawingFor(strokes:Point[][],box:Box):string{
  const kept=strokes.map(stroke=>stroke.filter((_,index)=>index%step===0||index===stroke.length-1)).filter(stroke=>stroke.length>1);
  return DRAW_PREFIX+JSON.stringify(kept.map(stroke=>stroke.map(([x,y])=>[round((SIDE+(x-left)*scale)/box.width),round((rest+(y-low)*scale)/box.height)])));
 }
-export const answerFrom=(mark:Mark,field:Field,rotation=0)=>"text" in mark?mark.text:drawingFor(mark.strokes,displayedBox(field,rotation));
+export const answerFrom=(mark:Mark,field:Field,rotation=0)=>"text" in mark?mark.text:"image" in mark?mark.image:drawingFor(mark.strokes,displayedBox(field,rotation));

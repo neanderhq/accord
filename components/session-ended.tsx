@@ -7,7 +7,6 @@ import { SecretInput } from "./secret-input";
 import { Label } from "./ui/label";
 import { useWorkspace } from "./workspace-context";
 import { api } from "@/lib/client-api";
-import { withLoginTimeout } from "@/lib/login-feedback";
 import { managedSignInError,staffProof } from "@/lib/managed-auth-client";
 
 /** Opens over the page when a session ends. The page and everything typed on it stay until the same person signs in again. */
@@ -19,7 +18,7 @@ export function SessionEnded(){
   try{
    const proof=await staffProof(email,password,false);
    if(!proof.idToken){setError("Confirm your email address first. We sent you a new message with a link.");return;}
-   await withLoginTimeout(signal=>api("/api/auth/managed",{method:"POST",signal,body:JSON.stringify({idToken:proof.idToken})}));
+   await api("/api/auth/managed",{method:"POST",body:JSON.stringify({idToken:proof.idToken})});
    await resume();
   }catch(problem){setError(managedSignInError(problem));}
   finally{setPassword("");setBusy(false);}

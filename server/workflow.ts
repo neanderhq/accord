@@ -459,7 +459,7 @@ export async function signingView(a:Access) {return signing(a,async(c,e,r)=>{
   return {branding:source,id:e.id,title:e.title,sender,note:e.note,state:e.state,now,expiresAt:e.expires_at,recipient:{id:r.id,name:r.name,email:r.email,consented:!!r.consent_at},fields:e.fields.filter(f=>f.recipientId===r.id||bySender(f)),documents:(await c.query("SELECT id,name,geometry FROM documents WHERE envelope_id=$1 ORDER BY "+documentOrder,[e.id])).rows};
 });}
 export async function consent(a:Access,statement?:unknown) {return signing(a,async(c,e,r)=>{
-  if(!r.consent_at) {await c.query("UPDATE recipients SET consent_at=clock_timestamp() WHERE id=$1",[r.id]);await audit(c,e,{...a,userId:`recipient:${r.id}`},"consent",{textVersion:"electronic-consent-v1",text:CONSENT_TEXT,textSha256:hash(CONSENT_TEXT),typedSignature:true,...(statement===CONSENT_STATEMENT?{statement:CONSENT_STATEMENT}:{})});}return {consented:true};
+  if(!r.consent_at) {await c.query("UPDATE recipients SET consent_at=clock_timestamp() WHERE id=$1",[r.id]);await audit(c,e,{...a,userId:`recipient:${r.id}`},"consent",{textVersion:"electronic-consent-v2",text:CONSENT_TEXT,textSha256:hash(CONSENT_TEXT),typedSignature:true,...(statement===CONSENT_STATEMENT?{statement:CONSENT_STATEMENT}:{})});}return {consented:true};
 });}
 export async function signingDocument(a:Access,documentId:string) {return signing(a,async(c,e,r)=>{
   const d=(await c.query("SELECT id,name,signing AS bytes,sha256 FROM documents WHERE id=$1 AND envelope_id=$2",[id(documentId),e.id])).rows[0];
