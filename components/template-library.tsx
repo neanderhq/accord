@@ -1,10 +1,11 @@
 "use client";
-import { useState,useTransition } from "react";
+import { useRef,useState,useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Ellipsis,FilePlus2,Pencil,Trash2,Users } from "lucide-react";
 import { formatDay } from "@/lib/dates";
 import type { WorkspaceView } from "@/lib/ui-types";
 import { api,Choice,useWorkspace } from "./app-kit";
+import { ButtonPopover } from "./button-popover";
 import { useSavingGuard } from "./navigation-guard";
 import { PersonInput,useContacts,type Contact } from "./person-input";
 import { TaskAnswer,useTask } from "./use-task";
@@ -25,9 +26,11 @@ export function TemplateLibrary({templates,colleagues,workspace,busy,reload,onBu
   const [part,setPart]=useState<{name:Part;id:string}|null>(null),[title,setTitle]=useState(""),[name,setName]=useState(""),[people,setPeople]=useState<Assignment[]>([]);
   // The dialog keeps its template while it closes.
   const [last,setLast]=useState<Template|null>(null),chosen=templates.find(template=>template.id===part?.id)??last;
+  // Sharing opens at the button of the template’s menu.
+  const menus=useRef(new Map<string,HTMLButtonElement>()),at=useRef<HTMLElement|null>(null);
   useSavingGuard(task.busy||leaving);
   function open(next:Part,template:Template) {
-    task.clear();setLast(template);setName(template.name);setTitle(`${template.name} envelope`);setPeople(template.roles.map(role=>({roleId:role.recipientId,name:"",email:""})));setPart({name:next,id:template.id});
+    task.clear();setLast(template);at.current=menus.current.get(template.id)??null;setName(template.name);setTitle(`${template.name} envelope`);setPeople(template.roles.map(role=>({roleId:role.recipientId,name:"",email:""})));setPart({name:next,id:template.id});
   }
   const close=()=>{task.clear();setPart(null);};
   const post=<T,>(action:string,body:unknown)=>api<T>(`/api/manage/${action}`,{method:"POST",body:JSON.stringify(body)});
@@ -40,11 +43,16 @@ export function TemplateLibrary({templates,colleagues,workspace,busy,reload,onBu
     {!part&&<TaskAnswer task={task}/>}
     {templates.length?<ul className="template-list">{templates.map(template=><li key={template.id}><div className="template-info"><strong>{template.name}</strong><span>{template.roles.map(role=>role.name).join(", ")} · {formatDay(template.created_at)}</span>{!!template.shares?.length&&<span>Shared with {template.shares.map(share=>share.name).join(", ")}</span>}</div>
       {canWrite&&<div className="template-actions"><Button size="sm" disabled={off} onClick={()=>open("use",template)}><FilePlus2/>Use template</Button>
-        {template.can_manage&&<DropdownMenu modal={false}><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" disabled={off} aria-label={`More for ${template.name}`}><Ellipsis/></Button></DropdownMenuTrigger><DropdownMenuContent align="end">
+        {template.can_manage&&<DropdownMenu modal={false}><DropdownMenuTrigger asChild><Button ref={button=>{if(button)menus.current.set(template.id,button);else menus.current.delete(template.id);}} variant="ghost" size="icon" disabled={off} aria-label={`More for ${template.name}`}><Ellipsis/></Button></DropdownMenuTrigger><DropdownMenuContent align="end" onCloseAutoFocus={event=>{if(part)event.preventDefault();}}>
           <DropdownMenuItem onSelect={()=>open("share",template)}><Users/>Share</DropdownMenuItem><DropdownMenuItem onSelect={()=>open("rename",template)}><Pencil/>Rename</DropdownMenuItem><DropdownMenuSeparator/><DropdownMenuItem variant="destructive" onSelect={()=>open("delete",template)}><Trash2/>Delete</DropdownMenuItem>
         </DropdownMenuContent></DropdownMenu>}</div>}</li>)}</ul>
       :<p className="settings-card-empty">No templates yet. Open an envelope and choose Save as a template in its menu.</p>}
-    <Dialog open={!!part} onOpenChange={next=>{if(!next&&!off)close();}}><DialogContent className={part?.name==="use"?undefined:"sm:max-w-md"} closeDisabled={off}>
+    <ButtonPopover open={part?.name==="share"} onOpenChange={next=>{if(!next)close();}} button={at} busy={off} title={`Share ${chosen?.name??"template"}`} description="Colleagues you add can make envelopes from this template. They can’t change it.">
+      <div className="form-stack" data-task-area="" tabIndex={-1}>{free.length>0?<Choice label="Add a colleague" value="" disabled={off} onChange={userId=>task.run("",async()=>{await post("template-share",{templateId:chosen!.id,userId});await reload();return `${free.find(other=>other.id===userId)?.name} can use it now.`;})} options={free.map(other=>({value:other.id,label:other.name}))}/>:<p className="text-sm text-muted-foreground">{shares.length?"Everyone in the workspace has it already.":"There is nobody else in this workspace yet."}</p>}
+          {shares.length?<ul className="share-list" aria-label="Shared with">{shares.map(share=><li key={share.id}><span>{share.name}</span><Button type="button" variant="ghost" size="sm" disabled={off} aria-label={`Stop sharing with ${share.name}`} onClick={()=>task.run("",async()=>{await post("template-share",{templateId:chosen!.id,userId:share.id,remove:true});await reload();return `${share.name} can’t use it any more.`;})}>Remove</Button></li>)}</ul>:<p className="text-sm text-muted-foreground">Not shared with anyone. Administrators can always use it.</p>}
+          <TaskAnswer task={task}/></div>
+    </ButtonPopover>
+    <Dialog open={!!part&&part.name!=="share"} onOpenChange={next=>{if(!next&&!off)close();}}><DialogContent className={part?.name==="use"?undefined:"sm:max-w-md"} closeDisabled={off}>
       {part?.name==="use"&&chosen&&<><DialogHeader><DialogTitle>Use template</DialogTitle><DialogDescription>Say who takes each part.{workspace.developmentLinks?" In development, only .test addresses can be used.":""}</DialogDescription></DialogHeader>
         <form className="form-stack" onSubmit={event=>{event.preventDefault();task.run("",async()=>{const created=await post<{id:string}>("template-use",{templateId:chosen.id,title,assignments:people});void refresh(true);startLeaving(()=>router.push(`/envelopes/${encodeURIComponent(created.id)}`));});}}>
           <div className="settings-field"><Label htmlFor="use-title">Envelope name</Label><Input id="use-title" disabled={off} required maxLength={160} value={title} onChange={event=>setTitle(event.target.value)}/></div>
@@ -53,10 +61,6 @@ export function TemplateLibrary({templates,colleagues,workspace,busy,reload,onBu
             <Label htmlFor={`role-email-${index}`}>Email</Label><PersonInput {...suggest(index)} id={`role-email-${index}`} required type="email" maxLength={200} value={people[index]?.email??""} onType={email=>change(index,{email})}/>
             <Label htmlFor={`role-code-${index}`}>Access code (optional)</Label><Input id={`role-code-${index}`} autoComplete="off" minLength={6} maxLength={64} value={people[index]?.accessCode??""} onChange={event=>change(index,{accessCode:event.target.value||undefined})}/></fieldset>)}
           <TaskAnswer task={task}/><DialogFooter>{cancel}<Button type="submit" disabled={off}>{off?"Creating…":"Create envelope"}</Button></DialogFooter></form></>}
-      {part?.name==="share"&&chosen&&<><DialogHeader><DialogTitle>Share {chosen.name}</DialogTitle><DialogDescription>Colleagues you add can make envelopes from this template. They can’t change it.</DialogDescription></DialogHeader>
-        <div className="form-stack" data-task-area="" tabIndex={-1}>{free.length>0?<Choice label="Add a colleague" value="" disabled={off} onChange={userId=>task.run("",async()=>{await post("template-share",{templateId:chosen.id,userId});await reload();return `${free.find(other=>other.id===userId)?.name} can use it now.`;})} options={free.map(other=>({value:other.id,label:other.name}))}/>:<p className="text-sm text-muted-foreground">{shares.length?"Everyone in the workspace has it already.":"There is nobody else in this workspace yet."}</p>}
-          {shares.length?<ul className="share-list" aria-label="Shared with">{shares.map(share=><li key={share.id}><span>{share.name}</span><Button type="button" variant="ghost" size="sm" disabled={off} aria-label={`Stop sharing with ${share.name}`} onClick={()=>task.run("",async()=>{await post("template-share",{templateId:chosen.id,userId:share.id,remove:true});await reload();return `${share.name} can’t use it any more.`;})}>Remove</Button></li>)}</ul>:<p className="text-sm text-muted-foreground">Not shared with anyone. Administrators can always use it.</p>}
-          <TaskAnswer task={task}/></div><DialogFooter><Button type="button" variant="outline" disabled={off} onClick={close}>Done</Button></DialogFooter></>}
       {part?.name==="rename"&&chosen&&<><DialogHeader><DialogTitle>Rename template</DialogTitle><DialogDescription>Envelopes that were made from it keep their names.</DialogDescription></DialogHeader>
         <form className="form-stack" onSubmit={event=>{event.preventDefault();finish(async()=>{await post("template-rename",{templateId:chosen.id,name:name.trim()});return "Template renamed.";});}}><div className="settings-field"><Label htmlFor="rename-template">Template name</Label><Input id="rename-template" autoComplete="off" disabled={off} required maxLength={120} value={name} onChange={event=>setName(event.target.value)}/></div><TaskAnswer task={task}/><DialogFooter>{cancel}<Button disabled={off||!name.trim()||name.trim()===chosen.name}>{task.busy?"Saving…":"Save name"}</Button></DialogFooter></form></>}
       {part?.name==="delete"&&chosen&&<><DialogHeader><DialogTitle>Delete {chosen.name}?</DialogTitle><DialogDescription>{shares.length?`Nobody can use it any more. It is shared with ${shares.map(share=>share.name).join(", ")}.`:"Nobody can use it any more."} Envelopes that were made from it stay. This can’t be undone.</DialogDescription></DialogHeader>

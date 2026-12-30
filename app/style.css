@@ -931,13 +931,11 @@ main.content-area .draft-editor{border:1px solid var(--border);border-radius:12p
 .file-tiles>.file-add:not(.sort-slot){display:block;padding:0;border:0;background:none}
 .file-add [data-slot=button]{width:100%;height:100%;flex-direction:column;border-style:dashed;border-radius:12px;box-shadow:none;background:none;color:var(--link)}
 [data-sorting]{user-select:none;-webkit-user-select:none}
-.sort-slot{position:absolute;left:0;top:0;border:1.5px dashed color-mix(in srgb,var(--primary) 60%,var(--border));border-radius:12px;background:color-mix(in srgb,var(--primary) 7%,transparent);pointer-events:none}
-[data-sort-list]>[data-dragging]{z-index:2;box-shadow:0 10px 28px rgb(0 0 0/.18),0 0 0 1px var(--primary);cursor:grabbing}
+.sort-slot{position:absolute;left:0;top:0;border-radius:12px;background:var(--muted);pointer-events:none}
+/* The whole card or row travels with the pointer, faded. Its place is a quiet empty slot. */
+[data-sort-list]>[data-dragging]{z-index:2;box-shadow:0 8px 24px rgb(0 0 0/.16);cursor:grabbing;opacity:.6}
 [data-sort-list]>[data-landing]{z-index:2}
-@media(prefers-reduced-motion:no-preference){
- [data-sorting]>:is([data-sort],.sort-slot):not([data-dragging]){transition:transform .32s cubic-bezier(.22,1.35,.36,1)}
- [data-sort-list]>[data-dragging]{scale:1.015}
-}
+@media(prefers-reduced-motion:no-preference){[data-sorting]>:is([data-sort],.sort-slot):not([data-dragging]){transition:transform .32s cubic-bezier(.22,1.35,.36,1)}}
 .person-grip:focus-visible,.place :is(.place-people,.place-tools,.place-jump) button:focus-visible{outline:2px solid var(--focus-soft);outline-offset:2px}
 /* People */
 .people-rows{position:relative;display:grid;margin:-10px 0;padding:0;list-style:none}
@@ -946,7 +944,7 @@ main.content-area .draft-editor{border:1px solid var(--border);border-radius:12p
 .people-rows>li+li:not(.sort-slot)::before{content:"";position:absolute;inset:0 0 auto;border-top:1px solid var(--border)}
 .people-rows>.sort-slot{position:absolute}
 .people-rows[data-sorting]>li::before{opacity:0}
-.people-rows>[data-dragging]{border-radius:8px;background:var(--card);box-shadow:0 0 0 8px var(--card),0 0 0 9px var(--primary),0 12px 32px 8px rgb(0 0 0/.18)}
+.people-rows>[data-dragging]{border-radius:8px;background:var(--card);box-shadow:0 0 0 8px var(--card),0 8px 24px 8px rgb(0 0 0/.16)}
 /* The icons have room for two in every row, so the fields of all lists end at the same place. */
 .person-row{--icon:min(40px,var(--control));display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) calc(2*var(--icon));gap:10px;align-items:start}
 .copy-list{display:grid;margin:0;padding:0;list-style:none}
@@ -1015,7 +1013,7 @@ main.content-area .draft-editor{border:1px solid var(--border);border-radius:12p
 .dark .place-desk{background:var(--background)}
 /* A question names a file or person, however long the name is. */
 :is([data-slot=alert-dialog-content],[data-slot=dialog-content]) :is([data-slot$=dialog-title],[data-slot$=dialog-description]){min-width:0;overflow-wrap:anywhere}
-.place-jump{position:sticky;top:0;z-index:5;display:flex;gap:6px;margin:0 -20px;padding:10px 20px;overflow-x:auto;background:inherit}
+.place-jump{position:sticky;top:0;z-index:5;display:flex;gap:6px;margin:0 -20px;padding:10px 20px;overflow:auto hidden;background:inherit}
 .place-jump button{flex:none;max-width:240px;min-height:var(--control);padding:0 12px;border:1px solid var(--border);border-radius:99px;background:var(--card);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
 .place-desk .document{max-width:700px;margin:16px auto 28px;scroll-margin-top:48px}
 .place-layer{position:absolute;inset:0}
@@ -1193,7 +1191,7 @@ main.content-area .draft-editor{border:1px solid var(--border);border-radius:12p
  .place-side h2{margin-bottom:6px}
  .place[data-open] :is(.place-people,.place-tools){display:none}
  .place-field{padding:0;border:0}
- .place-people>div{display:flex;gap:6px;overflow-x:auto}
+ .place-people>div{display:flex;gap:6px;overflow:auto hidden}
  .place-people button{flex:none;width:auto;max-width:220px}
  .place-tools>div{grid-template-columns:repeat(3,minmax(0,1fr))}
  .place-tools button{gap:6px;padding:0 8px}
@@ -1253,6 +1251,17 @@ main.content-area .draft-editor{border:1px solid var(--border);border-radius:12p
 .settings-card>.task-error:not(:empty){padding:16px 20px 0}
 .settings-section .field-help{font-size:13px;line-height:18px;color:var(--muted-foreground)}
 .email-guide{display:grid;gap:4px;margin:0;padding-left:20px;list-style:decimal}
+/* A few choices at their button. On a phone they are a sheet at the lower edge. */
+[data-button-popover] { display: grid; gap: 16px; width: 360px; max-width: calc(100vw - 32px); max-height: var(--radix-popover-content-available-height); padding: 16px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+[data-popover-head] { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; }
+[data-popover-head] h2 { margin: 0; align-self: center; font-size: 16px; line-height: 24px; font-weight: 600; overflow-wrap: anywhere; }
+[data-popover-head] p { grid-column: 1 / -1; margin: 0; font-size: 14px; line-height: 20px; color: var(--muted-foreground); }
+[data-popover-head] button { width: 32px; height: 32px; margin: -4px -6px -4px 0; color: var(--muted-foreground); }
+@media (max-width: 640px) {
+  [data-radix-popper-content-wrapper]:has(> [data-button-popover]) { inset: auto 0 0 !important; width: 100%; min-width: 0 !important; transform: none !important; }
+  [data-button-popover] { width: 100%; max-width: none; max-height: 85dvh; padding-bottom: calc(16px + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: 16px 16px 0 0; box-shadow: 0 0 0 100vmax rgb(0 0 0 / .5); --tw-enter-translate-y: 24px; }
+  [data-popover-head] button { width: 44px; height: 44px; margin: -10px -12px -10px 0; }
+}
 .share-list{display:grid;gap:2px;margin:0;padding:0;list-style:none}
 .share-list li{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;overflow-wrap:anywhere}
 .delivery-detail{display:block;margin-top:2px;font-size:13px;line-height:18px;color:var(--muted-foreground);white-space:normal;overflow-wrap:anywhere}
