@@ -550,8 +550,8 @@ test("delivery tables show independent accessible empty rows only when their own
 });
 
 test("each settings page sends only its own settings, and the secret only when there is a new one",()=>{
- const edits={brandName:"Northstar Legal",brandColor:"#345678",logo:"data:image/png;base64,fictional-logo",retentionDays:180};
- assert.deepEqual(brandingSettingsPayload(edits),edits);assert.equal(brandingSettingsPayload({...edits,logo:null}).logo,null);
+ const edits={brandName:"Northstar Legal",brandColor:"#345678",retentionDays:180};
+ assert.deepEqual(brandingSettingsPayload(edits),edits);
  assert.deepEqual(webhookSettingsPayload({url:"https://hooks.example.com/updated",secret:""}),{webhookUrl:"https://hooks.example.com/updated"});
  const secret="fictional-unit-secret-with-at-least-32-characters";
  assert.deepEqual(webhookSettingsPayload({url:"https://hooks.example.com/updated",secret}),{webhookUrl:"https://hooks.example.com/updated",webhookSecret:secret});
@@ -1011,9 +1011,13 @@ test('transactional email template: product heading, action button and plain-tex
   assert.match(m.html, /<a href="https:\/\/example.com\/sign\/abc"[^>]*>Review and sign<\/a>/);
   assert.ok(m.html.includes('NDA &lt;draft&gt;') && !m.html.includes('<draft>'), 'subject is escaped');
   assert.match(m.html, /#123456/); assert.match(m.html, /on behalf of Acme Demo Ltd/);
-  assert.match(m.text, /^Neander E-Signatures/); assert.match(m.text, /Review and sign: https:\/\/example.com\/sign\/abc/);
+  assert.match(m.text, /^Acme Demo Ltd\n/); assert.match(m.text, /Review and sign: https:\/\/example.com\/sign\/abc/);
   assert.ok(!/<(a|html|table|p)[\s>]/.test(m.text), 'plain text has no HTML markup');
   assert.doesNotMatch(m.html + m.text, /Neander(?! E-Signatures)|Team eSignature|DocuSign/i);
+  // The company stands at the top with its logo, which has a web address: mail programs leave out one written into the email.
+  const logo = (address: string) => renderEmail({ kind: 'signing_request', subject: 'S', text: 'T', company: 'Acme & Co', logo: address }).html;
+  assert.match(logo('https://example.com/api/logo/1?v=2'), /<img src="https:\/\/example.com\/api\/logo\/1\?v=2"[^>]*>\s*<div[^>]*>Acme &amp; Co<\/div>/);
+  assert.doesNotMatch(logo('data:image/png;base64,AAAA'), /<img/);
   // A reminder preserves the original message body and uses its own heading.
   const r = renderEmail({ kind: 'reminder', subject: 'Reminder: Signature requested: NDA', text: 'Review and sign NDA: https://example.com/sign/abc' });
   assert.equal((r.html.match(/NDA/g) ?? []).length, 2, 'title appears in <title> and once in the body');

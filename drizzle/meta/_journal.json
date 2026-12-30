@@ -148,6 +148,13 @@
       "when": 1797370800010,
       "tag": "0020_sender_control",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798600000000,
+      "tag": "0021_usual_settings",
+      "breakpoints": true
     }
   ]
 }

@@ -9,16 +9,18 @@ import { api,ApiError } from "@/lib/client-api";
 import { useEarlyTyping } from "@/lib/early-typing";
 import { managedSignInError,staffProof } from "@/lib/managed-auth-client";
 
+type Company={name:string;logo:string|null};
 export default function Page({params}:{params:Promise<{token:string}>}){
   const {token}=use(params);
   const [email,setEmail]=useState(""),[name,setName]=useState(""),[password,setPassword]=useState("");
   const [error,setError]=useState<string|null>(null),[status,setStatus]=useState(""),[busy,setBusy]=useState(false);
   const {form,ready}=useEarlyTyping({name:setName,"invite-email":setEmail,password:setPassword});
-  const [closed,setClosed]=useState<string|null>(null);
+  const [closed,setClosed]=useState<string|null>(null),[company,setCompany]=useState<Company|null>(null);
   // Say at once that a link is closed. If the check itself fails, the form still works and answers for itself.
-  useEffect(()=>{let active=true;api("/api/account/invite-check",{method:"POST",body:JSON.stringify({token})}).catch(error=>{if(active&&error instanceof ApiError&&[404,410].includes(error.status))setClosed(error.message);});return()=>{active=false;};},[token]);
+  useEffect(()=>{let active=true;api<{company?:Company}>("/api/account/invite-check",{method:"POST",body:JSON.stringify({token})}).then(answer=>{if(active)setCompany(answer.company??null);}).catch(error=>{if(active&&error instanceof ApiError&&[404,410].includes(error.status))setClosed(error.message);});return()=>{active=false;};},[token]);
   if(closed)return <AuthFrame title="This invitation can’t be used" description={closed}><Link data-action="primary" href="/login">Go to sign in</Link></AuthFrame>;
   return <AuthFrame title="Accept your invitation" description="Use the email address that received the invitation. If you already have a managed sign-in, use your existing password.">
+    {company&&<div data-auth-message="notice"><p data-company=""><span data-picture="logo" aria-hidden="true">{company.logo?<img src={company.logo} alt=""/>:company.name.trim().slice(0,1).toUpperCase()}</span><strong>{company.name}</strong></p>invites you to its workspace.</div>}
     <form ref={form} method="post" data-auth-form="" onSubmit={async event=>{
       event.preventDefault();setBusy(true);setError(null);setStatus("");
       try{

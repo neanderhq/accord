@@ -28,6 +28,13 @@ is the executable setup reference; test credentials there are CI fixtures.
 The suite starts/stops its own local app container and writes synthetic records.
 Never copy these commands onto an existing customer database.
 
+## Your account and the company's logo
+
+`tests/settings.browser.mjs` changes a name, a picture, email choices and the logo with fictional responses.
+`tests/integration.test.ts` checks that only colleagues read a person's picture, that the logo is public because
+emails, invitations and signing links are opened without a sign-in, that an email the owner turned off is not
+queued, and that a new password ends every session.
+
 ## Gallery verification
 
 With the locked dependencies and Playwright Chromium already available, run

@@ -12,6 +12,7 @@ import { checkFileName, titleFromFile } from "../lib/file-name";
 import { senderTextProblem } from "../lib/signing";
 import { bySender, CERTIFICATE_PAGE, copyInput, draftInput, recipientInput, fieldInside, terminal, CONSENT_STATEMENT, CONSENT_TEXT, isTodaySomewhere, validateValues, valuesInput, type CopyTime, type Field, type Geometry } from "../lib/model";
 import type { ReissueCodeRequirement } from "../lib/ui-types";
+import { logoAddress,peoplePictures } from "./pictures";
 
 export type Principal = { userId: string; companyId: string; ip?: string; ua?: string };
 export type Access = { token: string; code?: string; ip?: string; ua?: string };
@@ -133,7 +134,7 @@ export const envelopeReadFilter = `e.company_id=$1
 
 export async function workspace(p:Principal) {return transaction(async c=>{
   const m=await member(c,p);
-  const company=(await c.query("SELECT c.id,coalesce(nullif(s.brand_name,''),c.name) AS name,s.logo FROM companies c LEFT JOIN company_settings s ON s.company_id=c.id WHERE c.id=$1",[p.companyId])).rows[0];
+  const company=(await c.query(`SELECT c.id,coalesce(nullif(s.brand_name,''),c.name) AS name,${logoAddress} AS logo FROM companies c LEFT JOIN company_settings s ON s.company_id=c.id WHERE c.id=$1`,[p.companyId])).rows[0];
   const envelopes=(await c.query(`SELECT e.*,l.archived_at,l.deleted_at,u.name AS owner_name,(SELECT count(*)::int FROM documents d WHERE d.envelope_id=e.id) AS document_count,
     (SELECT jsonb_agg(jsonb_build_object('name',r.name,'email',r.email,'status',r.status) ORDER BY r.routing_order) FROM recipients r WHERE r.envelope_id=e.id) AS recipients,
     EXISTS(SELECT 1 FROM recipients r WHERE r.envelope_id=e.id AND r.attempts>=5 AND r.access_verifier IS NOT NULL AND r.status NOT IN ('signed','declined')) AS locked
@@ -146,7 +147,8 @@ export async function workspace(p:Principal) {return transaction(async c=>{
   for(const e of envelopes)if(!isOpen(e.state))delete e.locked;
   // The signed-in person's own details, for the user menu.
   const user=(await c.query('SELECT name,email FROM "user" WHERE id=$1',[p.userId])).rows[0];
-  return {company,role:m.role,userId:p.userId,user,envelopes,verificationOnly:!mailConfigured(),developmentLinks:process.env.NODE_ENV!=="production"&&process.env.DEV_VERIFICATION_LINKS==="1"};
+  const {pictures}=(await c.query(`SELECT ${peoplePictures} AS pictures`,[p.companyId])).rows[0];
+  return {company,role:m.role,userId:p.userId,user,pictures,envelopes,verificationOnly:!mailConfigured(),developmentLinks:process.env.NODE_ENV!=="production"&&process.env.DEV_VERIFICATION_LINKS==="1"};
 });}
 async function insertEnvelope(c:PoolClient,p:Principal,title:string) {
   const e=(await c.query("INSERT INTO envelopes(company_id,owner_id,title) VALUES($1,$2,$3) RETURNING *",[p.companyId,p.userId,title])).rows[0] as Envelope;
@@ -449,8 +451,8 @@ async function recordSigningAccess(c:PoolClient,e:Envelope,r:Recipient,a:Access,
 export async function signingView(a:Access) {return signing(a,async(c,e,r)=>{
   if(r.status==="pending") {await c.query("UPDATE recipients SET status='viewed' WHERE id=$1",[r.id]);await c.query("UPDATE envelopes SET state=CASE WHEN state='sent' THEN 'viewed' ELSE state END WHERE id=$1",[e.id]);await audit(c,e,{...a,userId:`recipient:${r.id}`},"viewed");}
   await recordSigningAccess(c,e,r,a);
-  const branding=(await c.query("SELECT coalesce(nullif(s.brand_name,''),c.name) AS name,s.brand_color AS color,s.logo FROM companies c LEFT JOIN company_settings s ON s.company_id=c.id WHERE c.id=$1",[e.company_id])).rows[0];
-  const source=(await c.query("SELECT coalesce(nullif(s.brand_name,''),c.name) AS name,s.brand_color AS color,s.logo FROM companies c LEFT JOIN company_settings s ON s.company_id=c.id WHERE c.id=$1",[e.company_id])).rows[0]??{name:e.title,color:"#2563eb",logo:null};
+  const branding=(await c.query(`SELECT coalesce(nullif(s.brand_name,''),c.name) AS name,s.brand_color AS color,${logoAddress} AS logo FROM companies c LEFT JOIN company_settings s ON s.company_id=c.id WHERE c.id=$1`,[e.company_id])).rows[0];
+  const source=(await c.query(`SELECT coalesce(nullif(s.brand_name,''),c.name) AS name,s.brand_color AS color,${logoAddress} AS logo FROM companies c LEFT JOIN company_settings s ON s.company_id=c.id WHERE c.id=$1`,[e.company_id])).rows[0]??{name:e.title,color:"#2563eb",logo:null};
   // Dates on the page follow this clock, not the signer's device.
   const {now}=(await c.query("SELECT clock_timestamp() AS now")).rows[0];
   const sender=(await c.query('SELECT name FROM "user" WHERE id=$1',[e.owner_id])).rows[0]?.name??null;

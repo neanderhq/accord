@@ -8,6 +8,7 @@ import { transaction } from './db';
 import { member,envelope,audit,details,documentOrder,type Principal } from './workflow';
 import { hash,newToken,verifier } from './crypto';
 import { fail } from './errors';
+import { logoAddress } from './pictures';
 import { recipientInput,type Field } from '../lib/model';
 import { parseCsv,csvRow } from '../lib/csv';
 import { mailProblems,queueMail,queueSigning,seal,unseal,publicOrigin,safeWebhookUrl,mailConfigured } from './automation';
@@ -33,8 +34,9 @@ export async function inviteStaff(p:Principal,input:unknown){
   const token=newToken();
   const t=(await c.query("INSERT INTO action_tokens(company_id,kind,email,user_id,role,token_hash,expires_at) VALUES($1,'invite',$2,$3,$4,$5,clock_timestamp()+interval '7 days') RETURNING id",[p.companyId,v.email,p.userId,v.role,hash(token)])).rows[0];
   const actionUrl=`${publicOrigin()}/invite/${token}`;
+  const {company,inviter}=(await c.query(`SELECT coalesce(nullif(s.brand_name,''),c.name) AS company,u.name AS inviter FROM companies c LEFT JOIN company_settings s ON s.company_id=c.id JOIN "user" u ON u.id=$2 WHERE c.id=$1`,[p.companyId,p.userId])).rows[0];
   await queueMail(c,{companyId:p.companyId,kind:'staff_invite',key:`invite:${t.id}`,email:v.email,subject:'You are invited to Neander E-Signatures',
-    text:`You have been invited to send and manage documents for signature. Accept your invitation within 7 days: ${actionUrl}`,
+    text:`${inviter} invites you to the workspace of ${company}, to send and manage documents for signature. Accept your invitation within 7 days: ${actionUrl}`,
     actionUrl,actionTokenId:t.id});
   await audit(c,{company_id:p.companyId},p,'staff_invited',{email:v.email,role:v.role});
   return {queued:true,id:t.id as string,message:mailConfigured()?`Invitation queued for ${v.email}.`:`The invitation for ${v.email} is ready. Email delivery is off, so copy the link and send it only to that person.`,...developmentPath(token,'invite',v.email)};
@@ -84,7 +86,12 @@ async function refuseClosedInvitation(c:PoolClient,digest:string){
 export async function checkInvitation(input:unknown){
  const {token}=z.object({token:z.string().max(200)}).parse(input),digest=hash(token);
  await consumeLimit(`invite-check:${digest}`,30);
- await transaction(c=>refuseClosedInvitation(c,digest));return {open:true};
+ return transaction(async c=>{
+  await refuseClosedInvitation(c,digest);
+  // Whose workspace it is, so that nobody joins the wrong one.
+  const company=(await c.query(`SELECT coalesce(nullif(s.brand_name,''),c.name) AS name,${logoAddress} AS logo FROM action_tokens t JOIN companies c ON c.id=t.company_id LEFT JOIN company_settings s ON s.company_id=c.id WHERE t.token_hash=$1`,[digest])).rows[0] as {name:string;logo:string|null};
+  return {open:true,company};
+ });
 }
 export async function redeemInvitation(input:unknown){
  const v=z.object({
@@ -268,8 +275,8 @@ export async function lifecycle(p:Principal,input:unknown){const v=z.object({env
   await audit(c,e,p,'envelope_restore',{reason:v.reason,retentionAt:retention_at});
   return {saved:true,retentionAt:retention_at as Date|null,restarted};
  }else await c.query(`UPDATE envelope_lifecycle SET ${v.action==='delete'?'deleted_at':'archived_at'}=clock_timestamp() WHERE envelope_id=$1`,[e.id]);await audit(c,e,p,`envelope_${v.action}`,{reason:v.reason,reminderDays:v.reminderDays,retentionDays:v.retentionDays});return {saved:true};});}
-export async function settings(p:Principal){return transaction(async c=>{await admin(c,p);const s=(await c.query(`SELECT coalesce(nullif(s.brand_name,''),c.name) AS brand_name,coalesce(s.brand_color,'#2563eb') AS brand_color,s.logo,coalesce(s.retention_days,365) AS retention_days,s.webhook_url,s.webhook_secret IS NOT NULL AS webhook_configured
-  FROM companies c LEFT JOIN company_settings s ON s.company_id=c.id WHERE c.id=$1`,[p.companyId])).rows[0];return {...s,emailConfigured:mailConfigured(),emailDispatchEnabled:mailConfigured(),schedulerConfigured:schedulerConfigured(),webhookDispatchEnabled:process.env.NODE_ENV==='production'&&process.env.WEBHOOK_DISPATCH_ENABLED==='1'};});}
+export async function settings(p:Principal){return transaction(async c=>{await admin(c,p);const s=(await c.query(`SELECT coalesce(nullif(s.brand_name,''),c.name) AS brand_name,coalesce(s.brand_color,'#2563eb') AS brand_color,${logoAddress} AS logo,coalesce(s.retention_days,365) AS retention_days,s.webhook_url,s.webhook_secret IS NOT NULL AS webhook_configured
+  FROM companies c LEFT JOIN company_settings s ON s.company_id=c.id WHERE c.id=$1`,[p.companyId])).rows[0];return {...s,emailConfigured:mailConfigured(),emailFrom:mailConfigured()?process.env.NEANDER_EMAIL_FROM:null,emailDispatchEnabled:mailConfigured(),schedulerConfigured:schedulerConfigured(),webhookDispatchEnabled:process.env.NODE_ENV==='production'&&process.env.WEBHOOK_DISPATCH_ENABLED==='1'};});}
 /** Saves the settings it gets. The others stay as they are, and a new workspace starts from its own name. */
 export async function saveSettings(p:Principal,input:unknown){const v=z.object({brandName:z.string().trim().min(1).max(100).optional(),brandColor:z.string().regex(/^#[a-fA-F0-9]{6}$/).optional(),logo:z.string().max(180000).nullable().optional(),retentionDays:z.number().int().min(1).max(3650).optional(),webhookUrl:z.string().max(2000).nullable().optional(),webhookSecret:z.string().min(32).max(128).optional()}).parse(input);if(v.logo){if(!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(v.logo))fail(400,'LOGO_INVALID','Use a PNG logo up to 128 KB and 512 × 512 pixels.');const bytes=Buffer.from(v.logo.split(',')[1],'base64');if(bytes.length>128*1024||bytes.length<24||bytes.subarray(0,8).toString('hex')!=='89504e470d0a1a0a'||bytes.readUInt32BE(16)>512||bytes.readUInt32BE(20)>512||bytes.readUInt32BE(16)<1||bytes.readUInt32BE(20)<1)fail(400,'LOGO_INVALID','Use a PNG up to 128 KB and 512 × 512 pixels.');try{await (await PDFDocument.create()).embedPng(bytes);}catch{fail(400,'LOGO_INVALID','This logo couldn’t be read. Choose another picture.');}}if(v.webhookUrl)try{safeWebhookUrl(v.webhookUrl);}catch{fail(400,'WEBHOOK_URL','Use a public HTTPS webhook URL on port 443.');}return transaction(async c=>{await admin(c,p);
   await c.query("INSERT INTO company_settings(company_id,brand_name,brand_color,retention_days) SELECT id,name,'#2563eb',365 FROM companies WHERE id=$1 ON CONFLICT(company_id) DO NOTHING",[p.companyId]);
