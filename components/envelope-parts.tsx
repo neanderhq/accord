@@ -42,7 +42,7 @@ const parts:Record<EnvelopePart,{icon:LucideIcon;item:string;title:string;text:s
 export function EnvelopeMenu({groups,busy,onChoose,triggerRef}:{groups:EnvelopePart[][];busy:boolean;onChoose:(part:EnvelopePart)=>void;triggerRef:React.RefObject<HTMLButtonElement|null>}) {
   const chosen=useRef(false);
   if(!groups.length)return null;
-  return <DropdownMenu modal={false} onOpenChange={open=>{if(open)chosen.current=false;}}><DropdownMenuTrigger asChild><Button ref={triggerRef} type="button" variant="ghost" size="icon" className="envelope-close" disabled={busy} aria-label="More for this envelope"><Ellipsis/></Button></DropdownMenuTrigger><DropdownMenuContent align="end" data-motion="popup" onCloseAutoFocus={event=>{if(chosen.current)event.preventDefault();}}>
+  return <DropdownMenu modal={false} onOpenChange={open=>{if(open)chosen.current=false;}}><DropdownMenuTrigger asChild><Button ref={triggerRef} type="button" variant="ghost" size="icon" className="envelope-close" disabled={busy} data-hint="More actions" aria-label="More for this envelope"><Ellipsis/></Button></DropdownMenuTrigger><DropdownMenuContent align="end" data-motion="popup" onCloseAutoFocus={event=>{if(chosen.current)event.preventDefault();}}>
     {groups.map((group,index)=><Fragment key={index}>{index>0&&<DropdownMenuSeparator/>}{group.map(part=>{const {icon:Icon,item}=parts[part];return <DropdownMenuItem key={part} variant={part==="void"||part==="delete"?"destructive":undefined} onSelect={()=>{chosen.current=true;onChoose(part);}}><Icon/>{item}</DropdownMenuItem>;})}</Fragment>)}
   </DropdownMenuContent></DropdownMenu>;
 }

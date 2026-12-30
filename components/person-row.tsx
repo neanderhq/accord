@@ -17,7 +17,7 @@ export function PersonRow({id,person,placeholder="Full name",suggest,problem,sai
     <div className="person-row" data-ordered={lead?"":undefined}>
       <div className="person-name">{lead}<div><PersonInput {...suggest} id={name} aria-label="Name" placeholder={placeholder} maxLength={100} value={person.name} onType={name=>onChange({name})} onPick={pick} {...problem(name)}/>{said(name)}</div></div>
       <div className="person-email"><PersonInput {...suggest} id={email} aria-label="Email" type="email" placeholder="Email" maxLength={200} value={person.email} onType={email=>onChange({email})} onPick={pick} {...problem(email)}/>{said(email)}</div>
-      <div className="person-buttons">{lock}<Button type="button" variant="ghost" size="icon" aria-label={remove.label} title="Remove" onClick={remove.onClick}><Trash2/></Button></div>
+      <div className="person-buttons">{lock}<Button type="button" variant="ghost" size="icon" aria-label={remove.label} data-hint="Remove" onClick={remove.onClick}><Trash2/></Button></div>
     </div>
     {children&&<div className="person-extra">{children}</div>}
   </>;

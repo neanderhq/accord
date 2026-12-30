@@ -34,8 +34,8 @@ async function layout(page,collapsed){
 }
 async function hint(page,target,label,focus=false){
  await page.mouse.move(700,60);
- if(focus)await target.focus();else{await page.evaluate(()=>document.activeElement?.blur());await target.hover();}
- const content=page.locator('[data-slot="tooltip-content"]').filter({hasText:label}).first();await content.waitFor();
+ if(focus){await page.keyboard.press("Tab");await target.focus();}else{await page.evaluate(()=>document.activeElement?.blur());await target.hover();}
+ const content=page.locator('[data-icon-hint]').filter({hasText:label}).first();await content.waitFor();
  assert.ok((await content.innerText()).includes(label));
  await page.keyboard.press('Escape');await page.mouse.move(700,60);await page.evaluate(()=>document.activeElement?.blur());await content.waitFor({state:'detached'});
 }
@@ -78,10 +78,10 @@ try{
   await hint(page,link,name);await hint(page,link,name,true);
  }
  // The panel closed: one hint at a time while the pointer runs along the icons, and none is left when it leaves.
- await page.evaluate(()=>{window.most=0;const look=()=>{const now=[...document.querySelectorAll('[data-slot="tooltip-content"]')].filter(node=>node.checkVisibility()&&+getComputedStyle(node).opacity>.2).length;window.most=Math.max(window.most,now);window.look=requestAnimationFrame(look);};look();});
+ await page.evaluate(()=>{window.most=0;const look=()=>{const now=[...document.querySelectorAll('[data-icon-hint]')].filter(node=>node.checkVisibility()&&+getComputedStyle(node).opacity>.2).length;window.most=Math.max(window.most,now);window.look=requestAnimationFrame(look);};look();});
  const icons=await sidebar(page).locator('nav a,.settings-link').evaluateAll(all=>all.map(node=>{const at=node.getBoundingClientRect();return [at.x+at.width/2,at.y+at.height/2];}));
  await page.mouse.move(...icons[0]);await page.waitForTimeout(500);for(const icon of icons)await page.mouse.move(...icon,{steps:4});await page.waitForTimeout(500);await page.mouse.move(700,450,{steps:6});
- await page.waitForFunction(()=>!document.querySelector('[data-slot="tooltip-content"]'));assert.equal(await page.evaluate(()=>{cancelAnimationFrame(window.look);return window.most;}),1);
+ await page.waitForFunction(()=>!document.querySelector('[data-icon-hint]'));assert.equal(await page.evaluate(()=>{cancelAnimationFrame(window.look);return window.most;}),1);
  assert.equal(await sidebar(page).locator('.email-setup-note').count(),0);assert.match(await page.locator('.app-main .email-setup-note').innerText(),/Email delivery is off/);
  const row=sidebar(page).locator('[data-ui="user-menu"]'),person=await row.locator('[data-account-name]').innerText();
  await hint(page,row,person);await hint(page,row,person,true);

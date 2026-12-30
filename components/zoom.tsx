@@ -25,9 +25,9 @@ export type Zoom=ReturnType<typeof useZoom>;
 export function ZoomControl({zoom,change}:Zoom) {
   const smaller=steps.findLast(step=>step<zoom),larger=steps.find(step=>step>zoom);
   return <div className="zoom" role="group" aria-label="Zoom">
-    <button type="button" aria-label="Zoom out" title="Zoom out" aria-disabled={!smaller||undefined} onClick={()=>{if(smaller)change(smaller);}}><Minus aria-hidden="true"/></button>
-    <button type="button" aria-label={zoom===100?"Zoom 100%":`Zoom ${zoom}%. Back to 100%`} title={zoom===100?undefined:"Back to 100%"} aria-disabled={zoom===100||undefined} onClick={()=>{if(zoom!==100)change(100);}}>{zoom}%</button>
-    <button type="button" aria-label="Zoom in" title="Zoom in" aria-disabled={!larger||undefined} onClick={()=>{if(larger)change(larger);}}><Plus aria-hidden="true"/></button>
+    <button type="button" aria-label="Zoom out" aria-disabled={!smaller||undefined} onClick={()=>{if(smaller)change(smaller);}}><Minus aria-hidden="true"/></button>
+    <button type="button" aria-label={zoom===100?"Zoom 100%":`Zoom ${zoom}%. Back to 100%`} data-hint={zoom===100?"":"Back to 100%"} aria-disabled={zoom===100||undefined} onClick={()=>{if(zoom!==100)change(100);}}>{zoom}%</button>
+    <button type="button" aria-label="Zoom in" aria-disabled={!larger||undefined} onClick={()=>{if(larger)change(larger);}}><Plus aria-hidden="true"/></button>
     <span className="sr-only" role="status">{zoom===100?"":`${zoom}%`}</span>
   </div>;
 }

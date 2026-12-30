@@ -33,7 +33,7 @@ export function useSaving(task:Task,url:(output:OutputView)=>string,code?:string
   const [checked,setChecked]=useState<string[]>([]),working=(output:OutputView)=>task.busy&&task.at===output.id;
   return {
     facts:(output:OutputView,pages=outputPages(output)?.geometry.length,size=output.size)=>{const done=checked.includes(output.id);return <small role="status" data-checked={done&&!working(output)||undefined}>{working(output)?"Checking…":done?"Checked and saved":pages?`${counted(pages,"page")} · ${fileSize(size)}`:fileSize(size)}</small>;},
-    button:(output:OutputView,disabled=false)=><Button type="button" variant="outline" size="icon" disabled={disabled} aria-label={`Download ${output.name}`} title="Download" onClick={()=>task.run(output.id,async()=>{saveFile(await readVerified(output,url(output),code),output.name,outputType(output));setChecked(old=>[...old,output.id]);})}>{working(output)?<LoaderCircle className="animate-spin"/>:<Download/>}</Button>,
+    button:(output:OutputView,disabled=false)=><Button type="button" variant="outline" size="icon" disabled={disabled} aria-label={`Download ${output.name}`} data-hint="Download" onClick={()=>task.run(output.id,async()=>{saveFile(await readVerified(output,url(output),code),output.name,outputType(output));setChecked(old=>[...old,output.id]);})}>{working(output)?<LoaderCircle className="animate-spin"/>:<Download/>}</Button>,
   };
 }
 export function Downloads({outputs,url,code}:{outputs:OutputView[];url:(o:OutputView)=>string;code?:string}) {

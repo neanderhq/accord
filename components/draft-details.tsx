@@ -59,11 +59,11 @@ export function DraftDetails({draft,mine,problems,busy,uploads,fileProblems,emai
         <Upload aria-hidden="true"/><strong>Drop your files here</strong><p>PDF or Word, up to 8 MB each</p>{add("Choose files")}
       </div>:<ul className="file-tiles" data-sort-list="">
         {documents.map(file=><DocumentCard key={file.id} name={file.name} facts={<small>{counted(file.geometry.length,"page")} · {fileSize(file.size)}</small>} sort={file.id} grip={documents.length>1&&!busy?files.grip(file.id):undefined} onView={file.geometry.length?()=>onView(file):undefined}>
-          <Button type="button" variant="outline" size="icon" disabled={busy} aria-label={`Remove ${file.name}`} title="Remove" onClick={()=>onRemoveFile(file)}><X/></Button></DocumentCard>)}
+          <Button type="button" variant="outline" size="icon" disabled={busy} aria-label={`Remove ${file.name}`} data-hint="Remove" onClick={()=>onRemoveFile(file)}><X/></Button></DocumentCard>)}
         {uploads.map((file,index)=>{const waiting=file.state==="waiting"||file.state==="uploading";return <li key={`upload-${index}`} data-state={file.state}>
           <span className="file-thumb" aria-hidden="true">{waiting?<LoaderCircle className={file.state==="uploading"?"animate-spin":undefined}/>:<CircleAlert/>}</span>
           <b title={file.name}>{file.name}</b><small>{waiting?uploadStates[file.state]:file.state==="unconfirmed"?"Not confirmed":"Not added"}</small>
-          {!waiting&&<div className="file-buttons"><Button type="button" variant="outline" size="icon" disabled={busy} aria-label={`Close the message about ${file.name}`} title="Close" onClick={()=>onForget(index)}><X/></Button></div>}
+          {!waiting&&<div className="file-buttons"><Button type="button" variant="outline" size="icon" disabled={busy} aria-label={`Close the message about ${file.name}`} data-hint="Close" onClick={()=>onForget(index)}><X/></Button></div>}
         </li>;})}
         {documents.length<10&&<li className="file-add">{add("Add file","",<Plus/>)}</li>}
       </ul>}
@@ -80,9 +80,9 @@ export function DraftDetails({draft,mine,problems,busy,uploads,fileProblems,emai
         const name=personLabel(person,index),typed=typeof person.accessCode==="string",kept=!!person.has_access_code&&person.accessCode===undefined;
         return <li key={person.id} role="group" aria-label={name} data-sort={person.id}>
           <PersonRow id={field=>`${field}-${person.id}`} person={person} suggest={suggest(person.email)} problem={problem} said={said} onChange={change=>patch(person.id,change)}
-            lead={ordered&&<><button type="button" className="person-grip" aria-label={`Move ${name}, signs as number ${index+1}. Use the arrow keys.`} {...people.grip(person.id)}><GripVertical aria-hidden="true"/></button><PersonDot person={person} index={index} ordered/></>}
-            lock={typed||kept?<Button type="button" variant="ghost" size="icon" data-locked="" aria-label={`Remove the access code for ${name}`} title="Remove the access code" onClick={()=>patch(person.id,{accessCode:person.has_access_code?null:undefined})}><Lock/></Button>
-              :<Button type="button" variant="ghost" size="icon" aria-label={`Protect with an access code for ${name}`} title="Protect with an access code" onClick={()=>focusAfter(()=>patch(person.id,{accessCode:""}),`code-${person.id}`)}><LockOpen/></Button>}
+            lead={ordered&&<><button type="button" className="person-grip" data-hint="Drag to move" aria-label={`Move ${name}, signs as number ${index+1}. Use the arrow keys.`} {...people.grip(person.id)}><GripVertical aria-hidden="true"/></button><PersonDot person={person} index={index} ordered/></>}
+            lock={typed||kept?<Button type="button" variant="ghost" size="icon" data-locked="" aria-label={`Remove the access code for ${name}`} data-hint="Remove the access code" onClick={()=>patch(person.id,{accessCode:person.has_access_code?null:undefined})}><Lock/></Button>
+              :<Button type="button" variant="ghost" size="icon" aria-label={`Protect with an access code for ${name}`} data-hint="Protect with an access code" onClick={()=>focusAfter(()=>patch(person.id,{accessCode:""}),`code-${person.id}`)}><LockOpen/></Button>}
             remove={{label:`Remove ${name}`,onClick:()=>onRemovePerson(person,index)}}>
             {(typed||kept)&&<>
               <div>{typed?<Label htmlFor={`code-${person.id}`}>Access code</Label>:<p>Protected with an access code</p>}

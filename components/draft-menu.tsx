@@ -24,7 +24,7 @@ export function DraftMenu({envelope,busy,save,onBusy,onDeleted,onConfirmationPre
     setPart(next);setError(null);setNotice("");setActivity(null);setOpen(true);
     if(next==="activity")run(async()=>{setActivity(await api<EnvelopeView>(`/api/envelopes/${envelope.id}`));});
   }
-  return <><DropdownMenu modal={false}><DropdownMenuTrigger asChild><Button ref={trigger} type="button" variant="ghost" size="icon" className="envelope-close" disabled={busy} aria-label="More for this draft"><Ellipsis/></Button></DropdownMenuTrigger><DropdownMenuContent align="end" data-motion="popup" onCloseAutoFocus={event=>{if(open)event.preventDefault();}}>
+  return <><DropdownMenu modal={false}><DropdownMenuTrigger asChild><Button ref={trigger} type="button" variant="ghost" size="icon" className="envelope-close" disabled={busy} data-hint="More actions" aria-label="More for this draft"><Ellipsis/></Button></DropdownMenuTrigger><DropdownMenuContent align="end" data-motion="popup" onCloseAutoFocus={event=>{if(open)event.preventDefault();}}>
     <DropdownMenuItem onSelect={()=>show("share")}><Users/>Share with a colleague</DropdownMenuItem><DropdownMenuItem onSelect={()=>show("template")}><Layers/>Save as a template</DropdownMenuItem><DropdownMenuItem onSelect={()=>show("activity")}><History/>Activity</DropdownMenuItem><DropdownMenuSeparator/><DropdownMenuItem variant="destructive" onSelect={()=>show("delete")}><Trash2/>Delete draft</DropdownMenuItem>
   </DropdownMenuContent></DropdownMenu>
   {part==="share"?<ButtonPopover open={open} onOpenChange={setOpen} button={trigger} busy={working} title={titles.share[0]} description={titles.share[1]} onClosed={()=>{if(release())trigger.current?.focus();}}>

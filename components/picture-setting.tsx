@@ -1,7 +1,6 @@
 import { useRef, useState, type ReactNode } from "react"
 import { Camera, ImageUp, LoaderCircle, Trash2 } from "lucide-react"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { SettingRow } from "./setting-row"
 
 // The company's logo or a person's photo, as one row of the settings. The picture itself is the button: it opens the
@@ -38,9 +37,7 @@ export function PictureSetting({ id, label, help, picture, empty, photo = false,
 }) {
   const input = useRef<HTMLInputElement>(null), button = useRef<HTMLButtonElement>(null)
   const [busy, setBusy] = useState(false), [problem, setProblem] = useState(""), [status, setStatus] = useState("")
-  const [open, setOpen] = useState(false), [hint, setHint] = useState(false)
-  // Focus that comes back by itself shows no hint. It would cover the picture that was just changed.
-  const quiet = useRef(false)
+  const [open, setOpen] = useState(false)
   const what = label.toLowerCase(), name = `${picture ? "Change" : "Add"} ${what}`
   const choose = () => { if (!busy) input.current?.click() }
   async function save(file: File | null) {
@@ -50,7 +47,6 @@ export function PictureSetting({ id, label, help, picture, empty, photo = false,
       setStatus(file ? `${label} saved.` : `${label} removed.`)
     } catch (error) { setProblem((error as Error).message) }
     setBusy(false)
-    quiet.current = true
     button.current?.focus()
   }
   return (
@@ -59,26 +55,21 @@ export function PictureSetting({ id, label, help, picture, empty, photo = false,
         onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void save(file) }} />
       <div data-picture-setting="">
         <DropdownMenu open={open} onOpenChange={next => setOpen(next && !busy)}>
-          <TooltipProvider delayDuration={300}><Tooltip open={hint && !open && !busy} onOpenChange={next => setHint(next && !quiet.current)}>
-            <TooltipTrigger asChild>
-              {/* Without a picture there is nothing to choose between, so a press opens the files at once. */}
-              <DropdownMenuTrigger asChild
-                onPointerDown={event => { if (!picture) event.preventDefault() }}
-                onKeyDown={event => { if (picture || !["Enter", " ", "ArrowDown"].includes(event.key)) return; event.preventDefault(); if (event.key !== "ArrowDown") choose() }}>
-                <button ref={button} type="button" data-picture-button={photo ? "photo" : "logo"} data-busy={busy || undefined} aria-label={name} aria-describedby={`${id}-help`} aria-disabled={busy}
-                  {...(!picture && { "aria-haspopup": undefined, "aria-expanded": undefined })}
-                  onClick={() => { if (!picture) choose() }} onBlur={() => { quiet.current = false }} onPointerLeave={() => { quiet.current = false }}>
-                  <span data-picture={photo ? "photo" : "logo"}>
-                    {picture ? <img src={picture} alt="" /> : empty}
-                    <span data-picture-layer="" aria-hidden="true">{busy ? <LoaderCircle data-picture-wait="" /> : <Camera />}</span>
-                  </span>
-                  <span data-picture-badge="" aria-hidden="true"><Camera /></span>
-                </button>
-              </DropdownMenuTrigger>
-            </TooltipTrigger>
-            <TooltipContent>{name}</TooltipContent>
-          </Tooltip></TooltipProvider>
-          <DropdownMenuContent align="end" onCloseAutoFocus={() => { quiet.current = true }}>
+          {/* Without a picture there is nothing to choose between, so a press opens the files at once. */}
+          <DropdownMenuTrigger asChild
+            onPointerDown={event => { if (!picture) event.preventDefault() }}
+            onKeyDown={event => { if (picture || !["Enter", " ", "ArrowDown"].includes(event.key)) return; event.preventDefault(); if (event.key !== "ArrowDown") choose() }}>
+            <button ref={button} type="button" data-picture-button={photo ? "photo" : "logo"} data-busy={busy || undefined} aria-label={name} data-hint={busy ? "" : name} aria-describedby={`${id}-help`} aria-disabled={busy}
+              {...(!picture && { "aria-haspopup": undefined, "aria-expanded": undefined })}
+              onClick={() => { if (!picture) choose() }}>
+              <span data-picture={photo ? "photo" : "logo"}>
+                {picture ? <img src={picture} alt="" /> : empty}
+                <span data-picture-layer="" aria-hidden="true">{busy ? <LoaderCircle data-picture-wait="" /> : <Camera />}</span>
+              </span>
+              <span data-picture-badge="" aria-hidden="true"><Camera /></span>
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
             <DropdownMenuItem onSelect={choose}><ImageUp aria-hidden="true" />Choose another</DropdownMenuItem>
             <DropdownMenuItem variant="destructive" onSelect={() => { void save(null) }}><Trash2 aria-hidden="true" />Remove {what}</DropdownMenuItem>
           </DropdownMenuContent>
