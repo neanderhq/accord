@@ -231,6 +231,22 @@ try{
  }
  pass("reminder and retention show as text and change in a dialog that asks before discarding, keeps failed input and returns focus");
 
+ const named=await fixture(),tab=named.page,says=name=>tab.waitForFunction(title=>document.title===title,`${name} · Neander E-Signatures`);
+ const rowOf=id=>tab.locator(`.document-link[href="/envelopes/${id}"]`),mainMenu=tab.getByRole("navigation",{name:"Main navigation"}),record="Fictional navigation agreement";
+ await named.start();await says("Envelopes");await mainMenu.getByRole("link",{name:"Team",exact:true}).click();await says("Team");await mainMenu.getByRole("link",{name:"Overview",exact:true}).click();await says("Overview");
+ await mainMenu.getByRole("link",{name:/Envelopes/}).click();await says("Envelopes");await rowOf("fixture-envelope").click();await says(record);
+ // The title keeps up with what is typed, and an open drawer never leaves its name behind.
+ await tab.locator("#envelope-title").fill("Fictional harbour lease");await says("Fictional harbour lease");await tab.locator("#envelope-title").fill(record);await says(record);
+ await tab.locator(".envelope-drawer").getByRole("button",{name:"Close",exact:true}).click();await says("Envelopes");await tab.goForward();await says(record);await tab.reload();await says(record);await tab.goBack();await says("Envelopes");
+ await tab.locator(".settings-link").click();await says("Contacts");await tab.getByRole("navigation",{name:"Settings navigation"}).getByRole("link",{name:"Webhook endpoint",exact:true}).click();await says("Webhook endpoint");
+ await tab.goto(`${origin}/envelopes/fixture-envelope`);await says(record);await mainMenu.getByRole("link",{name:"Team",exact:true}).click();await says("Team");
+ await tab.goto(`${origin}/envelopes/new`);await says("New envelope");await tab.goto(`${origin}/envelopes/fixture-missing`);await says("Envelope unavailable");
+ // The first answer of the server names no record, since it does not know yet who asks.
+ assert.match(await (await fetch(`${origin}/envelopes/fixture-envelope`)).text(),/<title>Envelope details · Neander E-Signatures</);
+ const wrong=await tab.goto(`${origin}/no/such/page`);assert.equal(wrong.status(),404);await says("Page not found");await tab.getByRole("heading",{name:"This page does not exist",exact:true}).waitFor();await tab.getByRole("link",{name:"Go to the overview",exact:true}).click();await says("Overview");
+ named.state.status=401;await tab.goto(`${origin}/team`);await says("Sign in");assert.ok(named.state.blocked.every(call=>call==="GET /api/envelopes/fixture-missing"),named.state.blocked.join());assert.deepEqual(named.state.errors,[]);await named.context.close();
+ pass("the browser tab names the page, the open envelope or the sign-in, through menus, drawers, Back, Forward and reload");
+
  const mobile=await fixture({width:390,reducedMotion:"reduce",role:"read-only"});await mobile.start();assert.equal(await mobile.page.getByRole("link",{name:"Create envelope",exact:true}).count(),0);await mobile.page.getByRole("button",{name:"Toggle menu",exact:true}).click();await mobile.page.locator(".mobile-open .settings-link").click();await mobile.page.getByRole("heading",{name:"Contacts",exact:true}).waitFor();await mobile.page.getByText("Saved contacts",{exact:true}).waitFor();assert.equal(await mobile.page.getByRole("navigation",{name:"Settings navigation"}).getByRole("link").count(),2);assert.equal(await mobile.page.getByRole("button",{name:"Add contact",exact:true}).count(),0);
  const mobileGate=gate();mobile.state.gates.set("/api/manage/templates",mobileGate);await mobile.page.getByRole("navigation",{name:"Settings navigation"}).getByRole("link",{name:"Reusable templates",exact:true}).click();await mobile.page.locator('.settings-content [data-slot="skeleton"]').first().waitFor();assert.equal(await mobile.page.locator('.settings-content [data-slot="skeleton"]').first().evaluate(node=>getComputedStyle(node,"::after").animationName),"none");assert.equal(await mobile.page.locator(".workspace-loading").count(),0);assert.equal(await mobile.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await mobile.page.screenshot({path:`${evidence}/mobile-reduced-motion.png`});mobileGate.release();mobile.state.gates.clear();await mobile.page.getByText("Fixture reusable agreement",{exact:true}).waitFor();await mobile.finish();
  pass("mobile navigation respects viewer access and reduced motion without horizontal overflow");

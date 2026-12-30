@@ -3,6 +3,7 @@ import { useEffect,useLayoutEffect,useRef,type ReactNode } from "react";
 import { X } from "lucide-react";
 import type { EnvelopeGuard } from "@/lib/envelope-wizard";
 import { useStandaloneNavigationGuard,useUnloadGuard } from "./navigation-guard";
+import { useTabTitle } from "./tab-title";
 import { Button } from "./ui/button";
 import { DialogDescription,DialogTitle } from "./ui/dialog";
 
@@ -14,8 +15,9 @@ export type EditorSession = {onSaved?:(saved:boolean)=>void;onGuardChange?:(guar
 export function CloseEnvelope({busy,onDismiss}:{busy:boolean;onDismiss:()=>void}) {
   return <Button type="button" variant="ghost" size="icon" className="envelope-close" disabled={busy} onClick={onDismiss} aria-label="Close"><X/></Button>;
 }
-/** One row: the name, then whatever belongs beside it. */
-export function EnvelopeTopBar({title,description,busy=false,onDismiss,children,actions}:{title:string;description:string;busy?:boolean;onDismiss?:()=>void;children?:ReactNode;actions?:ReactNode}) {
+/** One row: the name, then whatever belongs beside it. The browser tab says the name too, or `tab` where the title is not one. */
+export function EnvelopeTopBar({title,tab=title,description,busy=false,onDismiss,children,actions}:{title:string;tab?:string;description:string;busy?:boolean;onDismiss?:()=>void;children?:ReactNode;actions?:ReactNode}) {
+  useTabTitle(tab,!!onDismiss);
   return <header className="draft-heading">
     {onDismiss?<DialogTitle title={title}>{title}</DialogTitle>:<h1 title={title}>{title}</h1>}
     {onDismiss?<DialogDescription className="sr-only">{description}</DialogDescription>:<p className="sr-only">{description}</p>}
