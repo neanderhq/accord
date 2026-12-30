@@ -107,6 +107,7 @@ function SigningPage({view,setView,base,code,post,busy,run,error,setError,unansw
  const consent=()=>accepted?run(async()=>{await post("consent",{accepted:true,statement:CONSENT_STATEMENT});setView({...view,recipient:{...view.recipient,consented:true}});setTimeout(()=>guide.current?.querySelector<HTMLElement>("button")?.focus({preventScroll:true}));}):ask("Tick the box to agree.");
  const sign=()=>run(async()=>{
   try{validateValues(fields,answers,rotation);}catch(problem){if(problem instanceof SigningFieldError)goTo(element(view.fields.find(field=>field.id===problem.fieldId)!));throw problem;}
+  if(new TextEncoder().encode(JSON.stringify({idempotencyKey:"0".repeat(36),values:answers})).length>1024*1024)throw new Error("These answers are too large to submit together. Use a simpler signature picture or type your signature, then choose Finish again. Nothing was signed.");
   key.current??=crypto.randomUUID();setSent(answers);
   try{onDone((await post("submit",{idempotencyKey:key.current,values:answers})).state);}
   catch(problem){

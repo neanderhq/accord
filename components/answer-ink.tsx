@@ -1,4 +1,5 @@
 "use client";
+import { imageFit,isSignatureImage,parseSignatureImage } from "@/lib/signature-image";
 import { formatCalendarDay } from "@/lib/dates";
 import { isDrawing,parseDrawing } from "@/lib/drawing";
 import { displayedBox,fitText,SIDE,textWidth,type Box } from "@/lib/field-text";
@@ -10,6 +11,7 @@ import { placeScript,scriptSize } from "@/lib/script-font";
 export function AnswerInk({type,value,box}:{type:Field["type"];value:string|boolean|undefined;box:Box}){
  if(!value)return null;
  const {width,height}=box;
+ if((type==="signature"||type==="initials")&&typeof value==="string"&&isSignatureImage(value)){try{const image=parseSignatureImage(value),fit=imageFit(image,box);return <svg className="answer-ink" viewBox={`0 0 ${width} ${height}`} aria-hidden="true" preserveAspectRatio="none"><image href={image.data} x={fit.x} y={fit.y} width={fit.width} height={fit.height}/></svg>;}catch{return null;}}
  const content=()=>{
   if(typeof value==="string"&&isDrawing(value))return parseDrawing(value).map((stroke,index)=><polyline key={index} fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" points={stroke.map(([x,y])=>`${x*width},${(1-y)*height}`).join(" ")}/>);
   const text=value===true?"X":type==="date"?formatCalendarDay(String(value)):String(value);

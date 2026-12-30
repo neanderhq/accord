@@ -1,5 +1,6 @@
 // The signer's page: agree at the bottom, fill in on the document, finish. All answers of
 // the server are made up; nothing reaches a database.
+import { signaturePng,signaturePngAtSize } from "./helpers/signature-image.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -31,6 +32,16 @@ const free=async field=>assert.equal(await field.evaluate(node=>node.readOnly||n
 const focused=(page,id)=>page.waitForFunction(id=>document.activeElement?.id===id,id);
 const signed=page=>page.getByText("Your signature is recorded",{exact:false}).waitFor();
 try{
+for(const width of [1440,390])await check(`signing: image-prefixed signer and sender text stays literal (${width}px)`,async f=>{
+ const {page,set}=f,bodies=[],literal="image:v1: reference";
+ set(submit,request=>{bodies.push(request.postDataJSON());return {state:"completed"};});
+ const {end}=await signingPage(f,{fields:[part("f1","text",{y:300,width:240}),part("sender","text",{y:400,width:240,value:literal})]});
+ assert.equal(await page.locator(".sender-text .answer-ink").textContent(),literal);
+ await page.locator("#field-f1").fill(literal);
+ assert.equal(await page.locator('.sign-box[data-type="text"] .answer-ink').textContent(),literal);
+ assert.equal(await page.locator(".answer-ink image").count(),0);
+ await end.click();await signed(page);assert.deepEqual(bodies[0].values,{f1:literal});
+},{width});
 // ---- The way through
 for(const width of [1440,390])await check(`signing: agree, fill in and finish without a second question (${width}px)`,async f=>{
  const {page,set}=f,bodies=[],fields=[part("sign-2","signature",{page:1,y:300}),part("pick","checkbox",{page:1,y:200,width:18,height:18}),part("letters","initials",{x:470,y:60,width:60,height:32}),part("name","name",{page:1,y:260,height:24}),part("day","date",{page:1,x:330,y:300,height:24}),part("sign-3","signature",{page:1,x:330,y:120})];
@@ -282,6 +293,51 @@ await check("documents: a slow one keeps loading, a silent one stops",async f=>{
  for(let part=0;part<4;part++){await page.clock.fastForward(50000);await page.evaluate(values=>window.part.enqueue(new Uint8Array(values)),bytes.slice(part*size,(part+1)*size));await page.waitForTimeout(50);}
  assert.equal(await frame.getByRole("alert").count(),0);await page.evaluate(()=>window.part.close());await page.locator(".document-page[data-drawn]").waitFor();
  await page.reload();await page.waitForFunction(()=>window.part);await page.evaluate(()=>window.part.enqueue(new Uint8Array([1])));await page.waitForTimeout(50);await page.clock.fastForward(61000);await frame.getByText("This is taking too long to load.",{exact:false}).waitFor();
+});
+// ---- Uploaded signature: the same fictional flow, with no database or external calls.
+for(const width of [1440,1280,390,320])await check(`signing: uploaded image preview, explicit apply, replacement and cancellation (${width}px)`,async f=>{
+ const {page,set}=f,bodies=[],{dialog,end}=await signingPage(f,{fields:[part("f1","signature"),part("f2","signature",{y:200})]});
+ set(submit,request=>{bodies.push(request.postDataJSON());return {state:"completed"};});
+ const field=page.locator("#field-f1"),image=()=>field.locator("image"),input=()=>dialog.getByLabel("Upload your signature"),choose=(buffer,mimeType="image/png",name="fictional-signature.png")=>input().setInputFiles({name,mimeType,buffer});
+ await field.click();await dialog.getByRole("tab",{name:"Upload",exact:true}).click();
+ await dialog.getByText("PNG or JPEG, up to 128 KiB",{exact:false}).waitFor();await dialog.getByText("No picture selected.").waitFor();
+ const button=dialog.getByRole("button",{name:"Choose a file",exact:true});await button.focus();
+ const [chooser]=await Promise.all([page.waitForEvent("filechooser"),page.keyboard.press("Enter")]);await chooser.setFiles({name:"too-large.png",mimeType:"image/png",buffer:Buffer.alloc(128*1024+1)});
+ await dialog.getByRole("alert").getByText("This file is too large. Choose a PNG or JPEG up to 128 KiB (131,072 bytes).").waitFor();
+ await choose(Buffer.from("not PNG"));await dialog.getByRole("alert").getByText("This picture couldn’t be read.",{exact:false}).waitFor();
+ await choose(signaturePng(2049,1));await dialog.getByRole("alert").getByText("Choose a picture no larger than 2048 × 2048 pixels.").waitFor();
+ // Hold the decoder to observe loading and cancellation without a late apply.
+ await page.evaluate(()=>{const decode=Image.prototype.decode;Image.prototype.decode=function(){const ready=decode.call(this);return this.src.startsWith("blob:")&&window.holdSignatureDecode?ready.then(()=>new Promise(resolve=>window.releaseSignatureDecode=resolve)):ready;};window.holdSignatureDecode=true;});
+ await choose(signaturePngAtSize(128*1024));await dialog.getByRole("status").getByText("Preparing preview…").waitFor();assert.equal(await dialog.getByRole("button",{name:"Use this signature"}).isDisabled(),true);
+ await page.waitForFunction(()=>window.releaseSignatureDecode);await page.evaluate(()=>{window.holdSignatureDecode=false;window.releaseSignatureDecode();});
+ await dialog.getByRole("img",{name:"signature preview"}).waitFor();assert.equal(await image().count(),0,"selection applied before Use");
+ await dialog.getByRole("button",{name:"Cancel",exact:true}).click();await focused(page,"field-f1");assert.equal(await image().count(),0);
+ await field.click();await dialog.getByRole("tab",{name:"Upload",exact:true}).click();await choose(signaturePng());await dialog.getByRole("img",{name:"signature preview"}).waitFor();
+ const use=dialog.getByRole("button",{name:"Use this signature",exact:true}),bounds=await use.boundingBox();assert.ok(bounds.x>=0&&bounds.x+bounds.width<=width&&bounds.y+bounds.height<=page.viewportSize().height,"primary action is outside viewport");
+ await page.waitForTimeout(500);
+ const active=await dialog.getByRole("tab",{name:"Upload",exact:true}).boundingBox(),highlight=await dialog.locator("[data-slide-mark]").boundingBox();assert.ok(Math.abs(active.x-highlight.x)<2,"tab highlight does not match Upload");
+ if(process.env.SHOTS)await page.screenshot({path:`${process.env.SHOTS}/signature-upload-${width}.png`});
+ await use.click();await image().waitFor();const first=await image().getAttribute("href");
+ await page.locator("#field-f2").click();await page.locator("#field-f2 image").waitFor();
+ await field.click();await dialog.getByRole("img",{name:"signature preview"}).waitFor();
+ // Replacement stays in the dialog until explicit Use, including JPEG conversion.
+ const jpeg=await page.evaluate(()=>{const canvas=document.createElement("canvas");canvas.width=80;canvas.height=40;const c=canvas.getContext("2d");c.fillStyle="white";c.fillRect(0,0,80,40);c.fillStyle="black";c.fillRect(4,4,15,30);return canvas.toDataURL("image/jpeg").split(",")[1];});
+ await choose(Buffer.from(jpeg,"base64"),"image/jpeg","fictional.jpg");await dialog.getByRole("img",{name:"signature preview"}).waitFor();assert.equal(await image().getAttribute("href"),first);
+ await use.click();await page.waitForFunction(old=>document.querySelector("#field-f1 image")?.getAttribute("href")!==old,first);
+ assert.equal(await image().getAttribute("href"),await page.locator("#field-f2 image").getAttribute("href"));
+ await field.click();await choose(signaturePng());await dialog.getByRole("img",{name:"signature preview"}).waitFor();await page.keyboard.press("Escape");await focused(page,"field-f1");
+ await end.click();await signed(page);assert.equal(bodies.length,1);assert.match(bodies[0].values.f1,/^image:v1:data:image\/png;base64,/);assert.equal(bodies[0].values.f1,bodies[0].values.f2);assert.ok(Buffer.byteLength(JSON.stringify(bodies[0]))<1024*1024);
+},{width,height:width===1280?800:960});
+await check("signing: uploaded initials survive typing a signature, and changing to Draw replaces only signatures",async f=>{
+ const {page}=f,{dialog}=await signingPage(f,{fields:[part("f1","initials"),part("f2","signature",{y:200})]});
+ await page.locator("#field-f1").click();await dialog.getByRole("tab",{name:"Upload",exact:true}).click();
+ await dialog.getByLabel("Upload your initials").setInputFiles({name:"fictional-initials.png",mimeType:"image/png",buffer:signaturePng()});
+ await dialog.getByRole("img",{name:"initials preview"}).waitFor();await dialog.getByRole("button",{name:"Use these initials"}).click();
+ const initials=await page.locator("#field-f1 image").getAttribute("href");
+ await page.locator("#field-f2").click();await dialog.getByRole("button",{name:"Use this signature"}).click();assert.equal(await page.locator("#field-f2 text").textContent(),"Avery Morgan");
+ await page.locator("#field-f2").click();await dialog.getByRole("tab",{name:"Draw",exact:true}).click();
+ const pad=await dialog.getByRole("img",{name:"Draw your signature here"}).boundingBox();await page.mouse.move(pad.x+20,pad.y+20);await page.mouse.down();await page.mouse.move(pad.x+120,pad.y+70,{steps:8});await page.mouse.up();
+ await dialog.getByRole("button",{name:"Use this signature"}).click();await page.locator("#field-f2 polyline").waitFor();assert.equal(await page.locator("#field-f2 image").count(),0);assert.equal(await page.locator("#field-f1 image").getAttribute("href"),initials);
 });
 // ---- Before the document
 for(const [code,title,text] of [["WAITING_FOR_RECIPIENT","It is not your turn yet","Somebody else signs first."],["CODE_LOCKED","Signing is locked","Ask the sender for a new code."]])await check(`signing: ${title.toLowerCase()}, without a field for a code`,async f=>{

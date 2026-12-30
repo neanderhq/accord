@@ -10,7 +10,7 @@ export async function pdf(){const file=await PDFDocument.create();file.addPage([
 export function gate(){let release;const promise=new Promise(resolve=>{release=resolve;});return {promise,release};}
 
 /** `only` runs the checks with these words in their name. `part` "1/2" runs every second one, so that parts can run at the same time. */
-export async function browserChecks(origin,{only,part:share="1/1"}={}){
+export async function browserChecks(origin,{only,part:share="1/1",install}={}){
 const [part,parts]=share.split("/").map(Number);assert.ok(part>=1&&part<=parts,"use a part such as 1/2");
 const browser=await chromium.launch({headless:true,...(process.platform==="darwin"?{executablePath:"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"}:{})});
 const failed=[];let passed=0,seen=0;
@@ -29,6 +29,7 @@ async function check(name,run,options){
   if(answer.file)return route.fulfill({status:200,contentType:"application/pdf",body:Buffer.from(answer.file)}).catch(()=>{});
   await route.fulfill({status:answer.status,contentType:"application/json",body:JSON.stringify(typeof answer.value==="function"?answer.value(request):answer.value)}).catch(()=>{});
  });
+ if(install)await install(context);
  const back=()=>page.evaluate(()=>history.back());
  // Everything that could close a dialog must leave it alone until the answer arrives.
  async function staysOpen(dialog,{typing=false}={}){
