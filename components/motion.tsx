@@ -64,8 +64,10 @@ export function SlideMark({className}:{className:string}){
    mark.hidden=!on;
    if(!on)return;
    const a=on.getBoundingClientRect(),b=track.getBoundingClientRect();
-   Object.assign(mark.style,{width:a.width+"px",height:a.height+"px",
-    transform:`translate(${a.left-b.left-track.clientLeft+track.scrollLeft}px, ${a.top-b.top-track.clientTop+track.scrollTop}px)`});
+   // A window that opens is still scaled. Measured against the track's own width, the mark fits once it has grown.
+   const scale=b.width/parseFloat(getComputedStyle(track).width)||1;
+   Object.assign(mark.style,{width:a.width/scale+"px",height:a.height/scale+"px",
+    transform:`translate(${(a.left-b.left)/scale-track.clientLeft+track.scrollLeft}px, ${(a.top-b.top)/scale-track.clientTop+track.scrollTop}px)`});
   };
   place();
   // The first placement does not glide in from the corner.
