@@ -179,7 +179,7 @@ await check("the forms show what was known at once, keep typed text when the cur
   await link("Webhook endpoint");await page.getByLabel("HTTPS endpoint").waitFor();
   // Somebody else changes the days meanwhile.
   const held=gate();set("GET /api/manage/settings",{...known,retention_days:90},{hold:held});await link("Branding");await name.waitFor();
-  assert.equal(await name.inputValue(),"Northstar Studio");assert.equal(await page.locator("main .content-loading").count(),0);assert.equal(await button.isDisabled(),true);
+  assert.equal(await name.inputValue(),"Northstar Studio");assert.equal(await page.locator("main [data-page-loader]").count(),0);assert.equal(await button.isDisabled(),true);
   await name.fill("Northstar Legal");held.release();await page.waitForFunction(()=>document.querySelector("#retention").value==="90");
   assert.equal(await name.inputValue(),"Northstar Legal");assert.equal(await days.inputValue(),"90");await button.click();await page.getByText("Branding saved.").waitFor();
   const sent=bodies.pop();assert.deepEqual([sent.brandName,sent.retentionDays],["Northstar Legal",90]);

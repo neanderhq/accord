@@ -69,7 +69,7 @@ export function EnvelopeEditor({id,initialEnvelope,...props}:{id?:string;workspa
     replaceAddress(withEnvelopeStep(location.href,"details"));
   }} onDeleted={()=>{onSaved?.(true);if(onDismiss)onDismiss();else router.push("/envelopes");}}/>;
   const listed=workspace.envelopes.find(envelope=>envelope.id===id)?.title;
-  if(!e)return <div className="draft-editor">{!onDismiss&&error&&<TabTitle name="Envelope unavailable"/>}{onDismiss&&<EnvelopeTopBar title={listed??(error?"Envelope unavailable":"Loading envelope…")} tab={listed??(error?"Envelope unavailable":"")} description={error?"This envelope could not be opened.":"Loading saved documents and recipients."} onDismiss={onDismiss}/>}<div className="envelope-loading"><ErrorNotice error={error}/>{!error&&<ContentLoader page label="Loading envelope"/>}</div></div>;
+  if(!e)return <div className="draft-editor">{!onDismiss&&error&&<TabTitle name="Envelope unavailable"/>}{onDismiss&&<EnvelopeTopBar title={listed??(error?"Envelope unavailable":"Loading envelope…")} tab={listed??(error?"Envelope unavailable":"")} description={error?"This envelope could not be opened.":"Loading saved documents and recipients."} onDismiss={onDismiss}/>}<div className="envelope-loading"><ErrorNotice error={error}/>{!error&&<ContentLoader size={onDismiss?"small":undefined} label="Loading envelope"/>}</div></div>;
   if(sent)return <EnvelopeSent envelope={e} workspace={workspace} canManage={canManage} error={sent.problem} onDismiss={onDismiss} onDetails={()=>{setPassed(true);setSent(null);}}/>;
   return <EnvelopeView {...props} envelope={e} setEnvelope={setE} addressed={!!id||!!onDismiss} arrived={passed}/>;
 }

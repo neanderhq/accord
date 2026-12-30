@@ -117,8 +117,9 @@ html.dark { color-scheme: dark; }
 /* Also on the built-in "not found" page, which otherwise follows the computer. */
 html body { background: var(--background); color: var(--foreground); }
 /* A document people sign or print is paper: white in both modes, with the light colors above. */
+:root.dark{--heart-color:#d4d4d4}
 .dark [data-paper] { color-scheme: light; background: #fff; color: #171717; }
-:root{--control:36px;--motion-popup:200ms;--motion-panel:300ms;--motion-ease:cubic-bezier(.22,.61,.36,1)}
+:root{--heart-color:#861a8b;--control:36px;--motion-popup:200ms;--motion-panel:300ms;--motion-ease:cubic-bezier(.22,.61,.36,1)}
 /* Buttons and fields are 36px high, and 44px on phones, for touch and for people who sign. */
 @media(max-width:719px),(pointer:coarse){:root{--control:44px}}
 .signing-page{--control:44px}
@@ -144,17 +145,12 @@ html body { background: var(--background); color: var(--foreground); }
 .brand-link{display:inline-flex;align-items:center;min-width:0;width:fit-content;max-width:100%;color:var(--foreground);text-decoration:none;border-radius:6px}
 .brand>span{overflow-wrap:anywhere}
 .accord-brand-mark{display:block;width:28px;height:auto;flex-shrink:0;object-fit:contain}
-.workspace-loading{display:grid;place-items:center;min-height:100svh;min-height:100dvh;width:100%;background:var(--background)}
-.workspace-loading-mark{display:block;width:48px;height:auto;object-fit:contain;animation:workspace-loading-spin 3s linear infinite}
-@keyframes workspace-loading-spin{to{transform:rotate(360deg)}}
-@media(prefers-reduced-motion:reduce){.workspace-loading-mark{animation:none}}
 .workspace-scope{display:contents}
 /* Content sliding in never makes the page wider or longer; clip keeps the sticky header working. */
 .app-main{position:relative;overflow:clip}
-.content-loading{width:100%;padding:24px 0}
 /* The previous page already covered the wait, so this placeholder fades in at once. */
 .route-waiting [data-page-loader]{animation-delay:0s}
-.content-loading-shapes{display:flex;flex-direction:column;gap:20px}
+.part-loading{display:flex;flex-direction:column;gap:8px;padding:8px 0}
 .skeleton-shimmer{position:relative;overflow:hidden}
 .skeleton-shimmer::after{content:"";position:absolute;inset:0;transform:translateX(-100%);background:linear-gradient(90deg,transparent,var(--shimmer),transparent);animation:content-shimmer 1.8s ease-in-out infinite}
 @keyframes content-shimmer{to{transform:translateX(100%)}}

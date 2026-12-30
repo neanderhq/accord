@@ -23,7 +23,7 @@ async function layout(drawer){
 
 await check("a sent envelope: one title, status, a white page to read, a fixed bar, and nothing to fill in",async({page,list,show})=>{
  const drawer=await show(),[shown]=list,box=await drawer.boundingBox();assert.equal(box.x,468);assert.equal(box.width,960);
- assert.equal(await drawer.locator(".app-sidebar,.workspace-loading,.app-layout").count(),0);assert.equal(await page.getByRole("dialog",{name:shown.title,exact:true}).count(),1);assert.equal(await drawer.locator(".draft-heading .status").textContent(),"Awaiting signature");
+ assert.equal(await drawer.locator(".app-sidebar,[data-app-loader],.app-layout").count(),0);assert.equal(await page.getByRole("dialog",{name:shown.title,exact:true}).count(),1);assert.equal(await drawer.locator(".draft-heading .status").textContent(),"Awaiting signature");
  await layout(drawer);assert.equal(await drawer.locator("input,textarea,select,[role=combobox],ol").count(),0);assert.deepEqual(await drawer.getByRole("tab").allInnerTexts(),["Overview","Activity"]);
  const heading=drawer.locator(".draft-heading"),before=await heading.boundingBox();await drawer.locator(".draft-body").evaluate(el=>{el.scrollTop=600;});assert.deepEqual(await heading.boundingBox(),before);
  for(const text of ["Fixture folder","fixture","A fictional note","avery@client.test","Fixture agreement.pdf"])await drawer.getByText(text,{exact:true}).first().waitFor();assert.doesNotMatch(await drawer.evaluate(el=>el.textContent),/routing|freeze|frozen|crop box/i);
