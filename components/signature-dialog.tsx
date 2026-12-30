@@ -81,7 +81,7 @@ export function SignatureDialog({kind,name,marks,filled,onUse,onEmpty,onClose}:{
   <DialogHeader><DialogTitle>{signature?"Your signature":"Your initials"}</DialogTitle><DialogDescription>{signature?"Make it once. It is used wherever you sign.":"Make them once. They are used wherever they are needed."}</DialogDescription></DialogHeader>
   <form className="grid gap-5" noValidate onSubmit={event=>{event.preventDefault();use();}}>
    <Tabs value={mode} onValueChange={value=>{generation.current++;setLoading(false);setMode(value);setProblem("");}} className="gap-5">
-    <TabsList className="grid w-full grid-cols-3 group-data-[orientation=horizontal]/tabs:h-12"><TabsTrigger value="type">Type</TabsTrigger><TabsTrigger value="draw">Draw</TabsTrigger><TabsTrigger value="upload">Upload</TabsTrigger></TabsList>
+    <TabsList className="max-sm:grid max-sm:w-full max-sm:grid-cols-3 max-sm:group-data-[orientation=horizontal]/tabs:h-12"><TabsTrigger value="type">Type</TabsTrigger><TabsTrigger value="draw">Draw</TabsTrigger><TabsTrigger value="upload">Upload</TabsTrigger></TabsList>
     <TabsContent value="type" className="grid gap-5">
      <div className="grid gap-2"><Label htmlFor="signature-text">{signature?"Full name":"Initials"}</Label><Input ref={input} id="signature-text" className="h-11" autoComplete="off" maxLength={signature?100:10} value={value} aria-invalid={!!said||undefined} aria-describedby={said?"signature-problem":undefined} onFocus={event=>event.target.select()} onChange={event=>change(event.target.value)}/>{message}</div>
      {signature?<div className="grid gap-2"><p id="signature-shows" className="text-sm font-medium">Show in the document</p>
