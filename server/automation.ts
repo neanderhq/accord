@@ -9,7 +9,7 @@ import { fail } from "./errors";
 import { usualSubject } from "../lib/model";
 import { renderEmail } from "./email-template";
 import { authConfiguration } from "./auth";
-import { mailConfigured, providerSend } from "./managed-mail";
+import { mailConfigured, providerSend, attachmentBytes, maxMailBytes, type PdfAttachment } from "./managed-mail";
 import { logoAddress } from "./pictures";
 import { publicVerificationKind, publicVerificationPerTick } from "./public-verification-mail";
 export { mailConfigured, providerSend } from "./managed-mail";
@@ -25,7 +25,7 @@ export function publicOrigin(){
  }
  return url.origin;
 }
-export async function queueMail(c:PoolClient,v:{companyId:string;envelopeId?:string;recipientId?:string;senderUserId?:string;kind:string;key:string;email:string;subject:string;text:string;actionUrl?:string;tokenHash?:string;actionTokenId?:string;signingClaimId?:string;replyTo?:string}) {
+export async function queueMail(c:PoolClient,v:{companyId:string;envelopeId?:string;recipientId?:string;senderUserId?:string;statusEvent?:string;kind:string;key:string;email:string;subject:string;text:string;actionUrl?:string;tokenHash?:string;actionTokenId?:string;signingClaimId?:string;replyTo?:string}) {
  // Returns true only when a new job was queued (the event key dedupes repeats).
  return ((await c.query("INSERT INTO delivery_jobs(company_id,envelope_id,recipient_id,kind,event_key,payload,created_at) VALUES($1,$2,$3,$4,$5,$6,clock_timestamp()) ON CONFLICT(event_key) DO NOTHING",[v.companyId,v.envelopeId??null,v.recipientId??null,v.kind,v.key,seal(v)])).rowCount??0)>0;
 }
@@ -79,6 +79,21 @@ export async function queueSentCopies(c:PoolClient,e:CopiedEnvelope,only?:string
  }
 }
 export type StatusNotificationOptions={completionPending?:boolean};
+function completionMail(job:{kind:string},payload:{statusEvent?:string}){
+ return ['completion_copy','external_completion_copy'].includes(job.kind)||(job.kind==='sender_notification'&&payload.statusEvent==='completed');
+}
+export async function completionAttachments(c:PoolClient,job:{envelope_id:string;company_id:string}):Promise<{attachments:PdfAttachment[]}|{error:string}>{
+ // Require one saved final PDF per source document; never regenerate signed evidence.
+ const {rows}=await c.query(`SELECT o.id,octet_length(o.bytes) AS size FROM documents d
+   JOIN envelopes e ON e.id=d.envelope_id
+   LEFT JOIN outputs o ON o.document_id=d.id AND o.envelope_id=e.id AND o.kind='signed_pdf'
+   WHERE e.id=$1 AND e.company_id=$2 ORDER BY d.id`,[job.envelope_id,job.company_id]);
+ if(!rows.length||rows.some(row=>!row.id))return {error:'Required signed PDFs are unavailable; completion email was not sent'};
+ if(rows.reduce((total,row)=>total+attachmentBytes(row.size),0)>maxMailBytes)return {error:'Email exceeds the managed email size limit; required PDFs were not sent'};
+ const files=(await c.query<{name:string;bytes:Buffer;sha256:string}>('SELECT name,bytes,sha256 FROM outputs WHERE envelope_id=$1 AND id=ANY($2::uuid[]) ORDER BY document_id',[job.envelope_id,rows.map(row=>row.id)])).rows;
+ if(files.length!==rows.length||files.some(file=>hash(file.bytes)!==file.sha256))return {error:'Stored file verification failed; completion email was not sent'};
+ return {attachments:files.map(({name,bytes})=>({name,bytes}))};
+}
 const statusEvents=['sent','sent_verification_only','viewed','signed','completed','declined','voided','expired'];
 export async function queueStatus(c:PoolClient,e:any,event:string,eventId:string,options:StatusNotificationOptions={}) {
  if(!e.id||!statusEvents.includes(event))return;
@@ -94,7 +109,7 @@ export async function queueStatus(c:PoolClient,e:any,event:string,eventId:string
     JOIN "user" u ON u.id=m.user_id WHERE e.id=$1 AND e.company_id=$2`,[e.id,e.company_id,event==='signed'])).rows[0];
   if(owner?.wants&&!(event==='completed'&&recipients.some(r=>r.email.trim().toLowerCase()===owner.email.trim().toLowerCase()))){
    const actionUrl=`${publicOrigin()}/envelopes/${e.id}`;
-   await queueMail(c,{companyId:e.company_id,envelopeId:e.id,senderUserId:owner.id,kind:'sender_notification',key:`notify:${eventId}`,email:owner.email,
+   await queueMail(c,{companyId:e.company_id,envelopeId:e.id,senderUserId:owner.id,statusEvent:event,kind:'sender_notification',key:`notify:${eventId}`,email:owner.email,
      subject:`Envelope ${event}: ${e.title}`,
      text:`"${e.title}" is now ${event}. The activity record keeps every step. View the envelope: ${actionUrl}`,actionUrl});
   }
@@ -119,6 +134,7 @@ export async function queueStatus(c:PoolClient,e:any,event:string,eventId:string
 // Check immediately before every transport call while holding the envelope lock.
 // The same check runs for automatic and manual retries.
 export async function deliveryEligibility(c:PoolClient,job:any,payload:any):Promise<'eligible'|'cancelled'|'waiting'> {
+ if(completionMail(job,payload)&&!job.envelope_id)return 'cancelled';
  if(job.kind==='sender_notification'){
   if(!job.envelope_id||typeof payload.senderUserId!=='string'||!payload.senderUserId)return 'cancelled';
   // Use the same membership-before-envelope lock order as team reassignment.
@@ -127,6 +143,7 @@ export async function deliveryEligibility(c:PoolClient,job:any,payload:any):Prom
   if(!membership.rowCount)return 'cancelled';
  }
  if(job.envelope_id){const e=(await c.query('SELECT e.*,l.deleted_at FROM envelopes e LEFT JOIN envelope_lifecycle l ON l.envelope_id=e.id WHERE e.id=$1 FOR UPDATE OF e',[job.envelope_id])).rows[0];if(!e||e.deleted_at)return 'cancelled';
+  if(completionMail(job,payload)&&e.state!=='completed')return 'cancelled';
   if(job.kind==='sender_notification'){
    if(e.company_id!==job.company_id||e.owner_id!==payload.senderUserId)return 'cancelled';
    const owner=(await c.query<{email:string}>('SELECT email FROM "user" WHERE id=$1 FOR SHARE',[e.owner_id])).rows[0];
@@ -240,7 +257,9 @@ export async function runJobs(transport?:Parameters<typeof providerSend>[1]){
      const s=(await c.query(`SELECT s.brand_name,s.brand_color,${logoAddress} AS logo FROM company_settings s WHERE s.company_id=$1`,[j.company_id])).rows[0],company=(await c.query('SELECT name FROM companies WHERE id=$1',[j.company_id])).rows[0];
      const name=s?.brand_name||company.name,color=/^#[a-fA-F0-9]{6}$/.test(s?.brand_color??'')?s.brand_color:'#2563eb';
      const m=renderEmail({kind:j.kind,subject:p.subject,text:p.text,actionUrl:p.actionUrl,company:name,brandColor:color,logo:s?.logo&&publicOrigin()+s.logo});
-     r=await providerSend({...p,text:m.text,html:m.html,key:j.event_key},transport);result.mail++;
+     const files=completionMail(j,p)?await completionAttachments(c,j):{attachments:undefined};
+     if('error' in files)r={status:'failed',detail:files.error};
+     else {r=await providerSend({...p,text:m.text,html:m.html,attachments:files.attachments},transport);result.mail++;}
     }
     const count=['retry','failed','uncertain','provider_accepted'].includes(r.status)?1:0;
     if(r.status==='retry'&&j.attempts>=4)r.status='failed';

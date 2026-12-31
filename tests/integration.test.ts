@@ -2710,3 +2710,107 @@ test("an invitation says whose workspace it is, on its page and in its email",as
  const job=(await getPool().query("SELECT payload FROM delivery_jobs WHERE event_key=$1",[`invite:${invited.id}`])).rows[0];assert.ok(automation.unseal<{text:string}>(job.payload).text.startsWith(`Synthetic admin invites you to the workspace of ${name}`));
  await f.cancelInvitation(p,invited.id);await denied(f.checkInvitation({token}),"INVITE_CANCELLED");
 });
+
+test("completion emails attach saved final PDFs for both parties, owner and copy recipient without early or duplicate attachments",async()=>{
+ const pool=getPool(),owner={...sender(),userId:randomUUID(),email:`fictional-owner-${randomUUID()}@example.com`};
+ await transaction(async c=>{
+  await c.query('INSERT INTO "user"(id,name,email,email_verified) VALUES($1,$2,$3,true)',[owner.userId,"Fictional attachment owner",owner.email]);
+  await c.query("INSERT INTO memberships(company_id,user_id,role) VALUES($1,$2,'sender')",[owner.companyId,owner.userId]);
+ });
+ const recipients=[{id:randomUUID(),name:"Avery Morgan",email:"fictional-avery@qa.test",order:1},{id:randomUUID(),name:"Jordan Lee",email:"fictional-jordan@qa.test",order:2}];
+ let e=await workflow.createEnvelope(owner,"Synthetic completion attachments #579");
+ const fixtures:(Awaited<ReturnType<typeof signingPdfFixture>>&{documentId:string})[]=[];
+ for(const rotations of [[0,90],[180,270]]){
+  const fixture=await signingPdfFixture(rotations,randomUUID(),recipients.map(r=>r.id));
+  e=await workflow.uploadDocument(owner,e.id,e.version,`Fictional ${rotations.join("-")}.pdf`,fixture.bytes);
+  const documentId=e.documents.find(d=>!fixtures.some(f=>f.documentId===d.id))!.id;
+  fixture.fields.forEach(field=>{field.documentId=documentId;});fixtures.push({...fixture,documentId});
+ }
+ const fields=fixtures.flatMap(f=>f.fields),values=Object.assign({},...fixtures.map(f=>f.values)) as Record<string,string>;
+ e=await workflow.saveDraft(owner,e.id,{version:e.version,title:e.title,routing:"sequential",recipients,fields,copies:[copyPerson("fictional-archive@qa.test")]});
+
+ const config={AWS_REGION:"ap-south-1",NEANDER_EMAIL_FROM:"fictional-sender@example.com",AWS_SES_CONFIGURATION_SET:"isolated-attachments",WEBHOOK_DISPATCH_ENABLED:"0"};
+ const saved=Object.fromEntries(Object.keys(config).map(key=>[key,process.env[key]]));
+ Object.assign(process.env,config);
+ type Command=Parameters<NonNullable<Parameters<typeof automation.runJobs>[0]>>[0];
+ const captured:Command['input'][]=[];
+ let throttle=true;
+ // This transport is always injected: no test message can reach SES.
+ const transport:NonNullable<Parameters<typeof automation.runJobs>[0]>=async command=>{
+  if(command.input.Content?.Simple?.Subject?.Data?.includes(e.title)){
+   captured.push(command.input);
+   if(command.input.Content.Simple.Attachments?.length&&throttle){throttle=false;throw Object.assign(new Error("Synthetic throttle"),{name:"TooManyRequestsException"});}
+  }
+  return {MessageId:`synthetic-${captured.length}`};
+ };
+ const destination=(email:string)=>email.replace('@qa.test','@example.com');
+ const deliver=async()=>{
+  // Keep application verification guards intact. Only this fixture's encrypted
+  // queue destinations use reserved example.com addresses to exercise SES mapping.
+  for(const job of (await pool.query('SELECT id,payload FROM delivery_jobs WHERE envelope_id=$1',[e.id])).rows){
+   const payload=automation.unseal(job.payload);
+   await pool.query('UPDATE delivery_jobs SET payload=$2 WHERE id=$1',[job.id,automation.seal({...payload,email:destination(payload.email)})]);
+  }
+  await pool.query("UPDATE delivery_jobs SET created_at='1900-01-01',next_at=now() WHERE envelope_id=$1 AND status IN ('pending','retry','waiting')",[e.id]);
+  await automation.runJobs(transport);
+ };
+ try{
+  await workflow.sendEnvelope(owner,e.id,{version:e.version,confirmed:true,expiresInDays:7});
+  // Queue aging below prioritizes this fixture, without scheduling extra reminders.
+  await pool.query('UPDATE envelope_lifecycle SET reminder_days=0 WHERE envelope_id=$1',[e.id]);
+  const requests=(await pool.query("SELECT recipient_id,payload FROM delivery_jobs WHERE envelope_id=$1 AND kind='signing_request'",[e.id])).rows;
+  const access=recipients.map(r=>({token:new URL(automation.unseal(requests.find(j=>j.recipient_id===r.id)!.payload).actionUrl).pathname.split('/').at(-1)!}));
+  await deliver();assert.equal(captured.length,1);assert.equal(captured[0].Content?.Simple?.Attachments,undefined);
+  const submissions=recipients.map(r=>({idempotencyKey:randomUUID(),values:Object.fromEntries(fields.filter(f=>f.recipientId===r.id).map(f=>[f.id,values[f.id]]))}));
+  for(let person=0;person<2;person++){
+   for(const action of ['consent','submit']){
+    const response=await recipientAction(new Request(origin+`/api/sign/${access[person].token}/${action}`,{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify(action==='consent'?{accepted:true}:submissions[person])}),{params:Promise.resolve({token:access[person].token,action})});
+    assert.equal(response.status,200);
+   }
+   if(person===0){
+    assert.equal((await workflow.getEnvelope(owner,e.id)).outputs.length,0);
+    // Include a pre-upgrade sender job without event metadata, then delay both
+    // owner notices until completion to ensure neither acquires attachments.
+    const notice=(await pool.query("SELECT payload FROM delivery_jobs WHERE envelope_id=$1 AND kind='sender_notification'",[e.id])).rows[0];
+    await transaction(c=>automation.queueMail(c,{...automation.unseal(notice.payload),statusEvent:undefined,key:`legacy-notice:${e.id}`}));
+    // Deliver the second signing request, but deliberately delay the owner notices.
+    await pool.query("UPDATE delivery_jobs SET next_at=now()+interval '1 day' WHERE envelope_id=$1 AND kind='sender_notification'",[e.id]);
+    await pool.query("UPDATE delivery_jobs SET next_at=now() WHERE envelope_id=$1 AND kind='signing_request' AND status='waiting'",[e.id]);
+    await automation.runJobs(transport);
+    assert.equal(captured.length,2);assert.ok(captured.every(m=>!m.Content?.Simple?.Attachments));
+   }
+  }
+  const stored=(await pool.query("SELECT * FROM outputs WHERE envelope_id=$1 AND kind='signed_pdf' ORDER BY document_id",[e.id])).rows;
+  assert.equal(stored.length,2);
+  await deliver();
+  const retry=(await pool.query("SELECT id FROM delivery_jobs WHERE envelope_id=$1 AND status='retry'",[e.id])).rows;
+  assert.equal(retry.length,1);await deliver();
+  const completed=captured.filter(m=>m.Content?.Simple?.Attachments?.length);
+  assert.equal(completed.length,5,"four completion recipients plus one throttled attempt");
+  assert.deepEqual(new Set(completed.flatMap(m=>m.Destination?.ToAddresses??[])),new Set([...recipients.map(r=>destination(r.email)),owner.email,'fictional-archive@example.com']));
+  const oldNotices=captured.filter(m=>m.Content?.Simple?.Subject?.Data===`Envelope signed: ${e.title}`);
+  assert.equal(oldNotices.length,2);
+  assert.ok(oldNotices.every(m=>!m.Content?.Simple?.Attachments),"delayed and legacy signed notifications must not attach final PDFs");
+  for(const message of completed){
+   const attachments=message.Content!.Simple!.Attachments!;assert.equal(attachments.length,2);
+   for(let i=0;i<attachments.length;i++){
+    const attachment=attachments[i];assert.equal(attachment.ContentType,'application/pdf');assert.equal(attachment.ContentDisposition,'ATTACHMENT');assert.equal(attachment.ContentTransferEncoding,'BASE64');
+    assert.match(attachment.FileName!,/^[a-zA-Z0-9._ -]+\.pdf$/);
+    assert.deepEqual(Buffer.from(attachment.RawContent!),stored[i].bytes);
+   }
+  }
+  for(const file of stored)await assertPdfMatchesScreen(Buffer.from(completed[0].Content!.Simple!.Attachments![stored.indexOf(file)].RawContent!),fixtures.find(f=>f.documentId===file.document_id)!.marks);
+  const jobs=(await pool.query("SELECT id,status FROM delivery_jobs WHERE envelope_id=$1 ORDER BY id",[e.id])).rows;
+  assert.ok(jobs.every(j=>j.status==='provider_accepted'));
+  const completion=(await pool.query("SELECT id FROM audit_events WHERE envelope_id=$1 AND event='completed'",[e.id])).rows[0];
+  await Promise.all([0,1].map(()=>transaction(c=>automation.queueStatus(c,{...e,company_id:owner.companyId},'completed',completion.id))));
+  for(let i=0;i<2;i++)assert.equal((await workflow.submit(access[i],submissions[i])).idempotent,true);
+  const count=captured.length;await deliver();assert.equal(captured.length,count);
+  assert.deepEqual((await pool.query("SELECT id,status FROM delivery_jobs WHERE envelope_id=$1 ORDER BY id",[e.id])).rows,jobs);
+ }finally{
+  // Leave no deliverable fictional non-.test destinations behind, even on assertion failure.
+  await pool.query("UPDATE delivery_jobs SET status='cancelled' WHERE envelope_id=$1 AND status<>'provider_accepted'",[e.id]);
+  await pool.query('UPDATE "user" SET email=$2 WHERE id=$1',[owner.userId,`${owner.userId}@qa.test`]);
+  for(const [key,value] of Object.entries(saved))if(value===undefined)delete process.env[key];else process.env[key]=value;
+ }
+});
