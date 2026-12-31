@@ -230,7 +230,7 @@ await check("an envelope opened before is there at once, and what changed meanwh
   const link=page.locator(".document-link").first(),close=async()=>{await page.keyboard.press("Escape");await drawer.waitFor({state:"detached"});};
   await show();const whole=await drawer.innerText();await close();
   let open;const held=new Promise(resolve=>{open=resolve;});await page.route("**/api/envelopes/*",async route=>{await held;await route.fallback();});
-  await link.click();await drawer.locator("#envelope-now").waitFor();assert.equal(await drawer.locator(".content-loading").count(),0);assert.equal(await drawer.innerText(),whole);
+  await link.click();await drawer.locator("#envelope-now").waitFor();assert.equal(await drawer.locator("[data-page-loader]").count(),0);assert.equal(await drawer.innerText(),whole);
   Object.assign(list[0],{state:"part-signed",version:list[0].version+1,recipients:[signed("Avery Morgan",1),list[0].recipients[1]]});open();await wait(async()=>/^Waiting for Jordan Lee\./.test(await sentence(drawer)),"the newer state did not follow");
 },()=>({list:[sentEnvelope("sent")]}));
 await check("while people sign, the page keeps up by itself and leaves an open dialog alone",async({page,list,show})=>{

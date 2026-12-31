@@ -10,6 +10,7 @@ import { outputName,outputPages,outputPicture,useSaving } from "./downloads";
 import { SigningHeader } from "./signing";
 import { Button } from "./ui/button";
 import { SecretInput } from "./secret-input";
+import { ContentLoader } from "./content-loader";
 import { Label } from "./ui/label";
 import { useTabTitle } from "./tab-title";
 import { TaskAnswer,useTask } from "./use-task";
@@ -52,6 +53,7 @@ function CompletionAccess({token}:{token:string}) {
  },[token]);
  const needsCode=error instanceof ApiError&&(error.code==="CODE_REQUIRED"||error.code==="CODE_INVALID");
  useTabTitle(value?.title);
+ if(!value&&!error)return <div className="signing-layout"><SigningHeader/><main className="signing-content"><ContentLoader label="Checking your download link"/></main></div>;
  return <div className="signing-layout"><SigningHeader/><main className="signing-content max-w-3xl">
    <p className="eyebrow">{value?.asSent?"Your copy":"Completion record"}</p><h1>{value?.title??"Completed documents"}</h1>
    <p className="my-4">{value?.asSent?`${value.sender??"The sender"} sent these documents to be signed. This is your copy, before anyone’s signature. You don’t have to do anything.`:value?.pdfsOnly?"Read-only access to the signed PDFs.":"Read-only access to the flattened PDFs and evidence receipt."} Every download is checked against its SHA-256 digest.</p>
@@ -61,6 +63,6 @@ function CompletionAccess({token}:{token:string}) {
        <Label htmlFor="completion-code">Recipient access code</Label>
        <SecretInput what="access code" id="completion-code" name="code" maxLength={64} autoComplete="off" required/>
        <Button disabled={busy}>{busy?"Checking…":"Open completed documents"}</Button>
-     </form>:busy&&<p role="status">Checking your download link…</p>}
+     </form>:null}
  </main></div>;
 }

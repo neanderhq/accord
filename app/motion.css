@@ -36,7 +36,7 @@
   [data-panel-enter="back"] { animation-name: ui-from-start; }
   [data-content-enter] { animation: ui-fade-in var(--motion-page) var(--motion-out) backwards; }
   /* A wait shorter than this never shows a loader. */
-  :is([data-app-loader], [data-page-loader]) { animation: ui-fade-in 160ms ease-out 140ms backwards; }
+  :is([data-app-loader], [data-page-loader], [data-part-loader]) { animation: ui-fade-in 160ms ease-out 140ms backwards; }
 
   [data-slide-ready] > [data-slide-mark] { transition: transform var(--motion-page) var(--motion-out), width var(--motion-page) var(--motion-out), height var(--motion-page) var(--motion-out); }
 
@@ -51,3 +51,31 @@
   [data-motion="dialog"][data-state="closed"] { animation: ui-dialog-out 160ms var(--motion-in) forwards; }
   [data-motion="drawer"][data-state="closed"] { animation: ui-drawer-out 220ms var(--motion-in) forwards; }
 }
+
+/* The logo while an app or a whole page loads: a slow, small heartbeat, and thin rings that leave the logo and fade.
+   Only transform and opacity move, so it stays smooth while the page is busy. Same file in every app. */
+[data-heart] { --heart-size: 48px; --heart-time: 3.2s; position: relative; display: grid; width: var(--heart-size); height: var(--heart-size); place-items: center; }
+[data-heart][data-size="small"] { --heart-size: 36px; }
+[data-heart-logo] { position: relative; display: grid; width: 100%; height: 100%; place-items: center; overflow: hidden; border-radius: 50%; }
+[data-heart-logo] > :is(img, svg) { display: block; width: 100%; height: 100%; object-fit: cover; }
+[data-heart-ring] { position: absolute; inset: 0; border: 1.5px solid var(--heart-color, var(--primary, currentColor)); border-radius: 50%; opacity: 0; pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-heart-logo] { animation: heart-beat var(--heart-time) ease-in-out infinite; }
+  [data-heart-ring] { animation: heart-ring var(--heart-time) cubic-bezier(0.2, 0.6, 0.35, 1) infinite; }
+  /* The rings leave with the two beats. */
+  [data-heart-ring]:nth-of-type(1) { animation-delay: 0.3s; }
+  [data-heart-ring]:nth-of-type(2) { animation-delay: 0.8s; }
+}
+@keyframes heart-beat { 0%, 44%, 100% { transform: scale(1); } 10% { transform: scale(1.07); } 19% { transform: scale(1.005); } 28% { transform: scale(1.04); } }
+@keyframes heart-ring { 0% { transform: scale(1); opacity: 0; } 8% { opacity: 0.45; } 75%, 100% { transform: scale(2.1); opacity: 0; } }
+/* A picture is the whole logo. An icon stands on the logo's color, as in the menu. */
+[data-heart-logo]:has(> svg) { background: var(--product-mark, #18181b); color: var(--product-mark-foreground, #fff); }
+[data-heart-logo] > svg { width: 56%; height: 56%; }
+/* A drawer that opens over a page that still loads: only the one in front beats. */
+body:has([role="dialog"] [data-heart]) [data-heart]:not([role="dialog"] *) { visibility: hidden; }
+/* Room for the rings, so they are never cut off and never make a scroll bar. */
+[data-app-loader], [data-page-loader] { display: grid; place-items: center; overflow: clip; }
+[data-app-loader] { min-height: 100dvh; background: var(--background); }
+[data-page-loader] { width: 100%; min-height: min(56dvh, 480px); padding: 40px 16px; }
+[data-page-loader]:has([data-size="small"]) { min-height: 200px; }
+[role="dialog"]:is([data-motion="drawer"], [data-drawer]) [data-page-loader] { min-height: min(56dvh, 480px); }

@@ -119,7 +119,7 @@ async function captureGallery(origin: string) {
     }
     async function capture(name: string, content: Locator) {
       await page.mouse.move(0, 0);
-      await page.locator(':is(main[aria-busy="true"], .workspace-loading, .content-loading, .pdf-loading):visible')
+      await page.locator(':is(main[aria-busy="true"], [data-app-loader], [data-page-loader], [data-part-loader], .pdf-loading):visible')
         .first().waitFor({ state: "hidden" });
       await page.evaluate(async () => {
         const inter = await document.fonts.load('400 16px "Inter"');

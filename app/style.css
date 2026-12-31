@@ -117,8 +117,9 @@ html.dark { color-scheme: dark; }
 /* Also on the built-in "not found" page, which otherwise follows the computer. */
 html body { background: var(--background); color: var(--foreground); }
 /* A document people sign or print is paper: white in both modes, with the light colors above. */
+:root.dark{--heart-color:#d4d4d4}
 .dark [data-paper] { color-scheme: light; background: #fff; color: #171717; }
-:root{--control:36px;--motion-popup:200ms;--motion-panel:300ms;--motion-ease:cubic-bezier(.22,.61,.36,1)}
+:root{--heart-color:#861a8b;--control:36px;--motion-popup:200ms;--motion-panel:300ms;--motion-ease:cubic-bezier(.22,.61,.36,1)}
 /* Buttons and fields are 36px high, and 44px on phones, for touch and for people who sign. */
 @media(max-width:719px),(pointer:coarse){:root{--control:44px}}
 .signing-page{--control:44px}
@@ -144,17 +145,12 @@ html body { background: var(--background); color: var(--foreground); }
 .brand-link{display:inline-flex;align-items:center;min-width:0;width:fit-content;max-width:100%;color:var(--foreground);text-decoration:none;border-radius:6px}
 .brand>span{overflow-wrap:anywhere}
 .accord-brand-mark{display:block;width:28px;height:auto;flex-shrink:0;object-fit:contain}
-.workspace-loading{display:grid;place-items:center;min-height:100svh;min-height:100dvh;width:100%;background:var(--background)}
-.workspace-loading-mark{display:block;width:48px;height:auto;object-fit:contain;animation:workspace-loading-spin 3s linear infinite}
-@keyframes workspace-loading-spin{to{transform:rotate(360deg)}}
-@media(prefers-reduced-motion:reduce){.workspace-loading-mark{animation:none}}
 .workspace-scope{display:contents}
 /* Content sliding in never makes the page wider or longer; clip keeps the sticky header working. */
 .app-main{position:relative;overflow:clip}
-.content-loading{width:100%;padding:24px 0}
 /* The previous page already covered the wait, so this placeholder fades in at once. */
 .route-waiting [data-page-loader]{animation-delay:0s}
-.content-loading-shapes{display:flex;flex-direction:column;gap:20px}
+.part-loading{display:flex;flex-direction:column;gap:8px;padding:8px 0}
 .skeleton-shimmer{position:relative;overflow:hidden}
 .skeleton-shimmer::after{content:"";position:absolute;inset:0;transform:translateX(-100%);background:linear-gradient(90deg,transparent,var(--shimmer),transparent);animation:content-shimmer 1.8s ease-in-out infinite}
 @keyframes content-shimmer{to{transform:translateX(100%)}}
@@ -931,13 +927,11 @@ main.content-area .draft-editor{border:1px solid var(--border);border-radius:12p
 .file-tiles>.file-add:not(.sort-slot){display:block;padding:0;border:0;background:none}
 .file-add [data-slot=button]{width:100%;height:100%;flex-direction:column;border-style:dashed;border-radius:12px;box-shadow:none;background:none;color:var(--link)}
 [data-sorting]{user-select:none;-webkit-user-select:none}
-.sort-slot{position:absolute;left:0;top:0;border:1.5px dashed color-mix(in srgb,var(--primary) 60%,var(--border));border-radius:12px;background:color-mix(in srgb,var(--primary) 7%,transparent);pointer-events:none}
-[data-sort-list]>[data-dragging]{z-index:2;box-shadow:0 10px 28px rgb(0 0 0/.18),0 0 0 1px var(--primary);cursor:grabbing}
+.sort-slot{position:absolute;left:0;top:0;border-radius:12px;background:var(--muted);pointer-events:none}
+/* The whole card or row travels with the pointer, faded. Its place is a quiet empty slot. */
+[data-sort-list]>[data-dragging]{z-index:2;box-shadow:0 8px 24px rgb(0 0 0/.16);cursor:grabbing;opacity:.6}
 [data-sort-list]>[data-landing]{z-index:2}
-@media(prefers-reduced-motion:no-preference){
- [data-sorting]>:is([data-sort],.sort-slot):not([data-dragging]){transition:transform .32s cubic-bezier(.22,1.35,.36,1)}
- [data-sort-list]>[data-dragging]{scale:1.015}
-}
+@media(prefers-reduced-motion:no-preference){[data-sorting]>:is([data-sort],.sort-slot):not([data-dragging]){transition:transform .32s cubic-bezier(.22,1.35,.36,1)}}
 .person-grip:focus-visible,.place :is(.place-people,.place-tools,.place-jump) button:focus-visible{outline:2px solid var(--focus-soft);outline-offset:2px}
 /* People */
 .people-rows{position:relative;display:grid;margin:-10px 0;padding:0;list-style:none}
@@ -946,7 +940,7 @@ main.content-area .draft-editor{border:1px solid var(--border);border-radius:12p
 .people-rows>li+li:not(.sort-slot)::before{content:"";position:absolute;inset:0 0 auto;border-top:1px solid var(--border)}
 .people-rows>.sort-slot{position:absolute}
 .people-rows[data-sorting]>li::before{opacity:0}
-.people-rows>[data-dragging]{border-radius:8px;background:var(--card);box-shadow:0 0 0 8px var(--card),0 0 0 9px var(--primary),0 12px 32px 8px rgb(0 0 0/.18)}
+.people-rows>[data-dragging]{border-radius:8px;background:var(--card);box-shadow:0 0 0 8px var(--card),0 8px 24px 8px rgb(0 0 0/.16)}
 /* The icons have room for two in every row, so the fields of all lists end at the same place. */
 .person-row{--icon:min(40px,var(--control));display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) calc(2*var(--icon));gap:10px;align-items:start}
 .copy-list{display:grid;margin:0;padding:0;list-style:none}
@@ -1015,7 +1009,7 @@ main.content-area .draft-editor{border:1px solid var(--border);border-radius:12p
 .dark .place-desk{background:var(--background)}
 /* A question names a file or person, however long the name is. */
 :is([data-slot=alert-dialog-content],[data-slot=dialog-content]) :is([data-slot$=dialog-title],[data-slot$=dialog-description]){min-width:0;overflow-wrap:anywhere}
-.place-jump{position:sticky;top:0;z-index:5;display:flex;gap:6px;margin:0 -20px;padding:10px 20px;overflow-x:auto;background:inherit}
+.place-jump{position:sticky;top:0;z-index:5;display:flex;gap:6px;margin:0 -20px;padding:10px 20px;overflow:auto hidden;background:inherit}
 .place-jump button{flex:none;max-width:240px;min-height:var(--control);padding:0 12px;border:1px solid var(--border);border-radius:99px;background:var(--card);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
 .place-desk .document{max-width:700px;margin:16px auto 28px;scroll-margin-top:48px}
 .place-layer{position:absolute;inset:0}
@@ -1193,7 +1187,7 @@ main.content-area .draft-editor{border:1px solid var(--border);border-radius:12p
  .place-side h2{margin-bottom:6px}
  .place[data-open] :is(.place-people,.place-tools){display:none}
  .place-field{padding:0;border:0}
- .place-people>div{display:flex;gap:6px;overflow-x:auto}
+ .place-people>div{display:flex;gap:6px;overflow:auto hidden}
  .place-people button{flex:none;width:auto;max-width:220px}
  .place-tools>div{grid-template-columns:repeat(3,minmax(0,1fr))}
  .place-tools button{gap:6px;padding:0 8px}
@@ -1253,6 +1247,17 @@ main.content-area .draft-editor{border:1px solid var(--border);border-radius:12p
 .settings-card>.task-error:not(:empty){padding:16px 20px 0}
 .settings-section .field-help{font-size:13px;line-height:18px;color:var(--muted-foreground)}
 .email-guide{display:grid;gap:4px;margin:0;padding-left:20px;list-style:decimal}
+/* A few choices at their button. On a phone they are a sheet at the lower edge. */
+[data-button-popover] { display: grid; gap: 16px; width: 360px; max-width: calc(100vw - 32px); max-height: var(--radix-popover-content-available-height); padding: 16px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+[data-popover-head] { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; }
+[data-popover-head] h2 { margin: 0; align-self: center; font-size: 16px; line-height: 24px; font-weight: 600; overflow-wrap: anywhere; }
+[data-popover-head] p { grid-column: 1 / -1; margin: 0; font-size: 14px; line-height: 20px; color: var(--muted-foreground); }
+[data-popover-head] button { width: 32px; height: 32px; margin: -4px -6px -4px 0; color: var(--muted-foreground); }
+@media (max-width: 640px) {
+  [data-radix-popper-content-wrapper]:has(> [data-button-popover]) { inset: auto 0 0 !important; width: 100%; min-width: 0 !important; transform: none !important; }
+  [data-button-popover] { width: 100%; max-width: none; max-height: 85dvh; padding-bottom: calc(16px + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: 16px 16px 0 0; box-shadow: 0 0 0 100vmax rgb(0 0 0 / .5); --tw-enter-translate-y: 24px; }
+  [data-popover-head] button { width: 44px; height: 44px; margin: -10px -12px -10px 0; }
+}
 .share-list{display:grid;gap:2px;margin:0;padding:0;list-style:none}
 .share-list li{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;overflow-wrap:anywhere}
 .delivery-detail{display:block;margin-top:2px;font-size:13px;line-height:18px;color:var(--muted-foreground);white-space:normal;overflow-wrap:anywhere}
@@ -1291,7 +1296,7 @@ main.content-area .draft-editor{border:1px solid var(--border);border-radius:12p
 
 /* Shared with the other apps: setting rows, summary numbers and the filter that takes several values. */
 .app-layout { --edge: var(--shell-border); }
-:is([data-setting-rows], [data-summary])[data-panel] { border: 1px solid var(--edge); border-radius: 14px; background: var(--card); overflow: clip; }
+:is([data-setting-rows], [data-stat])[data-panel] { border: 1px solid var(--edge); border-radius: 14px; background: var(--card); overflow: clip; }
 [data-multi-select] { border-radius: 8px; }
 [data-multi-select] > svg { opacity: .5; }
 [data-setting-value] > .color-field { width: 180px; }
@@ -1303,11 +1308,26 @@ main.content-area .draft-editor{border:1px solid var(--border);border-radius:12p
 [data-setting-row] p { margin: 0; color: var(--muted-foreground); }
 [data-setting-row] p[role="alert"] { color: var(--destructive); }
 [data-setting-value] { min-width: 0; text-align: end; overflow-wrap: anywhere; }
-[data-picture-setting] { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
-[data-picture] { display: grid; place-items: center; width: 40px; height: 40px; flex: none; margin-inline-end: 4px; overflow: hidden; border-radius: 10px; background: var(--foreground); color: var(--background); font-weight: 600; }
+[data-picture-setting] { display: flex; justify-content: flex-end; }
+[data-picture] { display: grid; place-items: center; width: 40px; height: 40px; flex: none; overflow: hidden; border-radius: 10px; background: var(--foreground); color: var(--background); font-weight: 600; }
 [data-picture="photo"] { border-radius: 50%; background: none; }
 [data-picture]:has(> img) { background: #fff; box-shadow: 0 0 0 1px var(--edge); }
 [data-picture] > :is(img, [data-avatar]) { width: 100%; height: 100%; object-fit: contain; }
+/* The picture is its own button. A camera fades in over it, and a finger, which can't hover, gets a small badge instead. */
+[data-picture-button] { position: relative; display: block; flex: none; margin: 0; padding: 0; border: 0; border-radius: 10px; background: none; cursor: pointer; }
+[data-picture-button="photo"] { border-radius: 50%; }
+[data-picture-button]::after { content: ""; position: absolute; inset: -2px; }
+[data-picture-button] > [data-picture] { position: relative; }
+[data-picture-layer] { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(0 0 0 / 58%); color: #fff; opacity: 0; transition: opacity 150ms ease-out; }
+[data-picture-layer] > svg { width: 16px; height: 16px; stroke-width: 2; }
+:is([data-picture-button]:focus-visible, [data-picture-button][data-state="open"], [data-picture-button][aria-expanded="true"], [data-picture-button][data-busy]) [data-picture-layer] { opacity: 1; }
+@media (hover: hover) { [data-picture-button]:hover [data-picture-layer] { opacity: 1; } }
+[data-picture-badge] { position: absolute; right: -4px; bottom: -4px; display: none; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--card); color: var(--foreground); box-shadow: 0 0 0 1px var(--edge), 0 1px 2px rgb(0 0 0 / 12%); }
+[data-picture-badge] > svg { width: 12px; height: 12px; }
+@media (hover: none) { [data-picture-button]:not([data-busy]) > [data-picture-badge] { display: grid; } }
+[data-picture-wait] { animation: picture-wait 1s linear infinite; }
+@keyframes picture-wait { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { [data-picture-layer] { transition: none; } [data-picture-wait] { animation-duration: 3s; } }
 [data-setting-row="wide"] { grid-template: auto / minmax(0, 1fr); row-gap: 12px; }
 [data-setting-row="wide"] > [data-setting-value] { text-align: start; }
 /* The text and its field share one size, and the tick takes the pencil's place. The cross stands in the margin of the row, so nothing moves. */
@@ -1331,7 +1351,6 @@ body [data-inline-field] > textarea, body [data-inline-field] > textarea:focus {
   [data-setting-row=""] > [data-setting-value] { font-size: 16px; line-height: 24px; text-align: start; }
   [data-setting-row=""] > [data-setting-value] > button { font-size: 14px; }
   [data-picture-setting] { justify-content: flex-start; }
-  [data-setting-row] [data-picture-setting] > button { font-size: 14px; }
   [data-inline-text] { --buttons: 92px; gap: 0; justify-content: flex-start; }
   [data-inline-text] > button { width: 44px; height: 44px; margin-block: -10px; }
   [data-inline-text] > button + button { margin-inline: 0; }
@@ -1352,36 +1371,33 @@ body [data-inline-field] > textarea, body [data-inline-field] > textarea:focus {
   [data-setting-foot] > button { flex: 1; }
 }
 
-/* Numbers in equal columns. Each cell draws its upper and left line, and the outer ones fall outside the panel. summary-numbers.tsx */
-[data-summary] { container-type: inline-size; overflow: clip; }
-[data-summary]:not([data-panel]) { border-top: 1px solid var(--edge); }
-[data-summary] > dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: -1px 0 0 -1px; }
-[data-summary] > dl > div { min-width: 0; padding: 16px 24px; border: solid var(--edge); border-width: 1px 0 0 1px; }
-[data-summary] dt { font-size: 12px; line-height: 16px; color: var(--muted-foreground); }
-[data-summary] dd { margin: 2px 0 0; font-size: 20px; line-height: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
-[data-summary] dd > small { font-size: 12px; font-weight: 400; color: var(--muted-foreground); }
-[data-summary] dd[data-tone="quiet"] { color: var(--muted-foreground); }
-[data-summary] dd[data-tone="warning"] { color: #996106; }
-.dark [data-summary] dd[data-tone="warning"] { color: #e2ad60; }
-[data-summary] dd[data-tone="critical"] { color: var(--destructive); }
-[data-summary] > dl[data-count="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-[data-summary] > dl[data-count="5"] > :last-child { grid-column: span 2; }
-@container (max-width: 479px) { [data-summary] > dl > div { padding-inline: 16px 8px; } }
-@container (min-width: 480px) { [data-summary] > dl[data-count="6"] { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@container (min-width: 704px) {
-  [data-summary] > dl[data-count="4"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  [data-summary] > dl[data-count="5"] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-  [data-summary] > dl[data-count="5"] > :last-child { grid-column: auto; }
-}
-@container (min-width: 832px) { [data-summary] > dl[data-count="6"] { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
-/* The whole column opens what is behind its number. */
-[data-summary] dl > div:has(dd > button) { position: relative; transition: background-color 200ms; }
-[data-summary] dl > div:has(dd > button:hover) { background: color-mix(in srgb, var(--muted) 50%, var(--card)); }
-[data-summary] dd > button { float: right; display: grid; place-items: center; width: 28px; height: 28px; margin-inline-end: -8px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); cursor: pointer; }
-[data-summary] dd > button::after { content: ""; position: absolute; inset: 0; }
-[data-summary] dd > button:focus-visible { outline: 0; }
-[data-summary] dd > button:focus-visible::after { outline: 2px solid var(--focus-soft, rgb(37 99 235 / 45%)); outline-offset: -3px; }
-[data-summary] dd > button > svg { width: 16px; height: 16px; }
+/* Key numbers of a dashboard: a card each, with its icon. See stat-cards.tsx. The row never leaves a hole. */
+[data-stats] { container-type: inline-size; }
+[data-stats] > ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
+[data-stats] > ul > li { display: grid; min-width: 0; }
+[data-stats] > ul:is([data-count="3"], [data-count="5"]) > :last-child { grid-column: span 2; }
+[data-panel][data-stat] { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 16px; color: inherit; text-decoration: none; transition: background-color 200ms; }
+[data-stat-head] { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; font-size: 14px; line-height: 20px; color: var(--muted-foreground); }
+[data-stat-head] > svg { width: 32px; height: 32px; flex: none; }
+[data-stat-head] > [data-widget-icon][data-tile] { padding: 8px; }
+/* When a longer name wraps, the numbers still stand on one line. */
+[data-stat] > strong { display: flex; align-items: center; justify-content: space-between; margin-top: auto; font-size: 24px; line-height: 28px; font-weight: 600; letter-spacing: -.025em; font-variant-numeric: tabular-nums; }
+[data-stat] > small { font-size: 13px; line-height: 18px; color: var(--muted-foreground); }
+[data-stat] > strong > button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); cursor: pointer; }
+[data-stat] > strong > button::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+[data-stat] > strong > button > svg { width: 16px; height: 16px; }
+[data-stat]:is(a:focus-visible, :has(> strong > button:focus-visible)) { outline: 2px solid var(--focus-soft, rgb(37 99 235 / 45%)); outline-offset: 2px; }
+[data-stat] > strong > button:focus-visible { outline: 0; }
+@media (hover: hover) { [data-stat]:is(a, :has(> strong > button)):hover { background: color-mix(in srgb, var(--muted) 50%, var(--card)); } }
+@container (min-width: 560px) { [data-stats] > ul[data-count="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); } [data-stats] > ul[data-count="3"] > :last-child { grid-column: auto; } }
+@container (min-width: 560px) and (max-width: 859.98px) { [data-stats] > ul[data-count="5"] { grid-template-columns: repeat(6, minmax(0, 1fr)); } [data-stats] > ul[data-count="5"] > li { grid-column: span 2; } [data-stats] > ul[data-count="5"] > li:nth-child(n + 4) { grid-column: span 3; } }
+@container (min-width: 720px) { [data-stats] > ul[data-count="4"] { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@container (min-width: 860px) { [data-stats] > ul[data-count="5"] { grid-template-columns: repeat(5, minmax(0, 1fr)); } [data-stats] > ul[data-count="5"] > :last-child { grid-column: auto; } }
+[data-stat] { --ui-blue: #2563eb; --ui-teal: #0f766e; --ui-violet: #7c3aed; --ui-amber: #92400e; }
+.dark [data-stat] { --ui-blue: #93c5fd; --ui-teal: #5eead4; --ui-violet: #c4b5fd; --ui-amber: #fcd34d; }
+[data-widget-icon][data-tile] { border-radius: 8px; background: color-mix(in srgb, currentColor 10%, transparent); }
+[data-widget-icon="work"] { color: var(--ui-blue); } [data-widget-icon="attention"] { color: var(--ui-amber); }
+[data-widget-icon="status"] { color: var(--ui-violet); } :is([data-widget-icon="time"], [data-widget-icon="complete"]) { color: var(--ui-teal); }
 
 /* A dropdown that takes several values. multi-select.tsx */
 [data-multi-select] { display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; height: 36px; padding: 0 12px; border: 1px solid var(--input); background: var(--card); color: var(--foreground); font-size: 14px; line-height: 20px; white-space: nowrap; cursor: pointer; }

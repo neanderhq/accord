@@ -2,11 +2,11 @@
 import { useCallback,useEffect,useMemo,useRef,useState,type CSSProperties } from "react";
 import Link from "./workspace-link";
 import { usePathname,useSearchParams } from "next/navigation";
-import { Plus,Search,Download,ChevronRight,SlidersHorizontal,Check,Maximize2 } from "lucide-react";
+import { ChevronRight,CircleCheck,Download,Files,Maximize2,PenLine,Plus,Search,Check,SlidersHorizontal,SquarePen,Users } from "lucide-react";
 import { useWorkspace,Status,StatusBadge,Choice,CountBadge,Empty } from "./app-kit";
 import { InitialsAvatar } from "./initials-avatar";
 import { MultiSelect } from "./multi-select";
-import { SummaryNumbers } from "./summary-numbers";
+import { StatArrow,StatCards,type Stat } from "./stat-cards";
 import { coverColor,identityHash } from "@/lib/colors";
 import { EnvelopeRecipients } from "./envelope-recipients";
 export { EnvelopeRecipients } from "./envelope-recipients";
@@ -89,10 +89,18 @@ const narrowed=!sameFilters({...filters,visibility:noFilters.visibility},noFilte
 const exportFilters=()=>new URLSearchParams({search,status,folder,tag,from,to,recipient,visibility,timeZone:ownTimeZone()});
 const senders=new Map<string,string>();for(const e of workspace.envelopes)senders.set(e.owner_id??e.owner_name??"",e.owner_name??"Sender");
 const usage=Array.from(senders,([id,name])=>{const own=workspace.envelopes.filter(e=>(e.owner_id??e.owner_name??"")===id);return {id,name,total:own.length,sent:own.filter(e=>e.state!=="draft").length,completed:own.filter(e=>e.state==="completed").length};}).sort((a,b)=>b.total-a.total);
-const counters=[{label:"All envelopes",value:workspace.envelopes.length},{label:"Awaiting signature",value:workspace.envelopes.filter(e=>["sent","viewed","part-signed"].includes(e.state)).length},{label:"Completed",value:workspace.envelopes.filter(e=>e.state==="completed").length},{label:"Drafts",value:workspace.envelopes.filter(e=>e.state==="draft").length},{label:"Senders",value:senders.size,open:<SenderUsage rows={usage}/>}];
+// Each number counts what its list shows, so archived and deleted envelopes are left out.
+const waiting="sent,viewed,part-signed",count=(status:string)=>workspace.envelopes.filter(envelopeFilter({status})).length;
+const counters:Stat[]=[
+ {label:"All envelopes",value:count("all"),icon:Files,tone:"work",href:"/envelopes"},
+ {label:"Awaiting signature",value:count(waiting),icon:PenLine,tone:"attention",href:`/envelopes?status=${waiting}`},
+ {label:"Completed",value:count("completed"),icon:CircleCheck,tone:"complete",href:"/envelopes?status=completed"},
+ {label:"Drafts",value:count("draft"),icon:SquarePen,tone:"status",href:"/envelopes?status=draft"},
+ {label:"Senders",value:senders.size,icon:Users,tone:"work",open:<SenderUsage rows={usage}/>},
+];
 return <>
 <h1 className="sr-only">{overview?"Overview":"Envelopes"}</h1>
-{overview&&<div className="overview-numbers"><SummaryNumbers label="Envelopes in numbers" items={counters}/></div>}
+{overview&&<div className="overview-numbers"><StatCards label="Envelopes in numbers" items={counters}/></div>}
 <Card className={`envelopes-card${overview?"":" envelopes-card-flush"}`}>
  <CardHeader className="section-header"><div><div className="section-title-row"><CardTitle>{overview?"Envelopes":"All envelopes"}</CardTitle>{overview&&<Button variant="outline" size="icon" className="section-expand" asChild><Link href="/envelopes" aria-label="Open all envelopes" title="Open all envelopes"><Maximize2/></Link></Button>}</div><p>Everything out for signing, finished or still a draft.</p></div><div className="section-actions"><Button variant="outline" disabled={demo||loading} asChild={!demo&&!loading}>{demo||loading?<span><Download/>Export CSV</span>:<a href={`/api/envelopes?${exportFilters()}`}><Download/>Export CSV</a>}</Button>{workspace.role!=="read-only"&&<Button asChild><Link href="/envelopes/new" onClick={event=>openDrawer(event,{kind:"create"})}><Plus/>Create envelope</Link></Button>}</div></CardHeader>
  <CardContent className="envelopes-content">
@@ -108,7 +116,7 @@ return <>
 
 /** Who sent how much, opened from the number of senders. */
 function SenderUsage({rows}:{rows:{id:string;name:string;total:number;sent:number;completed:number}[]}){
- return <Dialog><DialogTrigger asChild><button type="button" aria-label="Show sender usage"><ChevronRight aria-hidden="true"/></button></DialogTrigger>
+ return <Dialog><DialogTrigger asChild><button type="button" aria-label="Show sender usage"><StatArrow/></button></DialogTrigger>
   <DialogContent className="sm:max-w-lg"><DialogHeader><DialogTitle>Sender usage</DialogTitle><DialogDescription>Envelopes by owner, including archived and deleted ones.</DialogDescription></DialogHeader>
    {rows.length?<table className="sender-usage"><thead><tr><th scope="col">Sender</th><th scope="col">Total</th><th scope="col">Sent</th><th scope="col">Completed</th></tr></thead><tbody>{rows.map(row=><tr key={row.id}><th scope="row"><span><InitialsAvatar id={row.id} name={row.name} size="small"/><strong>{row.name}</strong></span></th><td>{row.total}</td><td>{row.sent}</td><td>{row.completed}</td></tr>)}</tbody></table>:<p className="text-sm text-muted-foreground">No envelopes yet.</p>}
   </DialogContent></Dialog>;

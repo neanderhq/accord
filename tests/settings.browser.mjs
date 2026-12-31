@@ -29,7 +29,12 @@ for(const width of [1440,390,320])await check(`templates: share with an answer, 
   assert.equal(await page.getByRole("button",{name:"More for Photo release"}).count(),0,"somebody else’s template can be changed");
   let dialog=await menu(f,"Share");await dialog.getByRole("combobox",{name:"Add a colleague"}).click();assert.deepEqual(await page.getByRole("option").allInnerTexts(),["Riley Brooks"],"only people who don’t have it are offered");
   await page.getByRole("option",{name:"Riley Brooks"}).click();await dialog.getByText("Riley Brooks can use it now.").waitFor();await dialog.getByText("Everyone in the workspace has it already.").waitFor();await look(f,`templates-share-${width}`);
-  await dialog.getByRole("button",{name:"Stop sharing with Jordan Lee"}).click();await dialog.getByText("Jordan Lee can’t use it any more.").waitFor();await dialog.getByRole("button",{name:"Done"}).click();await page.getByText("Shared with Riley Brooks").waitFor();
+  await dialog.getByRole("button",{name:"Stop sharing with Jordan Lee"}).click();await dialog.getByText("Jordan Lee can’t use it any more.").waitFor();
+  // Sharing stands at the button of the row, or at the lower edge of a phone, and gives the focus back to it.
+  await page.waitForTimeout(300);const [box,at]=[await dialog.boundingBox(),await page.getByRole("button",{name:"More for Studio services agreement",includeHidden:true}).boundingBox()];
+  if(width>640){assert.ok(Math.abs(box.x+box.width-at.x-at.width)<2,"sharing is not at its button");assert.ok(Math.min(Math.abs(box.y-at.y-at.height),Math.abs(box.y+box.height-at.y))<=10,"sharing is far from its button");}
+  else assert.deepEqual([box.x,box.width,Math.round(box.y+box.height)],[0,width,page.viewportSize().height],"sharing is not a sheet at the lower edge");
+  await dialog.getByRole("button",{name:"Close"}).click();await dialog.waitFor({state:"detached"});assert.equal(await page.evaluate(()=>document.activeElement.getAttribute("aria-label")),"More for Studio services agreement");await page.getByText("Shared with Riley Brooks").waitFor();
   dialog=await menu(f,"Rename");await dialog.getByLabel("Template name").fill("Studio terms");await dialog.getByRole("button",{name:"Save name"}).click();await page.getByText("Template renamed.").waitFor();await page.getByText("Studio terms",{exact:true}).waitFor();
   await page.getByRole("button",{name:"More for Studio terms"}).click();await page.getByRole("menuitem",{name:"Delete",exact:true}).click();dialog=page.getByRole("dialog",{name:"Delete Studio terms?"});await dialog.getByText("It is shared with Riley Brooks.").waitFor();await dialog.getByRole("button",{name:"Delete template"}).click();await page.getByText("Studio terms was deleted.").waitFor();
   assert.equal(await page.getByRole("button",{name:"More for Studio terms"}).count(),0);assert.deepEqual(asked.map(([action,{remove}])=>action+(remove?" back":"")),["template-share","template-share back","template-rename","template-delete"]);
@@ -59,15 +64,16 @@ await check("branding and webhook save on their own, say so, and ask before type
 });
 // A picture drawn in the page, as a file.
 const drawn=async(page,width,height,type="image/png")=>Buffer.from(await page.evaluate(([width,height,type])=>{const canvas=document.createElement("canvas");canvas.width=width;canvas.height=height;const ink=canvas.getContext("2d");ink.fillStyle="#0a7";ink.beginPath();ink.arc(width/2,height/2,Math.min(width,height)/3,0,7);ink.fill();return canvas.toDataURL(type).split(",")[1];},[width,height,type]),"base64");
+const removed=async(row,name)=>{await row.getByRole("button",{name:`Change ${name}`,exact:true}).click();await row.page().getByRole("menuitem",{name:`Remove ${name}`}).click();};
 const choose=async(row,button,file)=>{const [chooser]=await Promise.all([row.page().waitForEvent("filechooser"),row.getByRole("button",{name:button,exact:true}).click()]);await chooser.setFiles(file);};
 for(const width of [1440,320])await check(`a logo is saved at once, is made small, keeps what is typed and is taken away (${width}px)`,async f=>{
   const {page,set,go,state}=f,bodies=[],row=page.getByRole("group",{name:"Logo",exact:true}),brand={brand_name:"Northstar Studio",brand_color:"#2563eb",logo:null,retention_days:365,webhook_url:null};
   set("GET /api/manage/settings",()=>({...brand}));set(save,request=>{const {logo}=request.postDataJSON();bodies.push(request.postDataJSON());brand.logo=logo;state.brand={logo};return {};});await go("branding");await page.getByLabel("Brand name").fill("Typed and not saved");
-  await choose(row,"Upload logo",{name:"notes.png",mimeType:"image/png",buffer:Buffer.from("not a picture")});await row.getByRole("alert").getByText("couldn’t be opened as a picture",{exact:false}).waitFor();assert.equal(bodies.length,0);
-  await choose(row,"Upload logo",{name:"logo.png",mimeType:"image/png",buffer:await drawn(page,1600,800)});const shown=row.getByRole("img",{name:"Logo now"});await shown.waitFor();assert.deepEqual(await shown.evaluate(async image=>{await image.decode();return [image.naturalWidth,image.naturalHeight];}),[512,256]);await look(f,`logo-${width}`);
+  await choose(row,"Add logo",{name:"notes.png",mimeType:"image/png",buffer:Buffer.from("not a picture")});await row.getByRole("alert").getByText("couldn’t be opened as a picture",{exact:false}).waitFor();assert.equal(bodies.length,0);
+  await choose(row,"Add logo",{name:"logo.png",mimeType:"image/png",buffer:await drawn(page,1600,800)});const shown=row.locator("[data-picture] img");await shown.waitFor();assert.deepEqual(await shown.evaluate(async image=>{await image.decode();return [image.naturalWidth,image.naturalHeight];}),[512,256]);await look(f,`logo-${width}`);
   assert.deepEqual(Object.keys(bodies[0]),["logo"]);assert.match(bodies[0].logo,/^data:image\/png;base64,/);assert.ok(bodies[0].logo.length<180_000);assert.equal(await page.getByLabel("Brand name").inputValue(),"Typed and not saved");
-  await row.getByRole("button",{name:"Remove logo"}).click();await shown.waitFor({state:"detached"});assert.deepEqual(bodies[1],{logo:null});assert.equal(await row.locator("[data-picture]").innerText(),"N");
-  set(save,{error:"Fictional failure."},{status:503});await choose(row,"Upload logo",{name:"logo.png",mimeType:"image/png",buffer:await drawn(page,200,200)});await row.getByRole("alert").getByText("Fictional failure.").waitFor();assert.equal(await shown.count(),0);
+  await removed(row,"logo");await shown.waitFor({state:"detached"});assert.deepEqual(bodies[1],{logo:null});assert.equal(await row.locator("[data-picture]").innerText(),"N");
+  set(save,{error:"Fictional failure."},{status:503});await choose(row,"Add logo",{name:"logo.png",mimeType:"image/png",buffer:await drawn(page,200,200)});await row.getByRole("alert").getByText("Fictional failure.").waitFor();assert.equal(await shown.count(),0);
 },{width});
 for(const width of [1440,390])await check(`your account: name, picture and emails are saved, and shown at once (${width}px)`,async f=>{
   const {page,set,state,sent}=f,bodies=[],menu=()=>page.getByRole("button",{name:/^User menu for/}),group=name=>page.getByRole("group",{name,exact:true}),phone=async()=>{if(width<700)await page.getByRole("button",{name:"Toggle menu",exact:true}).click();};
@@ -76,11 +82,11 @@ for(const width of [1440,390])await check(`your account: name, picture and email
   set("PATCH /api/profile",request=>{const body=request.postDataJSON();bodies.push(body);if(body.name)state.name=body.name;return {};});
   let picture=null;set("PUT /api/profile/picture",request=>{picture=request.postDataBuffer();state.pictures={"fixture-owner":`data:image/jpeg;base64,${picture.toString("base64")}`};return {};});set("DELETE /api/profile/picture",()=>{state.pictures={};return {};});
   await group("Name").getByRole("button",{name:"Edit name"}).click();const name=page.getByRole("textbox",{name:"Name"});await name.fill("Robin Alexandria Rivera");await name.press("Enter");await group("Name").getByText("Robin Alexandria Rivera").waitFor();assert.deepEqual(bodies.pop(),{name:"Robin Alexandria Rivera"});
-  await choose(group("Picture"),"Upload picture",{name:"me.png",mimeType:"image/png",buffer:await drawn(page,900,600)});const shown=group("Picture").getByRole("img",{name:"Picture now"});await shown.waitFor();assert.deepEqual(await shown.evaluate(async image=>{await image.decode();return [image.naturalWidth,image.naturalHeight];}),[512,512]);assert.equal(picture.readUInt16BE(0),0xffd8);
+  await choose(group("Picture"),"Add picture",{name:"me.png",mimeType:"image/png",buffer:await drawn(page,900,600)});const shown=group("Picture").locator("[data-picture] img");await shown.waitFor();assert.deepEqual(await shown.evaluate(async image=>{await image.decode();return [image.naturalWidth,image.naturalHeight];}),[512,512]);assert.equal(picture.readUInt16BE(0),0xffd8);
   await look(f,`account-${width}`);if(width>700)assert.equal(await menu().locator("[data-avatar] img").count(),1);
   const signed=page.getByRole("switch",{name:"Somebody signs"});await signed.click();assert.equal(await signed.isChecked(),false);assert.deepEqual(bodies.pop(),{emails:{signed:false}});
   set("PATCH /api/profile",{error:"Fictional failure."},{status:503});await signed.click();await page.getByText("Fictional failure.").waitFor();assert.equal(await signed.isChecked(),false,"a switch goes back when it was not saved");
-  await group("Picture").getByRole("button",{name:"Remove picture"}).click();await shown.waitFor({state:"detached"});assert.ok(sent.includes("DELETE /api/profile/picture"));
+  await removed(group("Picture"),"picture");await shown.waitFor({state:"detached"});assert.ok(sent.includes("DELETE /api/profile/picture"));
 },{width});
 await check("your account: a typed name is not lost by leaving, and a viewer has no email choices",async f=>{
   const {page,state}=f;state.role="read-only";await page.goto(`${origin}/account`);await page.getByRole("button",{name:"Edit name"}).click();await page.getByRole("textbox",{name:"Name"}).fill("Half typed");assert.equal(await page.getByRole("switch").count(),0);
@@ -143,7 +149,7 @@ for(const [width,dark] of [[1440,false],[1440,true],[390,false],[390,true],[320,
   state.envelopes.push({...structuredClone(first),id:"second",title:"Second agreement",state:"sent"});
   set("GET /api/manage/deliveries",()=>({mail:mails,mailAttempts:[],webhooks:[{id:"w1",event:"envelope.completed",envelope_id:first.id,title:first.title,status:"failed",attempts:2,last_error:"HTTP 500",created_at:made}],webhookAttempts:[]}));
   await go("delivery-log");const tab=name=>page.getByRole("tab",{name,exact:true}),shown=()=>page.locator(".delivery-table:visible tbody tr").count(),name=(step)=>look(f,`log-tabs-${width}${dark?"-dark":""}-${step}`);
-  assert.equal(await shown(),30);assert.equal(await tab("Email").getAttribute("aria-selected"),"true");await name("1-email");
+  await page.locator(".delivery-table:visible tbody tr").nth(29).waitFor();assert.equal(await shown(),30);assert.equal(await tab("Email").getAttribute("aria-selected"),"true");await name("1-email");
   if(width<700){const [list,card]=await Promise.all([page.locator(".delivery-head [role=tablist]").boundingBox(),page.locator(".settings-card:visible").first().boundingBox()]);assert.deepEqual([list.x,list.width],[card.x,card.width],"the tabs are not as wide as the list");assert.ok((await page.locator(".delivery-head p").boundingBox()).y>=list.y+list.height,"the text stands above the tabs");}
   // The tabs stay in reach at the end of a long list, over the rows and under the top bar.
   const last=page.locator(".delivery-table:visible tbody tr").last();await last.scrollIntoViewIfNeeded();await page.mouse.wheel(0,4000);await page.waitForTimeout(200);
@@ -173,7 +179,7 @@ await check("the forms show what was known at once, keep typed text when the cur
   await link("Webhook endpoint");await page.getByLabel("HTTPS endpoint").waitFor();
   // Somebody else changes the days meanwhile.
   const held=gate();set("GET /api/manage/settings",{...known,retention_days:90},{hold:held});await link("Branding");await name.waitFor();
-  assert.equal(await name.inputValue(),"Northstar Studio");assert.equal(await page.locator("main .content-loading").count(),0);assert.equal(await button.isDisabled(),true);
+  assert.equal(await name.inputValue(),"Northstar Studio");assert.equal(await page.locator("main [data-page-loader]").count(),0);assert.equal(await button.isDisabled(),true);
   await name.fill("Northstar Legal");held.release();await page.waitForFunction(()=>document.querySelector("#retention").value==="90");
   assert.equal(await name.inputValue(),"Northstar Legal");assert.equal(await days.inputValue(),"90");await button.click();await page.getByText("Branding saved.").waitFor();
   const sent=bodies.pop();assert.deepEqual([sent.brandName,sent.retentionDays],["Northstar Legal",90]);

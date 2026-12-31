@@ -44,7 +44,7 @@ export default function Page(){
  const resend=(target:Invitation)=>run(async()=>{const {message}=await post<{message:string}>("invite",{email:target.email,role:target.role});await reload();setNotice(`${message} The earlier link no longer works.`);});
  const having=members.filter(m=>m.active).length,shown=members.filter(m=>filter==="all"||(filter==="active"?m.active:!m.active));
  return <><h1 className="sr-only">Team</h1><ErrorNotice error={error}/>{!inviteOpen&&!removing&&!cancelling&&failure!==error&&<ErrorNotice error={failure}/>}
- {w.workspace.role!=="admin"?<p role="alert">Only company administrators can manage the team.</p>:loading&&!error?<ContentLoader page label="Loading team"/>:<>
+ {w.workspace.role!=="admin"?<p role="alert">Only company administrators can manage the team.</p>:loading&&!error?<ContentLoader label="Loading team"/>:<>
  {error&&<Button variant="outline" onClick={()=>{setError(null);setFailure(null);setLoading(true);void load().catch(setError);}}>Try again</Button>}
  <Card className="team-section">
   <div className="team-toolbar"><div><h2>Team members</h2><p>{having} {having===1?"person has":"people have"} access to this workspace.</p></div>

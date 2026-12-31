@@ -4,7 +4,7 @@ import { announceSignOut,api,ApiError } from "@/lib/client-api";
 import { changeStaffPassword,managedSignInError } from "@/lib/managed-auth-client";
 import { personName } from "@/lib/person";
 import { ErrorNotice,PageHeading,useWorkspace } from "./app-kit";
-import { ContentLoader } from "./content-loader";
+import { PartLoader } from "./content-loader";
 import { InitialsAvatar } from "./initials-avatar";
 import { InlineText } from "./inline-text";
 import { useNewest,useSavingGuard,useUnsentGuard } from "./navigation-guard";
@@ -61,7 +61,7 @@ function Emails(){
   {error&&<div className="settings-card-body"><ErrorNotice error={error}/></div>}
   {emails?<SettingRows inset>{kinds.map(({kind,label,help})=><SettingRow key={kind} id={`email-${kind}`} control="switch" label={label} help={help}>
    <Switch id={`email-${kind}`} aria-describedby={`email-${kind}-help`} checked={emails[kind]} onCheckedChange={on=>void change(kind,on)}/>
-  </SettingRow>)}</SettingRows>:!error&&<ContentLoader label="Loading your email settings"/>}
+  </SettingRow>)}</SettingRows>:!error&&<PartLoader label="Loading your email settings"/>}
  </section>;
 }
 
