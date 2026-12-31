@@ -12,10 +12,10 @@ export function MiniPage() {
 export const fileSize=(bytes:number)=>bytes>=1024*1024?`${(bytes/1024/1024).toFixed(1)} MB`:`${Math.ceil(bytes/1024)} KB`;
 /** The one control that opens a document. It lies over everything around it, so a press anywhere opens, and the eye is part of it. */
 function OpenDocument({name,about,onView,grip}:{name:string;about:string;onView:()=>void;grip?:Grip}) {
-  return <button type="button" className="document-open" aria-label={`View ${name}`} aria-describedby={about} title={name} onClick={onView} {...grip}>
+  return <button type="button" className="document-open" aria-label={`View ${name}`} aria-describedby={about} data-hint={`View ${name}`} onClick={onView} {...grip}>
     {/* A finger drags from the picture only, so that it can scroll the page from the rest. */}
     {grip&&<span className="document-hold" aria-hidden="true"/>}
-    <span className={buttonVariants({variant:"outline",size:"icon-sm",className:"document-eye"})} data-variant="outline" aria-hidden="true"><Eye/></span>
+    <span className={buttonVariants({variant:"outline",size:"icon-sm",className:"document-eye"})} data-variant="outline" data-hint-at="" aria-hidden="true"><Eye/></span>
   </button>;
 }
 /** A document as a card. With `onView` a press anywhere on it opens the document; without it there is no eye. `children` are the buttons that do something else. */

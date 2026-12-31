@@ -1410,3 +1410,9 @@ body [data-inline-field] > textarea, body [data-inline-field] > textarea:focus {
 [aria-checked="true"] > [data-multi-box] { border-color: var(--primary); background: var(--primary); }
 [data-multi-list] [data-multi-box] > svg { width: 12px; height: 12px; stroke-width: 3; color: var(--primary-foreground); }
 @media (max-width: 767px) { [data-multi-select] { height: 44px; font-size: 16px; } [data-multi-list] > [role^="menuitem"] { min-height: 44px; } }
+/* The name of an icon button, from components/icon-hints.tsx. */
+[data-side-hint] { z-index: 60; padding: 6px 12px; border-radius: 8px; background: var(--foreground); color: var(--background); font-size: 12px; line-height: 16px; }
+[data-icon-hint] { position: fixed; inset: 0 auto auto 0; z-index: 100; box-sizing: border-box; width: max-content; max-width: min(280px, calc(100vw - 16px)); overflow-wrap: anywhere; pointer-events: none; }
+[data-icon-hint] kbd { margin-inline-start: 8px; font: inherit; opacity: .7; }
+@media (prefers-reduced-motion:no-preference){[data-icon-hint][data-state="delayed-open"]{animation:icon-hint 120ms ease-out;}}
+@keyframes icon-hint{from{opacity:0;}}
