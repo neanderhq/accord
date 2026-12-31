@@ -1,7 +1,15 @@
 import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
 
-// Replies go to `replyTo`, the person who sent the envelope. Without it they go to the address the email comes from.
-type Message = { replyTo?:string; email:string; subject:string; text:string; html:string };
+export type PdfAttachment = { name:string; bytes:Buffer };
+// Replies go to the person who sent the envelope.
+type Message = { replyTo?:string; email:string; subject:string; text:string; html:string; attachments?:PdfAttachment[] };
+// Leave headroom below SES's 40 MB MIME limit, including base64 line wrapping.
+export const maxMailBytes=35_000_000;
+export function attachmentBytes(size:number){return Math.ceil(size/3)*4*78/76+2048;}
+export function pdfAttachmentName(name:string,index:number){
+  const stem=name.replace(/\.pdf$/i,"").replace(/[^a-zA-Z0-9._ -]/g,"_").replace(/^[. ]+/,"").slice(0,100)||"signed-document";
+  return `${index+1}-${stem}.pdf`;
+}
 type Send = (command:SendEmailCommand) => Promise<{ MessageId?:string }>;
 let ses:SESv2Client|undefined;
 
@@ -18,6 +26,8 @@ function sendNative(command:SendEmailCommand) {
 export async function providerSend(message:Message, send:Send=sendNative) {
   if(!mailConfigured())return {status:"not_configured",detail:"Neander managed email is not provisioned"};
   if(message.email.toLowerCase().endsWith(".test"))return {status:"qa_blocked",detail:"Test address, so nothing was sent"};
+  const size=attachmentBytes(Buffer.byteLength(message.subject+message.text+message.html))+(message.attachments??[]).reduce((total,a)=>total+attachmentBytes(a.bytes.length),0);
+  if(size>maxMailBytes)return {status:"failed",detail:"Email exceeds the managed email size limit; required PDFs were not sent"};
   try {
     const result=await send(new SendEmailCommand({
       FromEmailAddress:process.env.NEANDER_EMAIL_FROM!,
@@ -27,6 +37,10 @@ export async function providerSend(message:Message, send:Send=sendNative) {
       Content:{Simple:{
         Subject:{Data:message.subject,Charset:"UTF-8"},
         Body:{Text:{Data:message.text,Charset:"UTF-8"},Html:{Data:message.html,Charset:"UTF-8"}},
+        ...(message.attachments?.length?{Attachments:message.attachments.map((a,index)=>({
+          RawContent:a.bytes,FileName:pdfAttachmentName(a.name,index),ContentType:"application/pdf",
+          ContentDisposition:"ATTACHMENT" as const,ContentTransferEncoding:"BASE64" as const,
+        }))}:{}),
       }},
     }));
     if(result.MessageId)return {status:"provider_accepted",detail:"Accepted by SES; inbox delivery unverified",providerId:result.MessageId};
